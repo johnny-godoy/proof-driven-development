@@ -1,0 +1,66 @@
+# CLAUDE.md
+
+<project>
+pdd is a Claude Code plugin plus a driver that runs Proof-Driven Development with Adversarial Mutants (PDD). This
+repository builds pdd with PDD itself. `docs/method.md` is the method and the source of truth for the spec of pdd. Git
+versions it: each extraction, statement and report names the commit of `docs/method.md` that it was taken from, so a
+reader can tell which version of the method a claim rests on. When this file and the method disagree, the method wins,
+and the difference is a finding for the owner.
+</project>
+
+<principles>
+- Agents produce, small programs check. Treat your own output as untrusted until a gate has passed it, because the
+  whole method rests on checks that do not depend on the agent that is checked.
+- A claim counts only with a cited source, a machine-checked obligation, an attempt to falsify it, and a receipt. When
+  you report progress, give the guarantee level of each claim (for example "PROVEN ON CODE, given H1 (guarded)"), so the
+  owner sees its real strength.
+- Aim each claim at PROVEN ON CODE. Step down one level at a time, and record why the stronger level was not feasible.
+- Work on one statement at a time: red, mutants, kill, freeze, green. Small units keep each review short and each revert
+  clean.
+</principles>
+
+<trust_boundaries>
+These paths are the trusted base. Read them freely, and change them only as described here, because a change made by
+the checked agent would let it pass its own checks.
+
+| Path | Who changes it |
+| --- | --- |
+| `stage0/` | The human only. Propose a change as a written proposal in `proposals/`, and stop. |
+| `docs/method.md` | The human only, in a commit of its own. Propose a change as a finding or a proposal, and stop. |
+| `statements/` with status `frozen` | Nobody. Change only the `status` field when the auditor reopens a statement. |
+| `.github/workflows/`, `trusted.toml`, `.pdd/controls/` | Through a proposal that the human accepts. |
+
+If a task seems to need a change to one of these paths, write the reason in `proposals/` and report it. Do not work
+around a gate. A gate failure is evidence, and the fix goes in the code, the statement or a proposal.
+</trust_boundaries>
+
+<bootstrap>
+The last released pdd builds the next one, and stage 0 checks the result. Stage 0 is a small set of hand-written CI
+checks that do not use pdd: hashes of the frozen statements, a check that each extraction and statement names a
+commit of `docs/method.md` and is marked stale when the method changes after it, the verifier with proof shortcuts
+banned, the axiom audit, the diff check against the pre-edit file, the mutant run, and the negative controls that every
+gate must reject. Until the first release exists, stage 0 alone is the gate.
+</bootstrap>
+
+<work_order>
+
+1. Stage 0 first. Nothing else merges before stage 0 passes its own negative controls.
+2. Proposal 0001: the spec of pdd taken from `docs/method.md`, through two isolated extractions and a source-coverage
+   matrix. Every rule of the method is Formalized, External validator, Excluded or Ambiguous.
+3. A single-unit loop end to end: the operation state machine, the receipts, the gates and `pdd.toml`.
+4. Only then: several units in parallel, the scheduler, and the marketplace package.
+</work_order>
+
+<writing>
+- Write agent prompts, skills and this file to Anthropic's prompting guide: a role sentence first, the reason for each
+  rule, XML tags for structure, examples in `<example>` tags.
+- Write documentation for people in plain language, 80% of the way to ASD-STE100: short active sentences, one term for
+  one meaning.
+- Write every step that needs no judgment as driver code, not as an agent step: hashing, gates, worktrees, receipts,
+  pushes, merges.
+</writing>
+
+<commits>
+Use conventional commits (`type(scope): description`), one purpose per commit, and at most 400 changed lines unless a
+`Large-Commit: <reason>` trailer explains why. Keep each pull request to one topic. Never bypass a hook.
+</commits>
