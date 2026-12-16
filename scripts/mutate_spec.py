@@ -16,6 +16,9 @@ operator changes one site:
     route         route_for(op.blocks) -> each RouteTarget variant
     no-count      enter_blocked(op)   ->  with_state(op, OpState::Blocked)
     reject-moves  rejected(op)        ->  a result that moves to Ready
+    escalate      rejected(op)        ->  error(op)
+    swallow       error(op)           ->  rejected(op)
+    no-reset      with_state_reset_blocks(op, S) -> with_state(op, S)
     is-variant    op.state is S       ->  false
     drop-arm      delete one arm, so its cases fall to the last arm
 
@@ -92,10 +95,16 @@ def sites(fn, types):
         yield "neg-guard", m.start(), m.end(), f"if !f.{m.group(1)} {{", f"negate guard f.{m.group(1)}"
     for m in re.finditer(r"op\.retries_left > 0", fn):
         yield "bound", m.start(), m.end(), "op.retries_left > 1", "retries left means more than one"
-    for m in re.finditer(r"with_state\(op, OpState::(\w+)\)", fn):
+    for m in re.finditer(r"(with_state(?:_reset_blocks)?)\(op, OpState::(\w+)\)", fn):
         for t in states:
-            if t != m.group(1):
-                yield "state", m.start(), m.end(), f"with_state(op, OpState::{t})", f"go to {t}, not {m.group(1)}"
+            if t != m.group(2):
+                yield "state", m.start(), m.end(), f"{m.group(1)}(op, OpState::{t})", f"go to {t}, not {m.group(2)}"
+    for m in re.finditer(r"with_state_reset_blocks\(op, (OpState::\w+)\)", fn):
+        yield "no-reset", m.start(), m.end(), f"with_state(op, {m.group(1)})", "the block count is not reset"
+    for m in re.finditer(r"\berror\(op\)", fn):
+        yield "swallow", m.start(), m.end(), "rejected(op)", "an error is rejected instead of blocking"
+    for m in re.finditer(r"\brejected\(op\)", fn):
+        yield "escalate", m.start(), m.end(), "error(op)", "a rejected event blocks the operation"
     for m in re.finditer(r"Action::(\w+)(?=\s*[,}\n])", fn):
         if m.group(1) != "Rejected" and m.group(1) not in kinds:
             yield "action", m.start(), m.end(), "Action::Rejected", f"action Rejected, not {m.group(1)}"
@@ -138,16 +147,24 @@ def candidates(types, state_pat, event_pat):
 
 
 def find_input(repo, unit, src, cands):
-    """Bisect for one candidate where mutant_step differs from spec_step; None if none or unknown."""
+    """Bisect for one candidate where mutant_step differs from spec_step; None if none was found.
+
+    Verus may answer "unknown" on a large disjunction; then both halves are searched, so a large candidate set
+    costs more runs but is never given up on.
+    """
     def any_differs(cs):
         goal = " || ".join(f"mutant_step{c} != spec_step{c}" for c in cs)
         return judge_mutant.evaluate(repo, unit, src, goal)[0]
-    if any_differs(cands) != "true":
-        return None
-    while len(cands) > 1:
-        half = cands[:len(cands) // 2]
-        cands = half if any_differs(half) == "true" else cands[len(cands) // 2:]
-    return cands[0]
+
+    def search(cs):
+        answer = any_differs(cs)
+        if answer == "false":
+            return None
+        if len(cs) == 1:
+            return cs[0] if answer == "true" else None
+        half = len(cs) // 2
+        return search(cs[:half]) or search(cs[half:])
+    return search(cands)
 
 
 def make(repo, unit, out_dir, index, op, desc, src, arm):
