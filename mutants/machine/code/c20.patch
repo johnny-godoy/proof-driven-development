@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c20
+# pdd-statement: statements/machine/s06.rs
+# pdd-input: state at core/src/machine/step.rs line 80: OpState::Done -> OpState::Ready; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -77,7 +77,7 @@
+         },
+         Event::AllGatesPass => match op.state {
+             OpState::Gating if f.every_finding_disposed => StepResult {
+-                op: Op { state: OpState::Done, retries_left: rl, blocks: bl },
++                op: Op { state: OpState::Ready, retries_left: rl, blocks: bl },
+                 action: Action::MergeReleaseSuccessorsResolve,
+             },
+             _ => StepResult { op, action: Action::Rejected },

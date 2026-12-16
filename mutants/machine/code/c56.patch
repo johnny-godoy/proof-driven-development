@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c56
+# pdd-statement: statements/machine/s10.rs
+# pdd-input: action at core/src/machine/step.rs line 117: Action::StopSessionDeleteWorktree -> Action::Rejected; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -114,7 +114,7 @@
+             OpState::Cancelled => StepResult { op, action: Action::Rejected },
+             _ => StepResult {
+                 op: Op { state: OpState::Cancelled, retries_left: rl, blocks: bl },
+-                action: Action::StopSessionDeleteWorktree,
++                action: Action::Rejected,
+             },
+         },
+     }

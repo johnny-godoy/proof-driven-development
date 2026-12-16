@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c04
+# pdd-statement: statements/machine/s01.rs
+# pdd-input: state at core/src/machine/step.rs line 45: OpState::Ready -> OpState::Blocked; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -42,7 +42,7 @@
+     match ev {
+         Event::PredecessorFinished => match op.state {
+             OpState::Planned if f.all_predecessors_done => StepResult {
+-                op: Op { state: OpState::Ready, retries_left: rl, blocks: bl },
++                op: Op { state: OpState::Blocked, retries_left: rl, blocks: bl },
+                 action: Action::AddToReadySet,
+             },
+             _ => StepResult { op, action: Action::Rejected },

@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c47
+# pdd-statement: statements/machine/s10.rs
+# pdd-input: state at core/src/machine/step.rs line 116: OpState::Cancelled -> OpState::Blocked; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -113,7 +113,7 @@
+         Event::RepairRemovesNode => match op.state {
+             OpState::Cancelled => StepResult { op, action: Action::Rejected },
+             _ => StepResult {
+-                op: Op { state: OpState::Cancelled, retries_left: rl, blocks: bl },
++                op: Op { state: OpState::Blocked, retries_left: rl, blocks: bl },
+                 action: Action::StopSessionDeleteWorktree,
+             },
+         },

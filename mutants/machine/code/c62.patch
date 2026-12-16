@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c62
+# pdd-statement: statements/machine/s07.rs
+# pdd-input: bound at core/src/machine/step.rs line 86: > 0 -> > 1; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -83,7 +83,7 @@
+             _ => StepResult { op, action: Action::Rejected },
+         },
+         Event::GateFails => match op.state {
+-            OpState::Gating => if rl > 0 {
++            OpState::Gating => if rl > 1 {
+                 StepResult {
+                     op: Op { state: OpState::Ready, retries_left: rl - 1, blocks: bl },
+                     action: Action::AttachFailureLogToNextBrief,

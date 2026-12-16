@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c51
+# pdd-statement: statements/machine/s03.rs
+# pdd-input: action at core/src/machine/step.rs line 60: Action::PushBranchStartCiAndReviewer -> Action::Rejected; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -57,7 +57,7 @@
+         Event::ResultFileWritten => match op.state {
+             OpState::Running if f.schema_valid => StepResult {
+                 op: Op { state: OpState::Gating, retries_left: rl, blocks: bl },
+-                action: Action::PushBranchStartCiAndReviewer,
++                action: Action::Rejected,
+             },
+             _ => StepResult { op, action: Action::Rejected },
+         },

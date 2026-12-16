@@ -1,0 +1,764 @@
+[
+  {
+    "operator": "state",
+    "line": 24,
+    "from": "OpState::Blocked",
+    "to": "OpState::Planned",
+    "status": "verify-fail",
+    "failed": []
+  },
+  {
+    "operator": "state",
+    "line": 24,
+    "from": "OpState::Blocked",
+    "to": "OpState::Ready",
+    "status": "verify-fail",
+    "failed": []
+  },
+  {
+    "operator": "state",
+    "line": 24,
+    "from": "OpState::Blocked",
+    "to": "OpState::Running",
+    "status": "verify-fail",
+    "failed": []
+  },
+  {
+    "operator": "state",
+    "line": 24,
+    "from": "OpState::Blocked",
+    "to": "OpState::Gating",
+    "status": "verify-fail",
+    "failed": []
+  },
+  {
+    "operator": "state",
+    "line": 24,
+    "from": "OpState::Blocked",
+    "to": "OpState::Done",
+    "status": "verify-fail",
+    "failed": []
+  },
+  {
+    "operator": "state",
+    "line": 24,
+    "from": "OpState::Blocked",
+    "to": "OpState::Cancelled",
+    "status": "verify-fail",
+    "failed": []
+  },
+  {
+    "operator": "state",
+    "line": 45,
+    "from": "OpState::Ready",
+    "to": "OpState::Planned",
+    "status": "verify-fail",
+    "failed": [
+      "s01"
+    ],
+    "patch": "c01.patch"
+  },
+  {
+    "operator": "state",
+    "line": 45,
+    "from": "OpState::Ready",
+    "to": "OpState::Running",
+    "status": "verify-fail",
+    "failed": [
+      "s01"
+    ],
+    "patch": "c02.patch"
+  },
+  {
+    "operator": "state",
+    "line": 45,
+    "from": "OpState::Ready",
+    "to": "OpState::Gating",
+    "status": "verify-fail",
+    "failed": [
+      "s01"
+    ],
+    "patch": "c03.patch"
+  },
+  {
+    "operator": "state",
+    "line": 45,
+    "from": "OpState::Ready",
+    "to": "OpState::Blocked",
+    "status": "verify-fail",
+    "failed": [
+      "s01"
+    ],
+    "patch": "c04.patch"
+  },
+  {
+    "operator": "state",
+    "line": 45,
+    "from": "OpState::Ready",
+    "to": "OpState::Done",
+    "status": "verify-fail",
+    "failed": [
+      "s01"
+    ],
+    "patch": "c05.patch"
+  },
+  {
+    "operator": "state",
+    "line": 45,
+    "from": "OpState::Ready",
+    "to": "OpState::Cancelled",
+    "status": "verify-fail",
+    "failed": [
+      "s01"
+    ],
+    "patch": "c06.patch"
+  },
+  {
+    "operator": "state",
+    "line": 52,
+    "from": "OpState::Running",
+    "to": "OpState::Planned",
+    "status": "verify-fail",
+    "failed": [
+      "s02"
+    ],
+    "patch": "c07.patch"
+  },
+  {
+    "operator": "state",
+    "line": 52,
+    "from": "OpState::Running",
+    "to": "OpState::Ready",
+    "status": "verify-fail",
+    "failed": [
+      "s02"
+    ],
+    "patch": "c08.patch"
+  },
+  {
+    "operator": "state",
+    "line": 52,
+    "from": "OpState::Running",
+    "to": "OpState::Gating",
+    "status": "verify-fail",
+    "failed": [
+      "s02"
+    ],
+    "patch": "c09.patch"
+  },
+  {
+    "operator": "state",
+    "line": 52,
+    "from": "OpState::Running",
+    "to": "OpState::Blocked",
+    "status": "verify-fail",
+    "failed": [
+      "s02"
+    ],
+    "patch": "c10.patch"
+  },
+  {
+    "operator": "state",
+    "line": 52,
+    "from": "OpState::Running",
+    "to": "OpState::Done",
+    "status": "verify-fail",
+    "failed": [
+      "s02"
+    ],
+    "patch": "c11.patch"
+  },
+  {
+    "operator": "state",
+    "line": 52,
+    "from": "OpState::Running",
+    "to": "OpState::Cancelled",
+    "status": "verify-fail",
+    "failed": [
+      "s02"
+    ],
+    "patch": "c12.patch"
+  },
+  {
+    "operator": "state",
+    "line": 59,
+    "from": "OpState::Gating",
+    "to": "OpState::Planned",
+    "status": "verify-fail",
+    "failed": [
+      "s03"
+    ],
+    "patch": "c13.patch"
+  },
+  {
+    "operator": "state",
+    "line": 59,
+    "from": "OpState::Gating",
+    "to": "OpState::Ready",
+    "status": "verify-fail",
+    "failed": [
+      "s03"
+    ],
+    "patch": "c14.patch"
+  },
+  {
+    "operator": "state",
+    "line": 59,
+    "from": "OpState::Gating",
+    "to": "OpState::Running",
+    "status": "verify-fail",
+    "failed": [
+      "s03"
+    ],
+    "patch": "c15.patch"
+  },
+  {
+    "operator": "state",
+    "line": 59,
+    "from": "OpState::Gating",
+    "to": "OpState::Blocked",
+    "status": "verify-fail",
+    "failed": [
+      "s03"
+    ],
+    "patch": "c16.patch"
+  },
+  {
+    "operator": "state",
+    "line": 59,
+    "from": "OpState::Gating",
+    "to": "OpState::Done",
+    "status": "verify-fail",
+    "failed": [
+      "s03"
+    ],
+    "patch": "c17.patch"
+  },
+  {
+    "operator": "state",
+    "line": 59,
+    "from": "OpState::Gating",
+    "to": "OpState::Cancelled",
+    "status": "verify-fail",
+    "failed": [
+      "s03"
+    ],
+    "patch": "c18.patch"
+  },
+  {
+    "operator": "state",
+    "line": 80,
+    "from": "OpState::Done",
+    "to": "OpState::Planned",
+    "status": "verify-fail",
+    "failed": [
+      "s06"
+    ],
+    "patch": "c19.patch"
+  },
+  {
+    "operator": "state",
+    "line": 80,
+    "from": "OpState::Done",
+    "to": "OpState::Ready",
+    "status": "verify-fail",
+    "failed": [
+      "s06"
+    ],
+    "patch": "c20.patch"
+  },
+  {
+    "operator": "state",
+    "line": 80,
+    "from": "OpState::Done",
+    "to": "OpState::Running",
+    "status": "verify-fail",
+    "failed": [
+      "s06"
+    ],
+    "patch": "c21.patch"
+  },
+  {
+    "operator": "state",
+    "line": 80,
+    "from": "OpState::Done",
+    "to": "OpState::Gating",
+    "status": "verify-fail",
+    "failed": [
+      "s06"
+    ],
+    "patch": "c22.patch"
+  },
+  {
+    "operator": "state",
+    "line": 80,
+    "from": "OpState::Done",
+    "to": "OpState::Blocked",
+    "status": "verify-fail",
+    "failed": [
+      "s06"
+    ],
+    "patch": "c23.patch"
+  },
+  {
+    "operator": "state",
+    "line": 80,
+    "from": "OpState::Done",
+    "to": "OpState::Cancelled",
+    "status": "verify-fail",
+    "failed": [
+      "s06"
+    ],
+    "patch": "c24.patch"
+  },
+  {
+    "operator": "state",
+    "line": 88,
+    "from": "OpState::Ready",
+    "to": "OpState::Planned",
+    "status": "verify-fail",
+    "failed": [
+      "s07"
+    ],
+    "patch": "c25.patch"
+  },
+  {
+    "operator": "state",
+    "line": 88,
+    "from": "OpState::Ready",
+    "to": "OpState::Running",
+    "status": "verify-fail",
+    "failed": [
+      "s07"
+    ],
+    "patch": "c26.patch"
+  },
+  {
+    "operator": "state",
+    "line": 88,
+    "from": "OpState::Ready",
+    "to": "OpState::Gating",
+    "status": "verify-fail",
+    "failed": [
+      "s07"
+    ],
+    "patch": "c27.patch"
+  },
+  {
+    "operator": "state",
+    "line": 88,
+    "from": "OpState::Ready",
+    "to": "OpState::Blocked",
+    "status": "verify-fail",
+    "failed": [
+      "s07"
+    ],
+    "patch": "c28.patch"
+  },
+  {
+    "operator": "state",
+    "line": 88,
+    "from": "OpState::Ready",
+    "to": "OpState::Done",
+    "status": "verify-fail",
+    "failed": [
+      "s07"
+    ],
+    "patch": "c29.patch"
+  },
+  {
+    "operator": "state",
+    "line": 88,
+    "from": "OpState::Ready",
+    "to": "OpState::Cancelled",
+    "status": "verify-fail",
+    "failed": [
+      "s07"
+    ],
+    "patch": "c30.patch"
+  },
+  {
+    "operator": "state",
+    "line": 101,
+    "from": "OpState::Ready",
+    "to": "OpState::Planned",
+    "status": "verify-fail",
+    "failed": [
+      "s08"
+    ],
+    "patch": "c31.patch"
+  },
+  {
+    "operator": "state",
+    "line": 101,
+    "from": "OpState::Ready",
+    "to": "OpState::Running",
+    "status": "verify-fail",
+    "failed": [
+      "s08"
+    ],
+    "patch": "c32.patch"
+  },
+  {
+    "operator": "state",
+    "line": 101,
+    "from": "OpState::Ready",
+    "to": "OpState::Gating",
+    "status": "verify-fail",
+    "failed": [
+      "s08"
+    ],
+    "patch": "c33.patch"
+  },
+  {
+    "operator": "state",
+    "line": 101,
+    "from": "OpState::Ready",
+    "to": "OpState::Blocked",
+    "status": "verify-fail",
+    "failed": [
+      "s08"
+    ],
+    "patch": "c34.patch"
+  },
+  {
+    "operator": "state",
+    "line": 101,
+    "from": "OpState::Ready",
+    "to": "OpState::Done",
+    "status": "verify-fail",
+    "failed": [
+      "s08"
+    ],
+    "patch": "c35.patch"
+  },
+  {
+    "operator": "state",
+    "line": 101,
+    "from": "OpState::Ready",
+    "to": "OpState::Cancelled",
+    "status": "verify-fail",
+    "failed": [
+      "s08"
+    ],
+    "patch": "c36.patch"
+  },
+  {
+    "operator": "state",
+    "line": 108,
+    "from": "OpState::Planned",
+    "to": "OpState::Ready",
+    "status": "verify-fail",
+    "failed": [
+      "s09"
+    ],
+    "patch": "c37.patch"
+  },
+  {
+    "operator": "state",
+    "line": 108,
+    "from": "OpState::Planned",
+    "to": "OpState::Running",
+    "status": "verify-fail",
+    "failed": [
+      "s09"
+    ],
+    "patch": "c38.patch"
+  },
+  {
+    "operator": "state",
+    "line": 108,
+    "from": "OpState::Planned",
+    "to": "OpState::Gating",
+    "status": "verify-fail",
+    "failed": [
+      "s09"
+    ],
+    "patch": "c39.patch"
+  },
+  {
+    "operator": "state",
+    "line": 108,
+    "from": "OpState::Planned",
+    "to": "OpState::Blocked",
+    "status": "verify-fail",
+    "failed": [
+      "s09"
+    ],
+    "patch": "c40.patch"
+  },
+  {
+    "operator": "state",
+    "line": 108,
+    "from": "OpState::Planned",
+    "to": "OpState::Done",
+    "status": "verify-fail",
+    "failed": [
+      "s09"
+    ],
+    "patch": "c41.patch"
+  },
+  {
+    "operator": "state",
+    "line": 108,
+    "from": "OpState::Planned",
+    "to": "OpState::Cancelled",
+    "status": "verify-fail",
+    "failed": [
+      "s09"
+    ],
+    "patch": "c42.patch"
+  },
+  {
+    "operator": "state",
+    "line": 116,
+    "from": "OpState::Cancelled",
+    "to": "OpState::Planned",
+    "status": "verify-fail",
+    "failed": [
+      "s10"
+    ],
+    "patch": "c43.patch"
+  },
+  {
+    "operator": "state",
+    "line": 116,
+    "from": "OpState::Cancelled",
+    "to": "OpState::Ready",
+    "status": "verify-fail",
+    "failed": [
+      "s10"
+    ],
+    "patch": "c44.patch"
+  },
+  {
+    "operator": "state",
+    "line": 116,
+    "from": "OpState::Cancelled",
+    "to": "OpState::Running",
+    "status": "verify-fail",
+    "failed": [
+      "s10"
+    ],
+    "patch": "c45.patch"
+  },
+  {
+    "operator": "state",
+    "line": 116,
+    "from": "OpState::Cancelled",
+    "to": "OpState::Gating",
+    "status": "verify-fail",
+    "failed": [
+      "s10"
+    ],
+    "patch": "c46.patch"
+  },
+  {
+    "operator": "state",
+    "line": 116,
+    "from": "OpState::Cancelled",
+    "to": "OpState::Blocked",
+    "status": "verify-fail",
+    "failed": [
+      "s10"
+    ],
+    "patch": "c47.patch"
+  },
+  {
+    "operator": "state",
+    "line": 116,
+    "from": "OpState::Cancelled",
+    "to": "OpState::Done",
+    "status": "verify-fail",
+    "failed": [
+      "s10"
+    ],
+    "patch": "c48.patch"
+  },
+  {
+    "operator": "action",
+    "line": 46,
+    "from": "Action::AddToReadySet",
+    "to": "Action::Rejected",
+    "status": "verify-fail",
+    "failed": [
+      "s01"
+    ],
+    "patch": "c49.patch"
+  },
+  {
+    "operator": "action",
+    "line": 53,
+    "from": "Action::CreateWorktreeAndStartSession",
+    "to": "Action::Rejected",
+    "status": "verify-fail",
+    "failed": [
+      "s02"
+    ],
+    "patch": "c50.patch"
+  },
+  {
+    "operator": "action",
+    "line": 60,
+    "from": "Action::PushBranchStartCiAndReviewer",
+    "to": "Action::Rejected",
+    "status": "verify-fail",
+    "failed": [
+      "s03"
+    ],
+    "patch": "c51.patch"
+  },
+  {
+    "operator": "action",
+    "line": 81,
+    "from": "Action::MergeReleaseSuccessorsResolve",
+    "to": "Action::Rejected",
+    "status": "verify-fail",
+    "failed": [
+      "s06"
+    ],
+    "patch": "c52.patch"
+  },
+  {
+    "operator": "action",
+    "line": 89,
+    "from": "Action::AttachFailureLogToNextBrief",
+    "to": "Action::Rejected",
+    "status": "verify-fail",
+    "failed": [
+      "s07"
+    ],
+    "patch": "c53.patch"
+  },
+  {
+    "operator": "action",
+    "line": 102,
+    "from": "Action::Resolve",
+    "to": "Action::Rejected",
+    "status": "verify-fail",
+    "failed": [
+      "s08"
+    ],
+    "patch": "c54.patch"
+  },
+  {
+    "operator": "action",
+    "line": 109,
+    "from": "Action::MarkWorkForRedo",
+    "to": "Action::Rejected",
+    "status": "verify-fail",
+    "failed": [
+      "s09"
+    ],
+    "patch": "c55.patch"
+  },
+  {
+    "operator": "action",
+    "line": 117,
+    "from": "Action::StopSessionDeleteWorktree",
+    "to": "Action::Rejected",
+    "status": "verify-fail",
+    "failed": [
+      "s10"
+    ],
+    "patch": "c56.patch"
+  },
+  {
+    "operator": "route",
+    "line": 13,
+    "from": "RouteTarget::Orchestrator",
+    "to": "RouteTarget::NextQuestionnaireSecondBlock",
+    "status": "verify-fail",
+    "failed": []
+  },
+  {
+    "operator": "route",
+    "line": 15,
+    "from": "RouteTarget::NextQuestionnaireSecondBlock",
+    "to": "RouteTarget::Orchestrator",
+    "status": "verify-fail",
+    "failed": []
+  },
+  {
+    "operator": "guard",
+    "line": 44,
+    "from": "if f.all_predecessors_done =>",
+    "to": "if !f.all_predecessors_done =>",
+    "status": "verify-fail",
+    "failed": [
+      "s01"
+    ],
+    "patch": "c57.patch"
+  },
+  {
+    "operator": "guard",
+    "line": 51,
+    "from": "if f.free_capacity =>",
+    "to": "if !f.free_capacity =>",
+    "status": "verify-fail",
+    "failed": [
+      "s02"
+    ],
+    "patch": "c58.patch"
+  },
+  {
+    "operator": "guard",
+    "line": 58,
+    "from": "if f.schema_valid =>",
+    "to": "if !f.schema_valid =>",
+    "status": "verify-fail",
+    "failed": [
+      "s03"
+    ],
+    "patch": "c59.patch"
+  },
+  {
+    "operator": "guard",
+    "line": 79,
+    "from": "if f.every_finding_disposed =>",
+    "to": "if !f.every_finding_disposed =>",
+    "status": "verify-fail",
+    "failed": [
+      "s06"
+    ],
+    "patch": "c60.patch"
+  },
+  {
+    "operator": "guard",
+    "line": 100,
+    "from": "if f.repair_valid =>",
+    "to": "if !f.repair_valid =>",
+    "status": "verify-fail",
+    "failed": [
+      "s08"
+    ],
+    "patch": "c61.patch"
+  },
+  {
+    "operator": "bound",
+    "line": 86,
+    "from": "> 0",
+    "to": "> 1",
+    "status": "verify-fail",
+    "failed": [
+      "s07"
+    ],
+    "patch": "c62.patch"
+  },
+  {
+    "operator": "bound",
+    "line": 23,
+    "from": "< 255",
+    "to": "< 254",
+    "status": "pass",
+    "failed": []
+  },
+  {
+    "operator": "count",
+    "line": 23,
+    "from": "op.blocks + 1",
+    "to": "op.blocks",
+    "status": "verify-fail",
+    "failed": []
+  }
+]

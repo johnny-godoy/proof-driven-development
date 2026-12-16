@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c37
+# pdd-statement: statements/machine/s09.rs
+# pdd-input: state at core/src/machine/step.rs line 108: OpState::Planned -> OpState::Ready; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -105,7 +105,7 @@
+         },
+         Event::UpstreamStatementReopens => match op.state {
+             OpState::Done => StepResult {
+-                op: Op { state: OpState::Planned, retries_left: rl, blocks: bl },
++                op: Op { state: OpState::Ready, retries_left: rl, blocks: bl },
+                 action: Action::MarkWorkForRedo,
+             },
+             _ => StepResult { op, action: Action::Rejected },

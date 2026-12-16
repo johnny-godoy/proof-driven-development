@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c55
+# pdd-statement: statements/machine/s09.rs
+# pdd-input: action at core/src/machine/step.rs line 109: Action::MarkWorkForRedo -> Action::Rejected; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -106,7 +106,7 @@
+         Event::UpstreamStatementReopens => match op.state {
+             OpState::Done => StepResult {
+                 op: Op { state: OpState::Planned, retries_left: rl, blocks: bl },
+-                action: Action::MarkWorkForRedo,
++                action: Action::Rejected,
+             },
+             _ => StepResult { op, action: Action::Rejected },
+         },

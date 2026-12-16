@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c60
+# pdd-statement: statements/machine/s06.rs
+# pdd-input: guard at core/src/machine/step.rs line 79: if f.every_finding_disposed => -> if !f.every_finding_disposed =>; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -76,7 +76,7 @@
+             _ => StepResult { op, action: Action::Rejected },
+         },
+         Event::AllGatesPass => match op.state {
+-            OpState::Gating if f.every_finding_disposed => StepResult {
++            OpState::Gating if !f.every_finding_disposed => StepResult {
+                 op: Op { state: OpState::Done, retries_left: rl, blocks: bl },
+                 action: Action::MergeReleaseSuccessorsResolve,
+             },
