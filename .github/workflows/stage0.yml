@@ -1,0 +1,33 @@
+# Stage 0: the hand-written gates. They do not use pdd.
+# First the self-test runs every control through its gate; then the gates run
+# on the change. A change to this file goes through a proposal (CLAUDE.md).
+name: stage0
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  stage0:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Verus
+        run: echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
+
+      - name: Self-test (every control through its gate)
+        run: python3 stage0/selftest.py
+
+      - name: Gates on this change
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: python3 stage0/run.py --base "$BASE"

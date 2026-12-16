@@ -1,0 +1,18 @@
+# The trusted base: every construct in verified code that a proof does not cover.
+# The axiom audit (stage0/gate_axioms.py) fails on any trusted construct in core/
+# or statements/ that has no entry here. An entry allows one construct at one
+# place: the same path, kind and line text (comments removed).
+#
+# This file changes only through a proposal that the owner accepts (CLAUDE.md).
+#
+# [[allow]]
+# path = "core/src/io.rs"
+# kind = "verifier::external_body"
+# line = "#[verifier::external_body]"
+# reason = "Reads a file; the boundary is tested, not proved."
+# proposal = "proposals/NNNN-title.md"
+#
+# Trusted tools, pinned in stage0/pins.toml: the Verus verifier and its vstd
+# library, the Z3 solver shipped with it, and the Rust toolchain it requires.
+
+allow = []
