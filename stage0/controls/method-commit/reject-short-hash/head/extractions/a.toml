@@ -1,0 +1,4 @@
+# pdd-method-commit: abc1234
+# pdd-stale: false
+[[rule]]
+id = "R1"
