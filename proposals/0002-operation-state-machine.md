@@ -88,9 +88,15 @@ The mutant and kill positions never share a context. The implementer never sees 
 ## Open Issues
 
 1. The TLA+ model and TLC in CI need their own proposal, because CI changes go through one.
-2. Mechanical mutation operators for Verus code do not exist yet. This unit starts with the red team's mutants; the
-   report states which exit criterion of the loop that leaves unmet.
+2. Mechanical mutation operators for Verus code do not exist in any tool. This unit has its own:
+   `scripts/mutate_spec.py` for `spec_step` and `scripts/mutate_code.py` for `step`, both written for the shape of this
+   unit. A general tool is future work.
+3. `scripts/test_loop.py` and `scripts/check_statements.py --implementation` should run in CI. That needs its own
+   proposal, as item 1 does.
+4. The readings and open choices in questionnaire 0003 decide which statements reopen.
 
 ## Change History
 
 - 2026-12-16: Draft.
+- 2026-12-16: The loop ran once end to end; results in `reports/2026-12-16-unit1.md`. Added the kill writer and the
+  reviewer positions' briefs, and the mechanical mutant scripts.
