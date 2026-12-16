@@ -19,6 +19,8 @@ operator changes one site:
     escalate      rejected(op)        ->  error(op)
     swallow       error(op)           ->  rejected(op)
     no-reset      with_state_reset_blocks(op, S) -> with_state(op, S)
+    error-no-count  error(op)         ->  Blocked without counting the block
+    error-route     error(op)         ->  Blocked, always routed to one target
     is-variant    op.state is S       ->  false
     drop-arm      delete one arm, so its cases fall to the last arm
 
@@ -126,6 +128,13 @@ def sites(fn, types):
         yield "is-variant", m.start(), m.end(), "false", f"`{m.group(0)}` is never true"
     for a in arms(fn)[:-1]:
         yield "drop-arm", a[0], a[1], "", f"drop the arm ({a[2]}, {a[3]})"
+    # Operators added later go last, so the ids of earlier mutants (and of their archived kills) stay the same.
+    for m in re.finditer(r"\berror\(op\)", fn):
+        uncounted = "StepResult { op: with_state(op, OpState::Blocked), action: Action::RouteEvent { target: route_for(op.blocks) } }"
+        yield "error-no-count", m.start(), m.end(), uncounted, "an error block is not counted"
+        for r in routes:
+            fixed = f"StepResult {{ op: enter_blocked(op), action: Action::RouteEvent {{ target: RouteTarget::{r} }} }}"
+            yield "error-route", m.start(), m.end(), fixed, f"an error always routes to {r}"
 
 
 def arm_at(fn, pos):
@@ -147,35 +156,43 @@ def candidates(types, state_pat, event_pat):
 
 
 def find_input(repo, unit, src, cands):
-    """Bisect for one candidate where mutant_step differs from spec_step; None if none was found.
+    """Search for one candidate where mutant_step differs from spec_step.
 
-    Verus may answer "unknown" on a large disjunction; then both halves are searched, so a large candidate set
-    costs more runs but is never given up on.
+    Returns (input, None) when one is found, (None, "unknown") when Verus could not decide some part of the set, and
+    (None, None) when Verus showed that no candidate differs. A large set that comes back unknown is split and both
+    halves are searched; only a single candidate that stays unknown makes the result unknown.
     """
     def any_differs(cs):
         goal = " || ".join(f"mutant_step{c} != spec_step{c}" for c in cs)
         return judge_mutant.evaluate(repo, unit, src, goal)[0]
+
+    unknown = []
 
     def search(cs):
         answer = any_differs(cs)
         if answer == "false":
             return None
         if len(cs) == 1:
+            if answer != "true":
+                unknown.append(cs[0])
             return cs[0] if answer == "true" else None
         half = len(cs) // 2
         return search(cs[:half]) or search(cs[half:])
-    return search(cands)
+    found = search(cands) if cands else None
+    return found, ("unknown" if unknown and found is None else None)
 
 
 def make(repo, unit, out_dir, index, op, desc, src, arm):
     types = TYPES
-    inp = find_input(repo, unit, src, candidates(types, arm[2], arm[3]) if arm else [])
+    inp, doubt = find_input(repo, unit, src, candidates(types, arm[2], arm[3]) if arm else [])
     if inp is None:
-        inp = find_input(repo, unit, src, candidates(types, "_", "_"))
+        inp, doubt2 = find_input(repo, unit, src, candidates(types, "_", "_"))
+        doubt = doubt or doubt2
     ident = f"g{index:02d}"
     entry = {"mutant": f"{unit}/{ident}", "operator": op, "idea": desc}
     if inp is None:
-        entry["verdict"] = "equivalent on the candidates"
+        entry["verdict"] = ("unknown: Verus could not decide some candidates" if doubt
+                            else "equivalent on the candidates")
         return entry
     path = out_dir / f"{ident}.rs"
     path.write_text(f"// pdd-mutant: {unit}/{ident}\n// pdd-input: {inp}\n// pdd-idea: {op}: {desc}\n{src}")
