@@ -37,11 +37,11 @@ one disposition, and two isolated agents extract the list.
 | Measure | Value |
 | --- | --- |
 | Entries | A: 1023, B: 1087. Every quote is a piece of the method at `7836f0c` (`check_extraction.py`) |
-| Rows | 915. Formalized 493, External validator 252, Excluded 130, Ambiguous 40 |
+| Rows | 915. After decision 0002: Formalized 525, External validator 255, Excluded 135 (each approved by decision 0001 or 0002), Ambiguous 0. Before it: 493, 252, 130 and 40 |
 | Rejected entries | 4 (motivation, or the method's own status) |
 | Rows found by both extractions | 875 of 915. The 40 one-sided rows each carry a resolution: missed by A, missed by B, or split differently |
-| Formalized rows by unit | gates 103, machine 84, config 69, reports 58, statements 56, levels 45, proposals 25, plan 22, receipts 19, coverage 12 |
-| Excluded rows by reason | v0-scope 58, project-guidance 31, restatement 29, verifier-scope 12 |
+| Formalized rows by unit, after decision 0002 | gates 106, machine 93, config 73, statements 62, reports 59, levels 47, proposals 27, plan 26, receipts 19, coverage 13 |
+| Excluded rows by reason, after decision 0002 | v0-scope 63, project-guidance 32, restatement 29, verifier-scope 11 |
 
 **Agreement is not completeness.** That both extractions found 875 rows shows they found the same rules, not that they
 found every rule. A rule that both missed is in no row, and nothing here can show it. The omission search and the
@@ -98,10 +98,12 @@ This branch.
 
 ## Open Issues
 
-1. Questionnaire 0002: 34 questions from the 40 Ambiguous rows, 4 open questions of the owner, and 3 groups of
-   exclusions to approve.
-2. Findings F8 to F10 below.
-3. Two dispositions that the orchestrator doubts: R-0233 and R-0729.
+1. Questionnaire 0002 is answered (decision 0002). Four answers differ from the method text (Q2, Q5, Q10, Q32); the
+   owner changes the method to match.
+2. Q37: the owner will split the method into three HTML documents. Stage 0 reads `docs/method.md` by path, so the
+   split needs a stage 0 proposal first.
+3. Findings F8 to F11 below.
+4. Two dispositions that the orchestrator doubts: R-0233 and R-0729.
 
 ## Findings against `docs/method.md`
 
@@ -116,4 +118,5 @@ These continue the numbering of the stage 0 report (F1 to F7).
 
 ## Change History
 
+- 2026-12-16: Decision 0002 applied: the 40 Ambiguous rows resolved, every exclusion approved, R-0502 moved to Formalized.
 - 2026-12-16: Draft.
