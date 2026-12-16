@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Make mechanical mutants of spec_step, find a distinguishing input for each, and judge them.
+
+Mutation tools for Rust (cargo-mutants) cannot see code inside `verus! { }`,
+so this script mutates the text of `spec_step` in core/src/<unit>/spec.rs
+directly. It is written for the shape of the unit 1 spec: one `match` on
+(state, event), one arm per table row, guards as `if f.<field>`. Each
+operator changes one site:
+
+    neg-guard     if f.x {            ->  if !f.x {
+    bound         op.retries_left > 0 ->  op.retries_left > 1
+    state         with_state(op, S)   ->  with_state(op, T), for each other state T
+    action        Action::A (unit)    ->  Action::Rejected
+    action-kind   Action::A { target  ->  Action::B { target, for each other such variant B
+    no-spend      (op.retries_left - 1) as u8 -> op.retries_left
+    route         route_for(op.blocks) -> each RouteTarget variant
+    no-count      enter_blocked(op)   ->  with_state(op, OpState::Blocked)
+    reject-moves  rejected(op)        ->  a result that moves to Ready
+    is-variant    op.state is S       ->  false
+    drop-arm      delete one arm, so its cases fall to the last arm
+
+For each mutant, the script looks for an input where the mutant and the spec
+differ. Candidates are every (state, event) pair the mutated arm's pattern
+matches, with all facts true or all false, and with the counter pairs in
+COUNTERS; if none differs, every (state, event) pair. A disjunction over the
+candidates is evaluated with Verus `by (compute)` and bisected to one input.
+A mutant with no differing candidate is reported as "equivalent on the
+candidates": the candidates may miss its input, so this is not a proof of
+equivalence.
+
+Then judge_mutant.py judges the mutant at that input. The script writes each
+mutant to mutants/<unit>/gNN.rs and a summary to stdout as JSON.
+"""
+
+import argparse
+import itertools
+import json
+import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import judge_mutant  # noqa: E402
+
+# (retries_left, blocks) pairs: both sides of `retries_left > 0`, retries 1, and a first and a later block.
+COUNTERS = [(2, 0), (1, 0), (0, 0), (0, 1), (1, 2)]
+ARM = re.compile(r"^\s*(?:\((\w+(?:::\w+)?),\s*(\w+(?:::\w+)?)\)|_)\s*=>", re.M)
+
+
+def enum_variants(spec, name):
+    m = re.search(rf"pub enum {name}\s*\{{(.*?)\n\}}", spec, re.S)
+    body = re.sub(r"//[^\n]*", "", m.group(1))
+    return re.findall(r"^\s*(\w+)\s*(?:\{[^}]*\})?\s*,", body, re.M)
+
+
+def struct_fields(spec, name):
+    m = re.search(rf"pub struct {name}\s*\{{(.*?)\n\}}", spec, re.S)
+    body = re.sub(r"//[^\n]*", "", m.group(1))
+    return re.findall(r"pub\s+(\w+)\s*:", body)
+
+
+def step_body(spec):
+    m = judge_mutant.SPEC_FN.search(spec)
+    start = m.start()
+    depth, i = 0, spec.index("{", m.end() - 1)
+    for j in range(i, len(spec)):
+        depth += {"{": 1, "}": -1}.get(spec[j], 0)
+        if depth == 0:
+            return start, j + 1
+    raise SystemExit("spec_step has no closing brace")
+
+
+def arms(fn):
+    """[(start, end, state_pattern, event_pattern)] for each arm of the match."""
+    heads = list(ARM.finditer(fn))
+    out = []
+    for k, h in enumerate(heads):
+        end = heads[k + 1].start() if k + 1 < len(heads) else fn.rindex("}", 0, fn.rindex("}"))
+        line_start = fn.rindex("\n", 0, h.start()) + 1
+        out.append((line_start, end, h.group(1) or "_", h.group(2) or "_"))
+    return out
+
+
+def sites(fn, types):
+    """Yield (operator, start, end, replacement, description) for each one-site change."""
+    states, routes, kinds = types["states"], types["routes"], types["struct_actions"]
+    for m in re.finditer(r"if f\.(\w+) \{", fn):
+        yield "neg-guard", m.start(), m.end(), f"if !f.{m.group(1)} {{", f"negate guard f.{m.group(1)}"
+    for m in re.finditer(r"op\.retries_left > 0", fn):
+        yield "bound", m.start(), m.end(), "op.retries_left > 1", "retries left means more than one"
+    for m in re.finditer(r"with_state\(op, OpState::(\w+)\)", fn):
+        for t in states:
+            if t != m.group(1):
+                yield "state", m.start(), m.end(), f"with_state(op, OpState::{t})", f"go to {t}, not {m.group(1)}"
+    for m in re.finditer(r"Action::(\w+)(?=\s*[,}\n])", fn):
+        if m.group(1) != "Rejected" and m.group(1) not in kinds:
+            yield "action", m.start(), m.end(), "Action::Rejected", f"action Rejected, not {m.group(1)}"
+    for m in re.finditer(r"Action::(\w+) \{ target", fn):
+        for k in kinds:
+            if k != m.group(1):
+                yield "action-kind", m.start(), m.end(), f"Action::{k} {{ target", f"action {k}, not {m.group(1)}"
+    for m in re.finditer(r"\(op\.retries_left - 1\) as u8", fn):
+        yield "no-spend", m.start(), m.end(), "op.retries_left", "a retry does not use the budget"
+    for m in re.finditer(r"route_for\(op\.blocks\)", fn):
+        for r in routes:
+            yield "route", m.start(), m.end(), f"RouteTarget::{r}", f"always route to {r}"
+    for m in re.finditer(r"enter_blocked\(op\)", fn):
+        yield "no-count", m.start(), m.end(), "with_state(op, OpState::Blocked)", "a block is not counted"
+    for m in re.finditer(r"rejected\(op\)", fn):
+        repl = "StepResult { op: with_state(op, OpState::Ready), action: Action::Rejected }"
+        yield "reject-moves", m.start(), m.end(), repl, "a rejected event moves the operation to Ready"
+    for m in re.finditer(r"op\.state is \w+", fn):
+        yield "is-variant", m.start(), m.end(), "false", f"`{m.group(0)}` is never true"
+    for a in arms(fn)[:-1]:
+        yield "drop-arm", a[0], a[1], "", f"drop the arm ({a[2]}, {a[3]})"
+
+
+def arm_at(fn, pos):
+    for a in arms(fn):
+        if a[0] <= pos < a[1]:
+            return a
+    return None
+
+
+def candidates(types, state_pat, event_pat):
+    states = types["states"] if state_pat == "_" else [state_pat.split("::")[-1]]
+    events = types["events"] if event_pat == "_" else [event_pat.split("::")[-1]]
+    fields = types["facts"]
+    facts = ["Facts { " + ", ".join(f"{x}: {v}" for x in fields) + " }" for v in ("true", "false")]
+    out = []
+    for s, e, fa, (r, b) in itertools.product(states, events, facts, COUNTERS):
+        out.append(f"(Op {{ state: OpState::{s}, retries_left: {r}, blocks: {b} }}, Event::{e}, {fa})")
+    return out
+
+
+def find_input(repo, unit, src, cands):
+    """Bisect for one candidate where mutant_step differs from spec_step; None if none or unknown."""
+    def any_differs(cs):
+        goal = " || ".join(f"mutant_step{c} != spec_step{c}" for c in cs)
+        return judge_mutant.evaluate(repo, unit, src, goal)[0]
+    if any_differs(cands) != "true":
+        return None
+    while len(cands) > 1:
+        half = cands[:len(cands) // 2]
+        cands = half if any_differs(half) == "true" else cands[len(cands) // 2:]
+    return cands[0]
+
+
+def make(repo, unit, out_dir, index, op, desc, src, arm):
+    types = TYPES
+    inp = find_input(repo, unit, src, candidates(types, arm[2], arm[3]) if arm else [])
+    if inp is None:
+        inp = find_input(repo, unit, src, candidates(types, "_", "_"))
+    ident = f"g{index:02d}"
+    entry = {"mutant": f"{unit}/{ident}", "operator": op, "idea": desc}
+    if inp is None:
+        entry["verdict"] = "equivalent on the candidates"
+        return entry
+    path = out_dir / f"{ident}.rs"
+    path.write_text(f"// pdd-mutant: {unit}/{ident}\n// pdd-input: {inp}\n// pdd-idea: {op}: {desc}\n{src}")
+    result = judge_mutant.judge(repo, unit, path)
+    entry.update({"input": inp, "verdict": result["verdict"], "killed_by": result.get("killed_by")})
+    return entry
+
+
+TYPES = {}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--repo", default=str(ROOT))
+    ap.add_argument("--unit", default="machine")
+    ap.add_argument("--out", type=Path, help="folder for the mutant files (default mutants/<unit>)")
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--list", action="store_true", help="only list the mutants, do not judge")
+    ap.add_argument("--only", help="comma-separated mutant ids to run, for example g06,g69")
+    a = ap.parse_args()
+    repo = Path(a.repo)
+    spec = (repo / "core" / "src" / a.unit / "spec.rs").read_text()
+    TYPES.update(states=enum_variants(spec, "OpState"), events=enum_variants(spec, "Event"),
+                 routes=enum_variants(spec, "RouteTarget"), facts=struct_fields(spec, "Facts"),
+                 struct_actions=[v for v in re.findall(r"^\s*(\w+)\s*\{", re.search(
+                     r"pub enum Action\s*\{(.*?)\n\}", spec, re.S).group(1), re.M)])
+    s, e = step_body(spec)
+    fn = spec[s:e].replace("fn spec_step", "fn mutant_step", 1)
+    work = []
+    for op, i, j, repl, desc in sites(fn, TYPES):
+        line = spec[:s].count("\n") + fn[:i].count("\n") + 1
+        work.append((op, f"{desc} (spec.rs line {line})", fn[:i] + repl + fn[j:] + "\n", arm_at(fn, i)))
+    if a.list:
+        for k, (op, desc, _, _) in enumerate(work, 1):
+            print(f"g{k:02d}  {op:12}  {desc}")
+        return 0
+    chosen = list(enumerate(work, 1))
+    if a.only:
+        keep = {int(x.strip().lstrip("g")) for x in a.only.split(",")}
+        chosen = [c for c in chosen if c[0] in keep]
+    out_dir = a.out or repo / "mutants" / a.unit
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(a.jobs) as pool:
+        results = list(pool.map(lambda kw: make(repo, a.unit, out_dir, kw[0], *kw[1]), chosen))
+    print(json.dumps(results, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
