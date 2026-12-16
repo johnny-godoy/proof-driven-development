@@ -45,6 +45,8 @@ proof fn s01_holds(op: Op, ev: Event, f: Facts)
 """
 GOOD = ("(op.state == OpState::Gating && ev == Event::GateFails && op.retries_left > 0)"
         " ==> out.op.state == OpState::Ready")
+IF_FORM = ("if op.state == OpState::Gating && ev == Event::GateFails && op.retries_left > 0 "
+           "{ out.op.state == OpState::Ready } else { true }")
 INPUT = "(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::GateFails, all_true())"
 MUTANT = """// pdd-mutant: machine/m01
 // pdd-input: INPUT
@@ -94,6 +96,7 @@ def judge_cases():
     yield "killed", GOOD, BLOCKED, INPUT, "killed"
     yield "survivor", GOOD, READY_NO_SPEND, INPUT, "survivor"
     yield "not different", GOOD, SAME, INPUT, "not-different"
+    yield "killed when Verus names the false comparison", IF_FORM, BLOCKED, INPUT, "killed"
     yield "unknown when compute cannot decide", "vstd::pervasive::arbitrary::<bool>()", BLOCKED, INPUT, "unknown"
 
 

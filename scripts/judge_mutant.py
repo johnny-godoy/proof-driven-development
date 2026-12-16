@@ -53,7 +53,7 @@ from lib import header, run_verus  # noqa: E402
 
 SPEC_FN = re.compile(r"pub\s+open\s+spec\s+fn\s+spec_step\s*\(([^)]*)\)\s*->\s*([^{]+?)\s*\{", re.S)
 MUTANT_FN = re.compile(r"pub\s+open\s+spec\s+fn\s+mutant_step\s*\(([^)]*)\)\s*->\s*([^{]+?)\s*\{", re.S)
-SIMPLIFIES_TO_FALSE = "error: expression simplifies to false"
+SIMPLIFIES_TO_FALSE = re.compile(r"^error: expression simplifies to (?:false|`.*`, which evaluates to false)$")
 STATEMENT_FN = r"pub\s+open\s+spec\s+fn\s+{name}\s*\("
 
 
@@ -111,7 +111,7 @@ def evaluate(repo, unit, mutant_src, goal):
     if status == "pass":
         return "true", out
     errors = [line for line in out.splitlines() if line.startswith("error")]
-    refuted = len(errors) == 2 and errors[0] == SIMPLIFIES_TO_FALSE and errors[1].startswith("error: aborting")
+    refuted = len(errors) == 2 and SIMPLIFIES_TO_FALSE.match(errors[0]) and errors[1].startswith("error: aborting")
     if status == "error" and refuted and "judge.rs:" in out:
         return "false", out
     return "unknown", out
