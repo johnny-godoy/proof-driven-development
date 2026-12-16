@@ -98,6 +98,7 @@ rule = "Choose the level first, then the cheapest tool that reaches it, in the o
 sources = ["A-013", "A-066", "B-013", "B-014", "B-074"]
 disposition = "Excluded"
 reason = "project-guidance: pdd v0 uses one verifier, Verus, by owner decision, so it has no choice of tool to enforce."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0013"
@@ -171,6 +172,7 @@ sources = ["A-022", "B-024"]
 disposition = "Excluded"
 reason = "v0-scope: job-shop and knapsack scheduling are excluded from v0 by decision 0001; the plan DAG itself is Formalized (unit plan) where the method defines it in a later chunk."
 note = "Whether CP-SAT scheduling comes after v0 is an open owner question; it does not change v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0022"
@@ -180,6 +182,7 @@ sources = ["B-025"]
 disposition = "Excluded"
 reason = "v0-scope: knapsack selection of nightly work is part of the scheduler, excluded from v0 by decision 0001."
 resolution = "split differently: see R-0021"
+approved = "decision 0001"
 
 [[row]]
 id = "R-0023"
@@ -395,6 +398,7 @@ rule = "Verify production code with an auto-active verifier by default; most pro
 sources = ["A-049", "A-059", "B-052", "B-066"]
 disposition = "Excluded"
 reason = "project-guidance: pdd v0 uses Verus, an auto-active verifier, by owner decision, so there is nothing left for pdd to check."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0048"
@@ -428,6 +432,7 @@ sources = ["B-059"]
 disposition = "Excluded"
 reason = "v0-scope: pdd v0 has no optimizer or scheduler (decision 0001)."
 resolution = "missed by A"
+approved = "decision 0001"
 
 [[row]]
 id = "R-0052"
@@ -454,6 +459,7 @@ rule = "Keep an interactive prover for the mathematics that the contracts rely o
 sources = ["A-060", "B-067"]
 disposition = "Excluded"
 reason = "verifier-scope: pdd v0 supports only Verus and no interactive prover."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0055"
@@ -479,6 +485,7 @@ rule = "Split the work at the theorem's hypotheses: prove the abstract result on
 sources = ["A-062", "A-063", "B-070", "B-071"]
 disposition = "Excluded"
 reason = "verifier-scope: the split needs Lean, which pdd v0 does not support."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0058"
@@ -487,6 +494,7 @@ rule = "When the production language has no verifier, fall back to a Lean model 
 sources = ["A-064", "B-072"]
 disposition = "Excluded"
 reason = "project-guidance: pdd is written in Rust, which has Verus, so the fallback does not apply to pdd v0."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0059"
@@ -495,6 +503,7 @@ rule = "The ladder of evidence orders tools by cost: 1 types, 2 contracts checke
 sources = ["A-067", "A-068", "A-069", "A-070", "B-075", "B-076", "B-077", "B-078"]
 disposition = "Excluded"
 reason = "restatement: repeats the tool order of row R-0012."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0060"
@@ -503,6 +512,7 @@ rule = "Keep a pure core that holds the decisions, and push every effect (I/O, c
 sources = ["A-071", "A-072", "B-079", "B-080"]
 disposition = "Excluded"
 reason = "project-guidance: a design rule for the code of a project; pdd cannot decide from its own data whether a core is pure."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0061"
@@ -557,10 +567,11 @@ id = "R-0067"
 section = "Choosing the verifier > The ladder of evidence"
 rule = "A level is not feasible only when the tool cannot express the claim, an attempt spent its retry budget, or the scheduling model gives it a cost above the budget that the human set for the claim."
 sources = ["A-082", "B-090"]
-disposition = "Ambiguous"
-question = "pdd v0 has no scheduling model. In v0, may a claim step down because its cost is above a budget that you set, and where is that budget kept?"
-default = "Only the first two reasons apply in v0: the tool cannot express the claim, or an attempt spent the retry budget set in pdd.toml. The cost reason waits for the scheduler."
+disposition = "Formalized"
+unit = "levels"
 note = "The third reason depends on the scheduler, which decision 0001 keeps out of v0."
+answer = "Not in v0. Only \"the tool cannot express it\" and \"the retry budget is spent\" apply."
+decision = "0002 Q24"
 
 [[row]]
 id = "R-0068"
@@ -615,10 +626,11 @@ id = "R-0074"
 section = "The loop"
 rule = "Each unit has one authority as its source of truth."
 sources = ["A-089", "B-097"]
-disposition = "Ambiguous"
-question = "Must each unit name exactly one source, or may it name several sources ranked in a written source hierarchy?"
-default = "Each unit names exactly one source; where several sources apply, that one source is the written source hierarchy for the area."
+disposition = "Formalized"
+unit = "coverage"
 note = "B-097 notes the tension with the rule for several sources (source hierarchy) at line 112."
+answer = "One source, which may be the written source hierarchy of the area."
+decision = "0002 Q34"
 
 [[row]]
 id = "R-0075"
@@ -754,20 +766,22 @@ id = "R-0091"
 section = "The loop"
 rule = "A statement freezes provisionally: a hash locks it."
 sources = ["A-104", "B-112"]
-disposition = "Ambiguous"
-question = "Is every freeze provisional until you approve the unit's batch, or is a freeze final at once unless it is marked provisional?"
-default = "Provisional by default: a hash locks the statement at once, and your approval of the unit's batch makes the freeze final."
+disposition = "Formalized"
+unit = "statements"
 note = "Depends on the open owner question whether a freeze is provisional by default."
+answer = "No. A freeze is final at once unless it is marked provisional."
+decision = "0002 Q10"
 
 [[row]]
 id = "R-0092"
 section = "The loop"
 rule = "When a unit's batch of statements is complete, the reporter sends it as one audit; the auditor approves batches, not single statements, in one sitting; and the approval makes the freeze final."
 sources = ["A-106", "A-143", "A-144", "A-145", "B-114", "B-150", "B-152"]
-disposition = "Ambiguous"
-question = "Do you approve statements as one batch per unit in one sitting, or one statement (or feature) at a time? The method says both in different places."
-default = "One batch per unit, in one sitting; a rejection reopens the rejected statement and every turn built on it."
+disposition = "Formalized"
+unit = "statements"
 note = "B-150 notes the org chart row where the auditor approves per statement or feature. Also depends on the provisional-freeze question in row R-0091."
+answer = "The owner reviews one batch per unit in one sitting and records approve or reject per statement. A rejection reopens only that statement and the work built on it."
+decision = "0002 Q11"
 
 [[row]]
 id = "R-0093"
@@ -776,6 +790,7 @@ rule = "The implementer writes the real code and proofs."
 sources = ["A-107", "B-115"]
 disposition = "Excluded"
 reason = "restatement: repeats the implementer's write paths in row R-0223."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0094"
@@ -888,6 +903,7 @@ rule = "Phase 3 writes the statements, checks them before the freeze, freezes ea
 sources = ["A-128", "A-129", "B-136"]
 disposition = "Excluded"
 reason = "restatement: repeats rows R-0091 and R-0092, and the spec checks before the freeze."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0108"
@@ -958,10 +974,11 @@ id = "R-0116"
 section = "The loop > One statement at a time"
 rule = "A statement that kills nothing is redundant or too weak."
 sources = ["A-138", "B-145"]
-disposition = "Ambiguous"
-question = "When a new statement kills no mutant that the other statements let through, what does pdd do with it?"
-default = "pdd blocks its freeze and marks it redundant or too weak; the statement is strengthened or removed, and the report lists it."
+disposition = "Formalized"
+unit = "statements"
 note = "A-138 notes that the method does not say what happens to such a statement."
+answer = "Its freeze is blocked, it is marked redundant or too weak, and the report lists it."
+decision = "0002 Q18"
 
 [[row]]
 id = "R-0117"
@@ -992,19 +1009,21 @@ id = "R-0120"
 section = "The loop > Keep every unit small"
 rule = "A loop unit holds about ten statements, read in one sitting; about ten is the limit of a loop unit."
 sources = ["A-150", "B-151", "B-158"]
-disposition = "Ambiguous"
-question = "What exact number of statements per loop unit should the size gate allow?"
-default = "The gate fails above 10 statements, with the limit as a value in pdd.toml that you can change."
+disposition = "Formalized"
+unit = "gates"
 note = "A-150 notes that 'about ten' gives no exact threshold for a gate."
+answer = "The gate fails above 10; the value is in pdd.toml."
+decision = "0002 Q15"
 
 [[row]]
 id = "R-0121"
 section = "The loop > One statement at a time"
 rule = "A turn that cannot finish in one sitting means the statement is too big: split it."
 sources = ["A-142", "B-149"]
-disposition = "Ambiguous"
-question = "What limit tells pdd that a turn 'cannot finish in one sitting', so that it asks for the statement to be split?"
-default = "The retry budget of the turn in pdd.toml: when a turn spends it, the driver escalates with a request to split the statement."
+disposition = "Formalized"
+unit = "machine"
+answer = "The turn spends its retry budget in pdd.toml; the driver then asks for a split."
+decision = "0002 Q17"
 
 [[row]]
 id = "R-0122"
@@ -1019,10 +1038,11 @@ id = "R-0123"
 section = "The loop > One statement at a time"
 rule = "A unit merges to the main branch only after its batch is approved, so the main branch never carries a claim on a provisional statement."
 sources = ["A-147", "B-154", "B-155"]
-disposition = "Ambiguous"
-question = "Does a unit merge to the main branch only after you approve its batch of statements, or may it merge as soon as its gates pass?"
-default = "Only after your batch approval: a gate pass moves the unit to awaiting audit, not to merged."
+disposition = "Formalized"
+unit = "machine"
 note = "B-154 notes the state machine, where Gating to Done merges on a gate pass."
+answer = "Done merges to main at once; batch approval only makes the freeze final."
+decision = "0002 Q2"
 
 [[row]]
 id = "R-0124"
@@ -1062,10 +1082,11 @@ id = "R-0128"
 section = "The loop > Keep every unit small"
 rule = "A commit has one purpose, about 400 changed lines, and passes every gate."
 sources = ["A-153", "B-161"]
-disposition = "Ambiguous"
-question = "What exact limit should the commit-size gate use for 'about 400 changed lines'?"
-default = "The gate fails above 400 changed lines unless the commit has a Large-Commit trailer with a reason."
+disposition = "Formalized"
+unit = "gates"
 note = "A-153 and B-161 note that 'about' leaves the exact limit open."
+answer = "The gate fails above 400 unless the commit has a Large-Commit trailer with a reason, as CLAUDE.md says."
+decision = "0002 Q16"
 
 [[row]]
 id = "R-0129"
@@ -1082,6 +1103,7 @@ rule = "Follow-ups go in stacked pull requests."
 sources = ["A-155", "B-163"]
 disposition = "Excluded"
 reason = "project-guidance: a working habit for pull requests that pdd cannot decide from its own data."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0131"
@@ -1154,6 +1176,7 @@ rule = "A theorem set may reach impl = spec as its endpoint, but reaches it on p
 sources = ["A-164", "B-172"]
 disposition = "Excluded"
 reason = "project-guidance: advice on how to aim a theorem set; pdd cannot decide intent from its data."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0140"
@@ -1170,6 +1193,7 @@ rule = "The property layer holds statements that say something the spec does not
 sources = ["A-168", "A-169", "A-170", "A-171", "A-174", "B-176", "B-177", "B-178", "B-179", "B-182"]
 disposition = "Excluded"
 reason = "project-guidance: the kinds are typical, not required for each unit (both extractions note this), so pdd has nothing to check."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0142"
@@ -1178,6 +1202,7 @@ rule = "Check monotonicity first, where true; a counterexample is a finding, not
 sources = ["A-172", "A-173", "B-180", "B-181"]
 disposition = "Excluded"
 reason = "project-guidance: advice on choosing a property kind for a project's statements."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0143"
@@ -1186,6 +1211,7 @@ rule = "Constants come from configuration, never from literals in the logic."
 sources = ["A-175", "B-183"]
 disposition = "Excluded"
 reason = "project-guidance: a property kind for a project's code; pdd cannot decide from its own data which literal is a constant of the rule."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0144"
@@ -1194,6 +1220,7 @@ rule = "When the implementation is the spec (a one-line rule), skip the property
 sources = ["A-176", "B-184"]
 disposition = "Excluded"
 reason = "project-guidance: advice on where to spend proof effort in a project."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0145"
@@ -1202,6 +1229,7 @@ rule = "Spend proof effort where structure, interaction or optimization makes th
 sources = ["A-177", "B-185"]
 disposition = "Excluded"
 reason = "project-guidance: advice on where to spend proof effort in a project."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0146"
@@ -1250,6 +1278,7 @@ rule = "Spend the next unit of adversarial effort on the weakest relationship of
 sources = ["A-183", "A-184", "B-194", "B-195"]
 disposition = "Excluded"
 reason = "project-guidance: allocation of adversarial effort is a judgment of the project; pdd v0 has no scheduler to apply it."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0152"
@@ -1304,20 +1333,22 @@ id = "R-0158"
 section = "Checking the spec before the freeze"
 rule = "Small-model check: model-check every state up to a small size before anyone writes a proof."
 sources = ["A-191", "B-202"]
-disposition = "Ambiguous"
-question = "pdd v0 uses Verus only. Which tool runs the small-model check (every state up to a small size) before proofs are written?"
-default = "An exhaustive Rust test over every state of the operation state machine up to a size set in pdd.toml, recorded at level BOUNDED ON CODE."
+disposition = "External validator"
+validator = "ci"
 note = "The method names TLC, Alloy and decide, none of which pdd v0 supports."
+answer = "An exhaustive Rust test over every state of the state machine up to a size in pdd.toml, at level BOUNDED ON CODE."
+decision = "0002 Q22"
 
 [[row]]
 id = "R-0159"
 section = "Checking the spec before the freeze"
 rule = "Reachability: for each important output and state, construct an input that reaches it."
 sources = ["A-192", "B-203"]
-disposition = "Ambiguous"
-question = "Which outputs and states count as 'important' for the reachability check?"
-default = "Every state of the operation state machine and every verdict and disposition value in pdd's data files."
+disposition = "Formalized"
+unit = "statements"
 note = "Both extractions note that 'important' is not defined."
+answer = "Every state of the state machine and every verdict and disposition value in pdd's data files."
+decision = "0002 Q23"
 
 [[row]]
 id = "R-0160"
@@ -1568,6 +1599,7 @@ rule = "Promote a claim by translating the shipped code into the prover (Aeneas,
 sources = ["A-243", "B-259"]
 disposition = "Excluded"
 reason = "verifier-scope: translation into Lean needs Aeneas and Charon, which pdd v0 does not support."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0191"
@@ -1576,6 +1608,7 @@ rule = "Where the model can run, make it the code that ships, so nothing is left
 sources = ["A-244", "B-260"]
 disposition = "Excluded"
 reason = "project-guidance: a design choice for a project with a separate model; pdd v0 verifies the shipped Rust code directly."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0192"
@@ -1584,6 +1617,7 @@ rule = "Where the proved kernel and its caller are in different languages, put t
 sources = ["A-245", "B-261"]
 disposition = "Excluded"
 reason = "project-guidance: a design choice for a project in several languages; pdd v0 is Rust only."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0193"
@@ -1864,6 +1898,7 @@ rule = "Keep existing implementations away from the spec and theorem roles."
 sources = ["A-296", "B-314"]
 disposition = "Excluded"
 reason = "restatement: repeats the must-not-see paths of rows R-0219 and R-0220."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0228"
@@ -1958,10 +1993,12 @@ id = "R-0239"
 section = "Roles and isolation > Making isolation checkable"
 rule = "Run the attacker positions (mutant writer, explorer, reviewer) in a fresh context, with a prompt family of their own."
 sources = ["A-311", "B-330"]
-disposition = "Ambiguous"
-question = "The method names an 'explorer' among the attacker positions but never defines it. Is the explorer a position in pdd v0?"
-default = "No: in v0 the attacker positions are the mutant writer and the reviewer, each in a fresh context with its own prompt family; the explorer is added when the method defines it."
+disposition = "Excluded"
+reason = "v0-scope: the explorer position is not defined by the method and is not in v0."
 note = "Both extractions note that the explorer is not defined elsewhere."
+answer = "No. The v0 attackers are the mutant writer and the reviewer."
+decision = "0002 Q21"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0240"
@@ -2008,10 +2045,11 @@ id = "R-0245"
 section = "The org chart"
 rule = "The auditor checks that statements and features match the source, reports to the owner outside the agent chain, and delivers approve or reject per statement or feature."
 sources = ["A-317", "B-336"]
-disposition = "Ambiguous"
-question = "Does the auditor give one approve or reject for each statement, or one for a whole batch of statements?"
-default = "The auditor reviews a batch and records approve or reject for each statement in it; a rejected statement reopens only itself and what is built on it, and the rest of the batch stays approved."
+disposition = "Formalized"
+unit = "statements"
 note = "B-336 reports that 'per statement' may conflict with the rule that the auditor approves batches, not single statements."
+answer = "The owner reviews one batch per unit in one sitting and records approve or reject per statement. A rejection reopens only that statement and the work built on it."
+decision = "0002 Q11"
 
 [[row]]
 id = "R-0246"
@@ -2028,6 +2066,7 @@ rule = "The scheduler is a tool that solves the DAG, job shop and knapsack model
 sources = ["A-319", "B-338"]
 disposition = "Excluded"
 reason = "v0-scope: the scheduler, which solves the DAG, job shop and knapsack models, is not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0248"
@@ -2114,20 +2153,22 @@ id = "R-0258"
 section = "The org chart"
 rule = "Only the orchestrator writes the plan."
 sources = ["A-330", "B-349", "A-444", "B-476"]
-disposition = "Ambiguous"
-question = "Does 'only the orchestrator writes the plan' also cover plan/events.jsonl and plan/schedule.json, which the driver writes?"
-default = "No. The orchestrator is the only agent that writes plan repairs (plan/dag.json), and the driver applies them after validation; the driver also appends events and writes the schedule, as code."
+disposition = "Formalized"
+unit = "plan"
 note = "B-476 reports that the driver also appends events to plan/events.jsonl and writes the schedule. B-349 also holds the rule of row 'talk'."
+answer = "No. The orchestrator is the only agent that writes repairs to plan/dag.json. The driver, as code, appends events and applies repairs."
+decision = "0002 Q3"
 
 [[row]]
 id = "R-0259"
 section = "The org chart"
 rule = "Only the orchestrator talks to humans, and sends the messages to them."
 sources = ["A-331", "A-600", "B-645"]
-disposition = "Ambiguous"
-question = "When the same operation is blocked a second time, does the driver contact the owner directly, or does the orchestrator do it?"
-default = "The driver adds the question to the next questionnaire and marks it as a second block; the orchestrator sends it, so only the orchestrator talks to humans."
+disposition = "Formalized"
+unit = "machine"
 note = "Contradicts the rule that the driver asks a human directly when an operation is blocked a second time. B-645 also says that the reporter builds the messages."
+answer = "The driver adds the question to the next questionnaire, marked as a second block. The orchestrator sends it, so only the orchestrator talks to humans."
+decision = "0002 Q1"
 
 [[row]]
 id = "R-0260"
@@ -2176,6 +2217,7 @@ rule = "Each objective that the scheduler optimizes names how it can be gamed an
 sources = ["A-339", "B-359"]
 disposition = "Excluded"
 reason = "v0-scope: scheduler objectives are not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0266"
@@ -2217,6 +2259,7 @@ sources = ["A-345", "B-366"]
 disposition = "Excluded"
 reason = "v0-scope: ordering by uncertainty is a scheduler objective."
 note = "A reads 'should run early'; B reads 'must carry high uncertainty'. The difference does not matter while the scheduler is excluded."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0271"
@@ -2329,6 +2372,7 @@ rule = "The researcher cannot edit code, specs, statements or gates."
 sources = ["A-359", "B-380"]
 disposition = "Excluded"
 reason = "restatement: row R-0283 gives the researcher one write path, research/, so it cannot edit code, specs, statements or gates."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0285"
@@ -2638,6 +2682,7 @@ rule = "Long test suites have a fast mode that runs a fixed sample."
 sources = ["A-395", "B-421"]
 disposition = "Excluded"
 reason = "project-guidance: a fast mode with a fixed sample is a property of the project's own test suites."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0323"
@@ -2660,10 +2705,11 @@ id = "R-0325"
 section = "Prompting the agents > Rules for agentic work"
 rule = "The orchestrator and the reporter only propose; they do not act."
 sources = ["A-399", "B-424"]
-disposition = "Ambiguous"
-question = "The orchestrator writes plan repairs. Does 'the orchestrator and the reporter only propose, they do not act' mean that a repair takes effect only after the driver validates and applies it?"
-default = "Yes. The orchestrator and the reporter write proposals (repairs, briefs, questions, reports); only the driver applies a repair, after mechanical validation."
+disposition = "Formalized"
+unit = "plan"
 note = "B-424 reports a tension with the orchestrator writing the plan."
+answer = "Yes."
+decision = "0002 Q4"
 
 [[row]]
 id = "R-0326"
@@ -2776,6 +2822,7 @@ rule = "The work of many units is planned as an operations-research problem with
 sources = ["A-413", "B-439"]
 disposition = "Excluded"
 reason = "v0-scope: planning many units with a solver is the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0340"
@@ -2785,6 +2832,7 @@ sources = ["B-440"]
 disposition = "Excluded"
 reason = "v0-scope: the solver is the scheduler."
 resolution = "missed by A"
+approved = "decision 0001"
 
 [[row]]
 id = "R-0341"
@@ -2794,6 +2842,7 @@ sources = ["B-441"]
 disposition = "Excluded"
 reason = "v0-scope: filling nights and human days is scheduling around human hours."
 resolution = "missed by A"
+approved = "decision 0001"
 
 [[row]]
 id = "R-0342"
@@ -2821,6 +2870,7 @@ sources = ["B-442"]
 disposition = "Excluded"
 reason = "v0-scope: DAG objectives belong to the scheduler."
 resolution = "missed by A"
+approved = "decision 0001"
 
 [[row]]
 id = "R-0345"
@@ -2829,6 +2879,7 @@ rule = "The job shop keeps a unit's steps in loop order, gives each role pool a 
 sources = ["A-416", "B-445", "B-446", "B-447"]
 disposition = "Excluded"
 reason = "v0-scope: the job shop model is the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0346"
@@ -2837,6 +2888,7 @@ rule = "The mutant and kill steps of one unit never run on the same agent."
 sources = ["A-417", "B-448"]
 disposition = "Excluded"
 reason = "v0-scope: the job shop model is the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0347"
@@ -2845,6 +2897,7 @@ rule = "Two operations that write the same file never run at the same time."
 sources = ["A-418", "B-449", "A-577", "B-612"]
 disposition = "Excluded"
 reason = "v0-scope: the disjoint-files constraint belongs to the job shop model and to operations that run at once."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0348"
@@ -2854,6 +2907,7 @@ sources = ["B-444"]
 disposition = "Excluded"
 reason = "v0-scope: the job shop model is the scheduler."
 resolution = "missed by A"
+approved = "decision 0001"
 
 [[row]]
 id = "R-0349"
@@ -2862,6 +2916,7 @@ rule = "The knapsack round selection maximizes the risk removed, in the order of
 sources = ["A-419", "B-450"]
 disposition = "Excluded"
 reason = "v0-scope: round selection by knapsack is the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0350"
@@ -2870,16 +2925,19 @@ rule = "The knapsack respects the token, auditor-hour and CI-minute budgets and 
 sources = ["A-420", "B-451"]
 disposition = "Excluded"
 reason = "v0-scope: the knapsack model is the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0351"
 section = "Orchestrating parallel work"
 rule = "The mutant operator selection is a set cover at minimal cost in which each statement faces at least k operators that reach it."
 sources = ["A-421", "B-452"]
-disposition = "Ambiguous"
-question = "The method chooses mutation operators by a minimal-cost set cover in which each statement faces at least k operators that reach it, and does not give k. Is this set cover in v0, and what is k?"
-default = "Not in v0: the set cover is a solver model like the scheduler. v0 runs every operator in .pdd/mutation/ that reaches a statement."
+disposition = "Excluded"
+reason = "v0-scope: the operator set cover is a solver model, like the scheduler; v0 runs every operator that reaches a statement."
 note = "Both extractions report that k has no value."
+answer = "Not in v0: it is a solver model, like the scheduler. v0 runs every operator that reaches a statement."
+decision = "0002 Q20"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0352"
@@ -2896,6 +2954,7 @@ rule = "A unit depends on the frozen statements of what it calls, not on their i
 sources = ["A-423", "B-454"]
 disposition = "Excluded"
 reason = "v0-scope: callers and callees implementing in parallel is multi-unit work."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0354"
@@ -2904,6 +2963,7 @@ rule = "Each duration comes from logs of earlier operations of the same position
 sources = ["A-424", "B-455", "A-646", "B-695", "B-696"]
 disposition = "Excluded"
 reason = "v0-scope: duration estimates feed only the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0355"
@@ -2912,6 +2972,7 @@ rule = "Estimates on the critical path are refined first (should)."
 sources = ["A-425", "B-456"]
 disposition = "Excluded"
 reason = "v0-scope: estimate refinement serves the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0356"
@@ -2920,6 +2981,7 @@ rule = "When the audit constraint binds, the plan batches audits or shrinks stat
 sources = ["A-426", "B-457"]
 disposition = "Excluded"
 reason = "v0-scope: the audit constraint belongs to the scheduler's job shop model."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0357"
@@ -2928,6 +2990,7 @@ rule = "The plan is re-solved on events such as a survivor, a back-channel messa
 sources = ["A-427", "B-458"]
 disposition = "Excluded"
 reason = "v0-scope: re-solving is the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0358"
@@ -2936,6 +2999,7 @@ rule = "The solver input and solution are committed as JSON."
 sources = ["A-428", "B-459"]
 disposition = "Excluded"
 reason = "v0-scope: solver input and solution are scheduler files."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0359"
@@ -2944,6 +3008,7 @@ rule = "The plan relies on small units (should)."
 sources = ["A-429", "B-460"]
 disposition = "Excluded"
 reason = "project-guidance: the size of units is a choice of the project."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0360"
@@ -2952,6 +3017,7 @@ rule = "DAG edges come from static analysis of imports, the call graph or the bu
 sources = ["A-430", "B-461"]
 disposition = "Excluded"
 reason = "v0-scope: edges between units are multi-unit work."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0361"
@@ -2960,6 +3026,7 @@ rule = "Agents only describe each node and estimate its size; an edge that an ag
 sources = ["A-431", "B-462", "B-463"]
 disposition = "Excluded"
 reason = "v0-scope: edges between units are multi-unit work."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0362"
@@ -2968,6 +3035,7 @@ rule = "The scheduling model budgets specs and invariants at about 2 to 3 times 
 sources = ["A-432", "B-464"]
 disposition = "Excluded"
 reason = "v0-scope: effort budgets belong to the scheduling model."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0363"
@@ -2976,6 +3044,7 @@ rule = "Each operation has an uncertainty: how likely its result is to change th
 sources = ["A-433", "B-465"]
 disposition = "Excluded"
 reason = "v0-scope: uncertainty serves the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0364"
@@ -2984,6 +3053,7 @@ rule = "Uncertain operations are scheduled early."
 sources = ["A-434", "B-466"]
 disposition = "Excluded"
 reason = "v0-scope: early scheduling is the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0365"
@@ -2992,6 +3062,7 @@ rule = "The scheduling objective is the makespan plus a penalty on expected rewo
 sources = ["A-435", "B-467"]
 disposition = "Excluded"
 reason = "v0-scope: scheduling objectives belong to the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0366"
@@ -3000,6 +3071,7 @@ rule = "Each human is modelled as a machine with a calendar, and each agent pool
 sources = ["A-436", "B-468"]
 disposition = "Excluded"
 reason = "v0-scope: human calendars as machines belong to the job shop model."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0367"
@@ -3008,6 +3080,7 @@ rule = "Each human handoff is a batch: approvals and answers at the end of the d
 sources = ["A-437", "B-469"]
 disposition = "Excluded"
 reason = "v0-scope: batched handoffs are scheduling around human hours."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0368"
@@ -3016,16 +3089,19 @@ rule = "Audits and answers are scheduled only inside the human's working hours, 
 sources = ["A-438", "B-470"]
 disposition = "Excluded"
 reason = "v0-scope: placing work in working hours is scheduling around human hours."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0369"
 section = "Orchestrating parallel work > Human hours and agent nights"
 rule = "Questionnaires are sent before the end of the owner's day."
 sources = ["A-439", "B-471"]
-disposition = "Ambiguous"
-question = "Must pdd v0 send each questionnaire before the end of the owner's working day, or is that timing left to the scheduler after v0?"
-default = "Left to the scheduler after v0: in v0 the orchestrator sends a questionnaire when it is ready, and pdd.toml records the owner's hours."
+disposition = "Excluded"
+reason = "v0-scope: timing questionnaires by the owner's hours waits for the scheduler."
 note = "A reads should, B reads must. The rule depends on the open question of scheduling after v0."
+answer = "No, that waits for the scheduler. pdd.toml records the owner's hours."
+decision = "0002 Q27"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0370"
@@ -3034,6 +3110,7 @@ rule = "Questionnaires are sent early in the day when an answer can unblock work
 sources = ["A-440", "B-472"]
 disposition = "Excluded"
 reason = "v0-scope: send times are scheduling around human hours."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0371"
@@ -3042,6 +3119,7 @@ rule = "Long agent work runs at night: implementation, proofs, full mutation rou
 sources = ["A-441", "B-473"]
 disposition = "Excluded"
 reason = "v0-scope: night work is scheduling around human hours."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0372"
@@ -3050,6 +3128,7 @@ rule = "The objective is weighted toward work that the auditor can review at the
 sources = ["A-442", "B-474"]
 disposition = "Excluded"
 reason = "v0-scope: objective weights belong to the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0373"
@@ -3058,6 +3137,7 @@ rule = "Night work that needs a human answer stays off the plan unless it can co
 sources = ["A-443", "B-475"]
 disposition = "Excluded"
 reason = "v0-scope: night plans are scheduling around human hours."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0374"
@@ -3074,6 +3154,7 @@ rule = "After a repair, the solver re-plans from the repaired graph."
 sources = ["A-446", "B-478"]
 disposition = "Excluded"
 reason = "v0-scope: re-planning is the solver."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0376"
@@ -3082,6 +3163,7 @@ rule = "When a unit needs another unit's frozen statements, the repair adds an e
 sources = ["A-447", "B-479"]
 disposition = "Excluded"
 reason = "v0-scope: edges and cycles between units are multi-unit work."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0377"
@@ -3146,16 +3228,18 @@ rule = "When a new unit is found, the repair adds its nodes and edges."
 sources = ["A-455", "B-487"]
 disposition = "Excluded"
 reason = "v0-scope: finding new units is multi-unit work."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0385"
 section = "Orchestrating parallel work > Repairing the plan"
 rule = "When a unit is no longer needed, the repair cancels its nodes and keeps finished work in history."
 sources = ["A-456", "B-488"]
-disposition = "Ambiguous"
-question = "When a unit is no longer needed, may a repair cancel its nodes without the owner, given that repairs may add but not remove without the owner's signed approval?"
-default = "Yes, if the repair removes no gate, statement or holdout: cancelled nodes and their finished work stay in history. Removing a gate, statement or holdout still needs the owner's signed approval."
+disposition = "Formalized"
+unit = "plan"
 note = "B-488 reports a conflict with the rule that repairs may add, never remove, without the owner."
+answer = "Yes, if it removes no gate, statement or holdout. Cancelled work stays in history."
+decision = "0002 Q6"
 
 [[row]]
 id = "R-0386"
@@ -3172,6 +3256,7 @@ rule = "Re-solving keeps running operations fixed and penalizes moving operation
 sources = ["A-459", "B-492"]
 disposition = "Excluded"
 reason = "v0-scope: re-solving is the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0388"
@@ -3194,10 +3279,11 @@ id = "R-0390"
 section = "Orchestrating parallel work > Repairing the plan"
 rule = "Every worker session ends by writing a result file in the schema of its brief, and the driver checks the file against that schema."
 sources = ["A-462", "B-495", "A-491", "B-526"]
-disposition = "Ambiguous"
-question = "Which fields does a worker's result file hold: status, outputs and events (as the Claude Code section says), or result, notes, concerns, deviations, findings and open questions (as the repair section says)?"
-default = "One schema that holds both lists: status, outputs, events, notes, concerns, deviations, findings and open questions."
+disposition = "Formalized"
+unit = "config"
 note = "Line 515 lists result, notes, concerns, deviations, findings and open questions; line 543 lists status, outputs and events."
+answer = "One schema with both lists: status, outputs, events, notes, concerns, deviations, findings, open questions."
+decision = "0002 Q7"
 
 [[row]]
 id = "R-0391"
@@ -3223,15 +3309,17 @@ sources = ["B-497"]
 disposition = "Excluded"
 reason = "restatement: the orchestrator's obedience to the method is stated in detail by rows R-0392, R-0394, R-0398, R-0399 and R-0400."
 resolution = "missed by A"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0394"
 section = "Orchestrating parallel work > Checking the orchestrator"
 rule = "The operation state machine is written as a small model and model-checked."
 sources = ["A-465", "B-499"]
-disposition = "Ambiguous"
-question = "The method asks that the operation state machine be model-checked as a small model, and that the driver's transition function be in the verified core. Is a Verus proof over the transition function enough, or must pdd also run a separate model checker on the state machine file?"
-default = "In v0 the Verus proof over the transition function, which reads the same state machine file, is the model check; pdd runs no separate model checker."
+disposition = "Formalized"
+unit = "machine"
+answer = "No. Also run a model checker (for example TLA+) on the state machine file."
+decision = "0002 Q8"
 
 [[row]]
 id = "R-0395"
@@ -3262,10 +3350,11 @@ id = "R-0398"
 section = "Orchestrating parallel work > Checking the orchestrator"
 rule = "A repair may add nodes, edges and gates by itself, without the owner."
 sources = ["A-469", "B-503"]
-disposition = "Ambiguous"
-question = "May a plan repair add a gate without a proposal, although gate files change only through a proposal?"
-default = "No. A repair may add nodes and edges by itself and may attach an existing gate to an operation; a new gate file still goes through a proposal."
+disposition = "Formalized"
+unit = "plan"
 note = "B-503 reports that adding a gate conflicts with gate files changing only through a proposal."
+answer = "A repair may add any gate; a gate only makes checks stricter."
+decision = "0002 Q5"
 
 [[row]]
 id = "R-0399"
@@ -3338,11 +3427,12 @@ id = "R-0407"
 section = "Running it on Claude Code"
 rule = "The driver may be Python on the Claude Agent SDK or a loop over claude -p --output-format json."
 sources = ["B-513"]
-disposition = "Ambiguous"
-question = "The method builds the driver as Python on the Claude Agent SDK or as a loop over claude -p --output-format json; decision 0001 chose Rust with Verus. Is a Rust driver that loops over claude -p with JSON output acceptable?"
-default = "Yes: the Rust driver loops over claude -p --output-format json, which is the second option of the method."
+disposition = "External validator"
+validator = "human:owner"
 resolution = "missed by A"
 note = "A puts this in the note of A-480. B-513 reports that other languages are not mentioned."
+answer = "Yes. It is the method's second option."
+decision = "0002 Q9"
 
 [[row]]
 id = "R-0408"
@@ -3359,6 +3449,7 @@ rule = "The scheduler is an OR-Tools CP-SAT script that solves the job shop and 
 sources = ["A-482", "B-516"]
 disposition = "Excluded"
 reason = "v0-scope: the CP-SAT scheduler is not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0410"
@@ -3504,10 +3595,11 @@ id = "R-0427"
 section = "Running it on Claude Code"
 rule = "A need-info event moves Running to Blocked and routes the event to the orchestrator on the first block and to a human on the second."
 sources = ["A-501", "B-536"]
-disposition = "Ambiguous"
-question = "When the same operation is blocked a second time, does the driver contact the owner directly, or does the orchestrator do it?"
-default = "The driver adds the question to the next questionnaire and marks it as a second block; the orchestrator sends it, so only the orchestrator talks to humans."
+disposition = "Formalized"
+unit = "machine"
 note = "Contradicts the rule that only the orchestrator talks to humans."
+answer = "The driver adds the question to the next questionnaire, marked as a second block. The orchestrator sends it, so only the orchestrator talks to humans."
+decision = "0002 Q1"
 
 [[row]]
 id = "R-0428"
@@ -3522,10 +3614,11 @@ id = "R-0429"
 section = "Running it on Claude Code"
 rule = "Gating moves to Done when all gates pass and every review finding has a disposition; the driver merges, releases the successors and re-solves."
 sources = ["A-503", "B-538"]
-disposition = "Ambiguous"
-question = "When an operation passes all its gates, does the driver merge it to the main branch at once, or only after the auditor approves the batch it belongs to?"
-default = "The driver merges the operation into the unit's branch at Done; the unit merges to the main branch only after the auditor approves its batch."
+disposition = "Formalized"
+unit = "machine"
 note = "B-538 reports a conflict with the rule that a unit merges to the main branch only after its batch is approved."
+answer = "Done merges to main at once; batch approval only makes the freeze final."
+decision = "0002 Q2"
 
 [[row]]
 id = "R-0430"
@@ -3540,10 +3633,11 @@ id = "R-0431"
 section = "Running it on Claude Code"
 rule = "A gate failure with no retries left moves Gating to Blocked and routes the event."
 sources = ["A-505", "B-540"]
-disposition = "Ambiguous"
-question = "When the same operation is blocked a second time, does the driver contact the owner directly, or does the orchestrator do it?"
-default = "The driver adds the question to the next questionnaire and marks it as a second block; the orchestrator sends it, so only the orchestrator talks to humans."
+disposition = "Formalized"
+unit = "machine"
 note = "A reads 'routes the event'; B reads it as to the orchestrator first and to a human on the second block, which contradicts the rule that only the orchestrator talks to humans."
+answer = "The driver adds the question to the next questionnaire, marked as a second block. The orchestrator sends it, so only the orchestrator talks to humans."
+decision = "0002 Q1"
 
 [[row]]
 id = "R-0432"
@@ -3599,10 +3693,11 @@ id = "R-0438"
 section = "Running it on Claude Code"
 rule = "When the same operation is blocked a second time, the driver asks a human directly."
 sources = ["A-512", "B-547"]
-disposition = "Ambiguous"
-question = "When the same operation is blocked a second time, does the driver contact the owner directly, or does the orchestrator do it?"
-default = "The driver adds the question to the next questionnaire and marks it as a second block; the orchestrator sends it, so only the orchestrator talks to humans."
+disposition = "Formalized"
+unit = "machine"
 note = "Contradicts the rule that only the orchestrator talks to humans."
+answer = "The driver adds the question to the next questionnaire, marked as a second block. The orchestrator sends it, so only the orchestrator talks to humans."
+decision = "0002 Q1"
 
 [[row]]
 id = "R-0439"
@@ -3876,6 +3971,7 @@ sources = ["A-546", "B-583"]
 disposition = "Excluded"
 reason = "v0-scope: P90 finish dates come from the scheduler's simulation."
 note = "The value 2 is an example."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0472"
@@ -4015,6 +4111,7 @@ rule = "The method ships as four parts: a plugin, a separate driver, a per-proje
 sources = ["A-564", "B-600"]
 disposition = "Excluded"
 reason = "v0-scope: the project template is excluded from v0; the plugin, the driver and pdd.toml remain."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0489"
@@ -4064,6 +4161,7 @@ rule = "The template holds the engineering standard (lint rules, guards, CI, the
 sources = ["A-572", "A-573", "B-608"]
 disposition = "Excluded"
 reason = "v0-scope: the project template is excluded from v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0495"
@@ -4128,8 +4226,9 @@ id = "R-0502"
 section = "Packaging > What this method takes from them"
 rule = "A counterexample of the model is replayed against the real code and is a bug only if the code fails too; otherwise the model is wrong."
 sources = ["A-582", "B-618"]
-disposition = "Excluded"
-reason = "verifier-scope: replaying a counterexample tests the link of PROVEN ON LINKED MODEL; a Verus proof on the code has no separate model."
+disposition = "Formalized"
+unit = "levels"
+decision = "0002 Q39"
 
 [[row]]
 id = "R-0503"
@@ -4168,10 +4267,11 @@ id = "R-0507"
 section = "Packaging > Rejected ideas for the package"
 rule = "Routing and memory do not learn from use; this is never right for the agents that touch the trust root."
 sources = ["A-590", "B-629", "B-631"]
-disposition = "Ambiguous"
-question = "May pdd use routing or memory that learns from use for agents that do not touch the trust root?"
-default = "No. pdd v0 uses no routing or memory that learns from use for any agent; prompts change only through tested proposals."
+disposition = "Formalized"
+unit = "config"
 note = "B-629 reads a general ban; B-631 and the note of A-590 read the table's 'never' as limited to agents that touch the trust root."
+answer = "Yes, for agents that do not touch the trust root."
+decision = "0002 Q32"
 
 [[row]]
 id = "R-0508"
@@ -4189,6 +4289,7 @@ sources = ["B-636"]
 disposition = "Excluded"
 reason = "project-guidance: AEL is a candidate architecture gate for projects in languages with no import-contract tool."
 resolution = "missed by A"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0510"
@@ -4197,6 +4298,7 @@ rule = "Bend is not a default verifier, and a claim on Bend code is at most PROV
 sources = ["A-593", "B-637", "A-594", "B-638"]
 disposition = "Excluded"
 reason = "verifier-scope: Bend is not a verifier that pdd v0 supports."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0511"
@@ -4341,10 +4443,12 @@ id = "R-0528"
 section = "Talking to the humans > Reports for the auditor"
 rule = "Now and then, a change with a known fault goes into the review queue through a separate test channel, marked in the plan store but not in the report (should)."
 sources = ["A-614", "B-658"]
-disposition = "Ambiguous"
-question = "Owner and auditor are the same person, so the method says seeded review is impossible. Should pdd v0 build the seeded-review channel at all?"
-default = "No. pdd v0 builds no seeded-review channel and each report states that seeded review is impossible; the seeded-review rows apply when a separate auditor joins."
+disposition = "Excluded"
+reason = "v0-scope: no seeded-review channel while the owner is also the auditor; every report says so."
 note = "Both extractions report that the frequency is not given; A-614 reports that this is impossible when owner and auditor are one person."
+answer = "No. Every report says so. pdd.toml keeps the attention budget per gate."
+decision = "0002 Q25"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0529"
@@ -4525,10 +4629,11 @@ id = "R-0550"
 section = "Talking to the humans > Estimates and blockers"
 rule = "Every report to a human starts with the blockers, then gives the finish dates."
 sources = ["A-636", "B-685"]
-disposition = "Ambiguous"
-question = "A report for the auditor starts with the decision to make, and every report to a human starts with the blockers. Which comes first, and in which reports?"
-default = "A report that asks for one decision starts with that decision; a status report starts with the blockers, then the finish dates (no finish dates in v0, which has no scheduler)."
+disposition = "Formalized"
+unit = "reports"
 note = "Contradicts the rule that a report starts with the decision the auditor must make."
+answer = "A report that asks for one decision starts with it; a status report starts with the blockers."
+decision = "0002 Q26"
 
 [[row]]
 id = "R-0551"
@@ -4577,6 +4682,7 @@ rule = "The 'Cost' field of a blocker gives the finish-date delay per blocked da
 sources = ["A-642", "B-691"]
 disposition = "Excluded"
 reason = "v0-scope: the delay per blocked day comes from the schedule."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0557"
@@ -4601,6 +4707,7 @@ rule = "Each estimate is given as a range."
 sources = ["A-645", "B-694"]
 disposition = "Excluded"
 reason = "v0-scope: estimates of finish dates come from the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0560"
@@ -4609,6 +4716,7 @@ rule = "The schedule is simulated many times with sampled durations, and the P50
 sources = ["A-647", "B-697"]
 disposition = "Excluded"
 reason = "v0-scope: the simulation of the schedule is the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0561"
@@ -4617,6 +4725,7 @@ rule = "An agent's own estimate of its time is never used."
 sources = ["A-648", "B-698"]
 disposition = "Excluded"
 reason = "v0-scope: time estimates serve the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0562"
@@ -4625,6 +4734,7 @@ rule = "When the P90 moves by more than the pdd.toml limit, the orchestrator sen
 sources = ["A-649", "B-699"]
 disposition = "Excluded"
 reason = "v0-scope: P90 notices need the scheduler's simulation."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0563"
@@ -4633,6 +4743,7 @@ rule = "Each estimate and its outcome are recorded, and the share of finishes in
 sources = ["A-650", "B-700"]
 disposition = "Excluded"
 reason = "v0-scope: estimates and P90 come from the scheduler."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0564"
@@ -4688,10 +4799,11 @@ id = "R-0570"
 section = "The evidence-only feedback channel"
 rule = "A message that the source is ambiguous at section S carries two readings and an input where they differ; the human auditor decides, and the decision is recorded with a citation."
 sources = ["A-657", "B-708"]
-disposition = "Ambiguous"
-question = "When an agent reports that the source is ambiguous (two readings and an input where they differ), who decides: the auditor, as this rule says, or the owner, as other rules say?"
-default = "The owner decides in the auditor role (one person here), and the driver records the decision with its citation."
+disposition = "Formalized"
+unit = "machine"
 note = "B-708 notes that elsewhere the owner, not the auditor, decides ambiguities."
+answer = "The owner. Here one person holds both roles; the driver records the decision with its citation."
+decision = "0002 Q14"
 
 [[row]]
 id = "R-0571"
@@ -4844,6 +4956,7 @@ rule = "When the nodes that a deferral waits on finish, the scheduler puts the d
 sources = ["A-676", "B-729"]
 disposition = "Excluded"
 reason = "v0-scope: the scheduler and its ready set are not in v0; the deferral node and its edges are row R-0588."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0590"
@@ -4935,6 +5048,7 @@ rule = "The clean build runs `lake build` with warnings as errors, so any `sorry
 sources = ["A-686", "B-740"]
 disposition = "Excluded"
 reason = "verifier-scope: `lake build` and `sorry` are Lean; the Verus build with proof shortcuts banned is a stage 0 check."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0601"
@@ -4943,6 +5057,7 @@ rule = "`#print axioms` on every theorem lists only `propext`, `Classical.choice
 sources = ["A-687", "B-741"]
 disposition = "Excluded"
 reason = "verifier-scope: `#print axioms` and these axioms are Lean."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0602"
@@ -4951,6 +5066,7 @@ rule = "The project decides up front whether `native_decide` is allowed, because
 sources = ["A-688", "B-742"]
 disposition = "Excluded"
 reason = "verifier-scope: `native_decide` is a Lean tactic."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0603"
@@ -4959,6 +5075,7 @@ rule = "The banned-constructs gate rejects `sorry`, `axiom`, `unsafe`, `implemen
 sources = ["A-689", "B-743"]
 disposition = "Excluded"
 reason = "verifier-scope: the list names Lean constructs; the Verus shortcuts are allow-listed in row R-0604."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0604"
@@ -5016,6 +5133,7 @@ rule = "Comparator checks, in a sandbox, the statements file as the challenge an
 sources = ["A-696", "B-750"]
 disposition = "Excluded"
 reason = "verifier-scope: Comparator is a Lean tool."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0611"
@@ -5024,6 +5142,7 @@ rule = "The independent-kernel gate replays the environment through a second che
 sources = ["A-697", "B-751"]
 disposition = "Excluded"
 reason = "verifier-scope: the second-kernel replay is Lean tooling; Verus has no second kernel to replay."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0612"
@@ -5040,6 +5159,7 @@ rule = "The cheaper gates are kept as well, rather than relying on Comparator al
 sources = ["A-699", "B-753"]
 disposition = "Excluded"
 reason = "verifier-scope: Comparator is a Lean tool."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0614"
@@ -5177,6 +5297,7 @@ rule = "Higher-order mutants and theorem ablation run at night, within the knaps
 sources = ["A-716", "B-770"]
 disposition = "Excluded"
 reason = "v0-scope: the night knapsack belongs to the scheduler, which is not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0631"
@@ -5250,6 +5371,7 @@ sources = ["A-726", "B-780"]
 disposition = "Excluded"
 reason = "project-guidance: how a project wires golden cases into its build is its own choice; `#guard` is Lean."
 note = "A reads should, B reads must."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0640"
@@ -5259,6 +5381,7 @@ sources = ["A-727"]
 disposition = "Excluded"
 reason = "project-guidance: whether an old system exists is a fact of the project, not of pdd."
 resolution = "missed by B"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0641"
@@ -5275,6 +5398,7 @@ rule = "The reference comparison counts only if the new side was written without
 sources = ["A-729", "B-783"]
 disposition = "Excluded"
 reason = "project-guidance: pdd cannot check what a writer read before pdd ran."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0643"
@@ -5363,6 +5487,7 @@ rule = "The mechanical operators include the wrong constant from a neighboring c
 sources = ["A-740", "B-794"]
 disposition = "Excluded"
 reason = "project-guidance: neighboring configurations (last year's, another region's) are domain data of the project."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0654"
@@ -5451,10 +5576,11 @@ id = "R-0664"
 section = "Mutants and kill statements"
 rule = "A mutant that does not compile counts as killed by types; the type system is the evidence."
 sources = ["A-751", "B-804"]
-disposition = "Ambiguous"
-question = "Does a mutant that does not compile count as killed, given the rule that only a refutation kills a mutant?"
-default = "No: a mutant that does not compile is not a kill, because only a refutation kills. The report lists it apart as rejected by types. This matches the stage 0 mutant gate (proposal 0000, accepted)."
+disposition = "Formalized"
+unit = "statements"
 note = "B-804 notes a possible tension with \"Only a refutation kills\"."
+answer = "No. It is listed apart as rejected by types. This matches the stage 0 mutant gate, which the owner accepted."
+decision = "0002 Q19"
 
 [[row]]
 id = "R-0665"
@@ -5511,6 +5637,7 @@ rule = "Severity is scored only where the domain defines it."
 sources = ["A-759", "B-811"]
 disposition = "Excluded"
 reason = "project-guidance: severity is a property of the domain, which pdd does not define."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0672"
@@ -5543,6 +5670,7 @@ rule = "The night's knapsack picks the higher-order mutant pairs that it can aff
 sources = ["A-763", "B-816"]
 disposition = "Excluded"
 reason = "v0-scope: the knapsack is not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0676"
@@ -5640,6 +5768,7 @@ rule = "Unresolved candidates are counted with the search spent on them."
 sources = ["A-775", "B-828"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0667."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0688"
@@ -5769,6 +5898,7 @@ rule = "Before adding a shared contract, search for an existing one, and registe
 sources = ["A-792", "B-850"]
 disposition = "Excluded"
 reason = "project-guidance: whether an agent searched first is not visible to a program."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0704"
@@ -5825,6 +5955,7 @@ rule = "Projects take the standard from a template and pull its updates."
 sources = ["A-799", "B-857"]
 disposition = "Excluded"
 reason = "v0-scope: the project template is not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0711"
@@ -6139,10 +6270,11 @@ id = "R-0749"
 section = "Self-healing guards"
 rule = "When a new model arrives, the parts of the method are removed one at a time on a pilot project and the escaped defects compared; a part that is no longer load-bearing is dropped."
 sources = ["A-845", "B-904", "A-846", "B-905"]
-disposition = "Ambiguous"
-question = "What evidence lets pdd drop a part of the method after a pilot with a new model, for example how many units with no rise in escaped defects?"
-default = "pdd v0 drops no part on its own: an ablation result goes to the owner as a proposal, and the gates that guard a guarantee level stay."
+disposition = "Formalized"
+unit = "proposals"
 note = "Depends on the open owner question about the criteria to drop a unit."
+answer = "pdd drops nothing on its own. An ablation result goes to the owner as a proposal."
+decision = "0002 Q33"
 
 [[row]]
 id = "R-0750"
@@ -6354,6 +6486,7 @@ rule = "Representations that keep proofs automatic are preferred."
 sources = ["A-880", "B-940"]
 disposition = "Excluded"
 reason = "project-guidance: representation choices belong to the project."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0776"
@@ -6362,6 +6495,7 @@ rule = "Integers in the smallest unit are used, not floating point, where the do
 sources = ["A-881", "B-941"]
 disposition = "Excluded"
 reason = "project-guidance: number representations belong to the project."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0777"
@@ -6370,6 +6504,7 @@ rule = "Where the domain needs floating point, the error bound is part of the cl
 sources = ["A-882", "B-942"]
 disposition = "Excluded"
 reason = "project-guidance: number representations belong to the project."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0778"
@@ -6378,6 +6513,7 @@ rule = "Nonlinear arithmetic is kept in small separate lemmas."
 sources = ["A-883", "B-943"]
 disposition = "Excluded"
 reason = "project-guidance: proof structure advice that pdd cannot check."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0779"
@@ -6386,6 +6522,7 @@ rule = "Heavy libraries are avoided in the core unless a proof needs them."
 sources = ["A-884", "B-944"]
 disposition = "Excluded"
 reason = "project-guidance: library choice belongs to the project."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0780"
@@ -6443,6 +6580,7 @@ rule = "A known-good oracle splits a monolithic task into parallel units."
 sources = ["A-893", "B-954"]
 disposition = "Excluded"
 reason = "v0-scope: several units in parallel are not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0787"
@@ -6467,6 +6605,7 @@ rule = "A recurring gardening operation, scheduled at night, handles guard and d
 sources = ["A-896", "B-957"]
 disposition = "Excluded"
 reason = "v0-scope: night scheduling belongs to the scheduler, which is not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0790"
@@ -6485,6 +6624,7 @@ sources = ["A-898"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0686."
 resolution = "missed by B"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0792"
@@ -6519,6 +6659,7 @@ rule = "Parallel writers work on disjoint units, set by the job shop model, with
 sources = ["A-900", "A-920", "B-976"]
 disposition = "Excluded"
 reason = "v0-scope: parallel writers and the job shop are not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0796"
@@ -6568,6 +6709,7 @@ rule = "Proofs sit next to the code they cover."
 sources = ["A-906", "B-966"]
 disposition = "Excluded"
 reason = "project-guidance: file layout of proofs belongs to the project; Verus proofs sit in the code by design."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0802"
@@ -6576,6 +6718,7 @@ rule = "Small files are a condition for the agent to work, not only a style rule
 sources = ["A-907", "B-967"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0701."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0803"
@@ -6584,6 +6727,7 @@ rule = "Where the spec can run, it is run: the result is PROVEN ON CODE by const
 sources = ["A-908", "B-968"]
 disposition = "Excluded"
 reason = "project-guidance: whether a spec can run as the shipped code depends on the project's domain."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0804"
@@ -6593,6 +6737,7 @@ sources = ["A-909"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0890 (a witness for each hypothesis)."
 resolution = "missed by B"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0805"
@@ -6611,6 +6756,7 @@ sources = ["A-911"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0691."
 resolution = "split differently: see R-0807"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0807"
@@ -6619,6 +6765,7 @@ rule = "No finding exists without a minimal reproducer."
 sources = ["A-912", "B-969"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0694."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0808"
@@ -6628,16 +6775,19 @@ sources = ["A-913"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0619."
 resolution = "missed by B"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0809"
 section = "Lessons from teams that ship with agents"
 rule = "The human writes the proof sketch, and the implementer writes the proof."
 sources = ["A-914", "B-970"]
-disposition = "Ambiguous"
-question = "Should pdd expect the owner to write a proof sketch for each statement, or is a sketch optional?"
-default = "Optional: the owner may attach a sketch to a statement, and the implementer writes the proof either way."
+disposition = "Excluded"
+reason = "project-guidance: a proof sketch by the owner is optional, so pdd does not check for one."
 note = "A reads should, B reads may."
+answer = "Optional."
+decision = "0002 Q31"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0810"
@@ -6647,6 +6797,7 @@ sources = ["A-915"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0684."
 resolution = "missed by B"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0811"
@@ -6655,6 +6806,7 @@ rule = "A deterministic replay is the format of each failure report."
 sources = ["A-916", "B-971"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0693."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0812"
@@ -6734,9 +6886,10 @@ id = "R-0821"
 section = "Rejected ideas"
 rule = "A human does not review every code change; proofs and gates review the code."
 sources = ["A-927", "B-985"]
-disposition = "Ambiguous"
-question = "The method rejects a human review of every code change, but today the owner reviews and merges each pull request of pdd. Should pdd's merge flow keep that review?"
-default = "Yes until the first release: stage 0 alone is the gate and the owner merges each pull request; after it, gates review code and the owner reviews only what no gate covers."
+disposition = "External validator"
+validator = "github-settings"
+answer = "Yes until the first release, while stage 0 is the gate. After it, the owner reviews only what no gate covers."
+decision = "0002 Q13"
 
 [[row]]
 id = "R-0822"
@@ -6769,6 +6922,7 @@ rule = "Work does not run one task at a time; it is a DAG scheduled as a job sho
 sources = ["A-931", "B-991"]
 disposition = "Excluded"
 reason = "v0-scope: the job shop schedule is not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0826"
@@ -6969,10 +7123,11 @@ id = "R-0850"
 section = "Proposals in the style of Python's PEPs > Statuses, roles and records"
 rule = "Final means frozen."
 sources = ["A-960", "B-1024"]
-disposition = "Ambiguous"
-question = "A proposal is Final only once its reference implementation exists, but statements freeze before they are implemented. Is a statement frozen when its proposal is Accepted, or only when it is Final?"
-default = "Frozen when Accepted; Final then records that the implementation and its proof exist."
+disposition = "Formalized"
+unit = "proposals"
 note = "B-1024 notes the tension between Final needing a reference implementation and statements freezing before implementation. Related to the open question whether a freeze is provisional by default."
+answer = "Yes. Final records that the implementation and its proof exist."
+decision = "0002 Q12"
 
 [[row]]
 id = "R-0851"
@@ -7118,6 +7273,7 @@ rule = "The human decision points of PEPs are kept: the decider, the resolution,
 sources = ["A-978", "B-1042"]
 disposition = "Excluded"
 reason = "restatement: repeats rows R-0856, R-0857 and R-0858."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0869"
@@ -7134,6 +7290,7 @@ rule = "A new project pilots the full loop on one small vertical slice before sc
 sources = ["A-980", "B-1044"]
 disposition = "Excluded"
 reason = "restatement: repeats rows R-0911 and R-0912."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0871"
@@ -7166,16 +7323,18 @@ rule = "The project chooses number representations: the smallest integer unit, a
 sources = ["A-984", "B-1048"]
 disposition = "Excluded"
 reason = "project-guidance: number representations belong to the project."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0875"
 section = "Starting a new project"
 rule = "CI runs every gate on every change."
 sources = ["A-985", "B-1049"]
-disposition = "Ambiguous"
-question = "The setup checklist says CI runs every gate on every change, but the table \"When each check runs\" runs some checks only per release or at night. Which one wins?"
-default = "The table wins: every change triggers the gates that the table assigns to that kind of change."
+disposition = "Formalized"
+unit = "gates"
 note = "Contradicts the timing table rows of this chunk."
+answer = "The table."
+decision = "0002 Q30"
 
 [[row]]
 id = "R-0876"
@@ -7201,6 +7360,7 @@ rule = "The project collects golden cases with citations and wires them in as co
 sources = ["A-989", "B-1053"]
 disposition = "Excluded"
 reason = "restatement: repeats rows R-0637 and R-0639."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0879"
@@ -7209,6 +7369,7 @@ rule = "If an old system exists, the project sets up the reference comparison."
 sources = ["A-990", "B-1054"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0641."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0880"
@@ -7217,6 +7378,7 @@ rule = "The project writes the mechanical mutation operators and the property-te
 sources = ["A-991", "B-1055"]
 disposition = "Excluded"
 reason = "restatement: repeats rows R-0648 and R-0657."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0881"
@@ -7233,6 +7395,7 @@ rule = "The work is a DAG of (unit, step) operations, scheduled as a job shop, w
 sources = ["A-993", "B-1057"]
 disposition = "Excluded"
 reason = "v0-scope: the job shop, the knapsack and the solver are not in v0."
+approved = "decision 0001"
 
 [[row]]
 id = "R-0883"
@@ -7266,6 +7429,7 @@ rule = "The project takes the engineering standard from a template and pulls its
 sources = ["A-997", "B-1061"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0710."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0887"
@@ -7274,6 +7438,7 @@ rule = "The project sets up every level of the testing pyramid and decides what 
 sources = ["A-998", "B-1062"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0713."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0888"
@@ -7282,16 +7447,18 @@ rule = "The project turns each escaped mistake into a guard, the earliest one th
 sources = ["A-999", "B-1063"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0729."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0889"
 section = "Starting a new project"
 rule = "Each human's working hours and time zone are entered in the scheduler."
 sources = ["A-1000", "B-1064"]
-disposition = "Ambiguous"
-question = "v0 has no scheduler. Should pdd.toml in v0 still record each human's working hours and time zone?"
-default = "Yes: pdd.toml records them as data (the owner: Santiago evenings, America/Santiago), and nothing in v0 schedules by them."
+disposition = "Formalized"
+unit = "config"
 note = "Depends on the scheduler, which decision 0001 leaves out of v0."
+answer = "Yes."
+decision = "0002 Q28"
 
 [[row]]
 id = "R-0890"
@@ -7332,6 +7499,7 @@ rule = "The project starts the trusted-base list and requires a signature for ea
 sources = ["A-1005", "B-1069"]
 disposition = "Excluded"
 reason = "restatement: repeats rows R-0615 and R-0617."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0895"
@@ -7348,6 +7516,7 @@ rule = "Each theorem hypothesis gets a home: a guard, a monitor or a written ass
 sources = ["A-1007", "B-1071"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0764."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0897"
@@ -7370,10 +7539,12 @@ id = "R-0899"
 section = "Starting a new project"
 rule = "The project sets up the seeded-review channel and the attention budget per gate."
 sources = ["A-1010", "B-1074"]
-disposition = "Ambiguous"
-question = "You are both owner and auditor, so seeded review is impossible. Should pdd v0 still build the seeded-review channel, and keep an attention budget per gate?"
-default = "No seeded-review channel in v0; pdd.toml keeps the attention budget per gate, and every report states that the audit is not independent."
+disposition = "Excluded"
+reason = "v0-scope: no seeded-review channel while the owner is also the auditor; every report says so."
 note = "Both entries note the conflict with the owner-is-auditor case."
+answer = "No. Every report says so. pdd.toml keeps the attention budget per gate."
+decision = "0002 Q25"
+approved = "decision 0002"
 
 [[row]]
 id = "R-0900"
@@ -7407,6 +7578,7 @@ rule = "The red and green builds are separate, and the axioms of every transitiv
 sources = ["A-1014", "B-1078"]
 disposition = "Excluded"
 reason = "restatement: repeats rows R-0608 and R-0609."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0904"
@@ -7415,6 +7587,7 @@ rule = "Every decoder and encoder gets a check from the ladder of evidence."
 sources = ["A-1015", "B-1079"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0771."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0905"
@@ -7437,10 +7610,11 @@ id = "R-0907"
 section = "Starting a new project"
 rule = "The project installs the plugin and a skills pack for the verifier, sets up the driver, writes pdd.toml, and generates the project from the template."
 sources = ["A-1018", "B-1082"]
-disposition = "Ambiguous"
-question = "In v0, which of these setup steps does pdd perform itself: installing the plugin and a Verus skills pack, setting up the driver, writing pdd.toml? (The project template is out of v0.)"
-default = "v0 writes and validates pdd.toml and sets up the driver; installing the plugin and the skills pack is a documented manual step; there is no template."
+disposition = "Formalized"
+unit = "config"
 note = "Mixes v0 parts (pdd.toml, driver) with the excluded project template."
+answer = "It writes and checks pdd.toml and sets up the driver. Installing the plugin and a Verus skills pack is a documented manual step. No template."
+decision = "0002 Q29"
 
 [[row]]
 id = "R-0908"
@@ -7491,6 +7665,7 @@ disposition = "Excluded"
 reason = "restatement: repeats row R-0890."
 resolution = "split differently: see R-0890"
 note = "From the comparison table row for this method."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0914"
@@ -7500,6 +7675,7 @@ sources = ["A-891", "B-953"]
 disposition = "Excluded"
 reason = "restatement: repeats row R-0820."
 note = "From the comparison table."
+approved = "decision 0002"
 
 [[row]]
 id = "R-0915"
@@ -7513,7 +7689,6 @@ note = "Orchestrator review: moved from the rejections. The owner set this as a 
 [[rejected]]
 ids = ["A-029", "B-032"]
 reason = "Status of the method document (it counts as a standard after one slice has run); it states no rule for pdd to check."
-
 
 [[rejected]]
 ids = ["A-044"]
