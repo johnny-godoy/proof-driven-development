@@ -28,7 +28,7 @@ one disposition, and two isolated agents extract the list.
 | --- | --- |
 | `extractions/a.toml`, `extractions/b.toml` | The two extractions, with their self-reported context manifests |
 | `spec/coverage.toml` | The matrix: `[[row]]` with `id`, `rule`, `sources`, `disposition` and the field it needs; `[[rejected]]` entries with a reason |
-| `questionnaires/0002-ambiguous-rules.md` | The questions for the owner, each with a default |
+| `questionnaires/0002-ambiguous-rules.toml`, `.html` | The questions for the owner, each with a default: the TOML file is the source, and `scripts/render_questionnaire.py` renders the interactive page that builds the answer to paste |
 | `prompts/extract-rules.md`, `prompts/merge-coverage.md` | The briefs, including the disposition policy and the closed lists of units, validators and reasons |
 | `scripts/` | `check_extraction.py` (quote check), `match_extractions.py` (grouping), `join_chunks.py`, `check_coverage.py` (the coverage check), and `test_checks.py` (controls for the two checks) |
 
