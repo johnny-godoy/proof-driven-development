@@ -1,0 +1,14 @@
+# pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
+# pdd-stale: false
+# Context manifest of extraction B, as the agent reported it (self-reported, not checked).
+file read: /tmp/pdd-extract/B/method.md (Read tool, lines 1-1314, in four parts)
+command: wc -l /tmp/pdd-extract/B/method.md; grep -n '^#' /tmp/pdd-extract/B/method.md
+command: cat > /tmp/pdd-extract/B/extraction.toml <<'EOF' (header lines); cat /tmp/pdd-extract/B/extraction.toml
+command: python3 -I - (inline script, stdin only) chunk 1: validate quotes against method.md and append entries to extraction.toml
+command: python3 -I - (inline script, stdin only) chunk 2: validate quotes against method.md and append entries to extraction.toml
+command: python3 -I - (inline script, stdin only) chunk 3: validate quotes against method.md and append entries to extraction.toml
+command: python3 -I - (inline script, stdin only) chunk 4: validate quotes against method.md and append entries to extraction.toml
+command: python3 -I - (inline script, stdin only) chunk 5: validate quotes against method.md and append entries to extraction.toml
+command: python3 -I - (inline script, stdin only): parse extraction.toml, sort entries in file order, renumber B-001.., rewrite, re-validate quotes; head -20 /tmp/pdd-extract/B/extraction.toml
+command: python3 -I - (inline script, stdin only): look up entry ids by quote fragment for the final report
+command: cat > /tmp/pdd-extract/B/manifest.txt (this file)
