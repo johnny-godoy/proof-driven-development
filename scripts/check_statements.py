@@ -11,7 +11,14 @@ that:
 - uses `forall` or `exists` in the predicate, because the mutant judge must
   evaluate the predicate at one concrete input;
 - calls a function of the unit's spec (spec.rs) in the predicate, because a
-  statement that restates the spec cannot catch the spec's own errors.
+  statement that restates the spec cannot catch the spec's own errors;
+- defines any spec function other than sNN (a helper would escape the
+  checks above);
+- has a proof sNN_holds that does not ensure sNN(<params>, spec_step(<params>)).
+
+With --implementation PATH FN, it also checks that the exec function FN
+ensures sNN(...) for every statement, so a new statement cannot be left out
+of the code's contract.
 
 With --wire, it writes core/src/statements.rs, which includes every
 statement file by #[path], and adds `pub mod statements;` to the verus!
@@ -34,6 +41,10 @@ FIELDS = ("status", "method-commit", "stale", "source", "claim")
 SPEC_FN_NAME = re.compile(r"\bspec\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)")
 STATEMENT_NAME = re.compile(r"^s\d\d$")
 MAX_STATEMENTS = 10
+
+
+def norm(text):
+    return re.sub(r"\s+", "", text)
 
 
 def predicate_body(code, name):
@@ -76,14 +87,32 @@ def check(repo, unit):
         if body is None:
             findings.append(f"{rel}: no `pub open spec fn {name}(`")
             continue
-        if not re.search(rf"\bproof\s+fn\s+{name}_holds\s*\(", code):
-            findings.append(f"{rel}: no `proof fn {name}_holds(`")
+        holds = re.search(rf"\bproof\s+fn\s+{name}_holds\s*\(([^)]*)\)\s*ensures\s+{name}\s*\(([^;{{]*)\)\s*,?\s*\{{", code)
+        params = [x.split(":")[0].strip() for x in holds.group(1).split(",") if x.strip()] if holds else []
+        args = ", ".join(params)
+        if not holds or norm(holds.group(2)) != norm(f"{args}, spec_step({args})"):
+            findings.append(f"{rel}: `proof fn {name}_holds(...)` must ensure `{name}(<its parameters>, spec_step(<its parameters>))`")
+        others = [n for n in SPEC_FN_NAME.findall(code) if n != name]
+        if others:
+            findings.append(f"{rel}: a statement file defines one spec function, `{name}`; found {others}")
         if re.search(r"\b(forall|exists)\b", body):
             findings.append(f"{rel}: the predicate uses a quantifier; the judge cannot evaluate it at one input")
         for fn in sorted(spec_fns):
             if re.search(rf"\b{fn}\s*\(", body):
                 findings.append(f"{rel}: the predicate calls `{fn}` of the spec; state the property directly")
     return findings
+
+
+def check_implementation(repo, unit, path, fn):
+    """The exec function `fn` in `path` ensures sNN(...) for every statement of the unit."""
+    repo = Path(repo)
+    code = strip_rust((repo / path).read_text())
+    m = re.search(rf"\bfn\s+{fn}\s*\([^)]*\)\s*->\s*\([^)]*\)\s*ensures(.*?)\n\{{", code, re.S)
+    if not m:
+        return [f"{path}: no `fn {fn}(...) -> (r: ...) ensures ...`"]
+    ensured = set(re.findall(r"\b(s\d\d)\s*\(", m.group(1)))
+    names = {p.stem for p in (repo / "statements" / unit).glob("s*.rs")}
+    return [f"{path}: `{fn}` does not ensure {n}" for n in sorted(names - ensured)]
 
 
 def wire(repo, unit):
@@ -107,8 +136,12 @@ def main():
     ap.add_argument("--repo", default=str(ROOT))
     ap.add_argument("--unit", default="machine")
     ap.add_argument("--wire", action="store_true")
+    ap.add_argument("--implementation", nargs=2, metavar=("PATH", "FN"),
+                    help="also check that exec function FN in PATH ensures every statement")
     a = ap.parse_args()
     findings = check(a.repo, a.unit)
+    if a.implementation:
+        findings += check_implementation(a.repo, a.unit, *a.implementation)
     for f in findings:
         print(f"FAIL  {f}")
     if a.wire and not findings:

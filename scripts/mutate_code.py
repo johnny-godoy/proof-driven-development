@@ -17,7 +17,9 @@ runs the pinned Verus with --no-cheating, as stage 0's mutant gate does. A
 mutant that fails a postcondition sNN(op, ev, f, r) is written as mutants/<unit>/code/cNN.patch
 with the header lines that the gate reads. A mutant that verifies is a
 survivor: the statements allow it. It is reported, not archived, because the
-gate would reject it. A mutant that does not compile is dropped.
+gate would reject it, and the exit code is 1. A mutant that fails only a
+helper's own contract, or does not compile, is not kept; the counts of each
+kind go to stderr.
 """
 
 import argparse
@@ -89,7 +91,10 @@ def main():
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args()
     repo = Path(a.repo)
-    rel = a.file.as_posix()
+    target = a.file if a.file.is_absolute() else repo / a.file
+    rel = target.resolve().relative_to(repo.resolve()).as_posix()
+    if not rel.startswith("core/"):
+        raise SystemExit("the file must be under core/")
     text = (repo / rel).read_text()
     spec = (repo / "core" / "src" / a.unit / "spec.rs").read_text()
     states, routes = enum_variants(spec, "OpState"), enum_variants(spec, "RouteTarget")
@@ -117,7 +122,16 @@ def main():
             entry["patch"] = f"c{n:02d}.patch"
         summary.append(entry)
     print(json.dumps(summary, indent=2))
-    return 0
+    counts = {}
+    for e in summary:
+        kind = ("rejected by a statement" if e.get("patch") else
+                "survivor (verifies)" if e["status"] == "pass" else
+                "fails only a helper contract" if e["status"] == "verify-fail" else
+                f"does not reach verification ({e['status']})")
+        counts[kind] = counts.get(kind, 0) + 1
+    for kind, n in counts.items():
+        print(f"{n:4}  {kind}", file=sys.stderr)
+    return 0 if counts.get("survivor (verifies)", 0) == 0 else 1
 
 
 if __name__ == "__main__":

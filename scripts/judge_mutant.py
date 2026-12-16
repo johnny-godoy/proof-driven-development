@@ -49,7 +49,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "stage0"))
-from lib import header, run_verus  # noqa: E402
+from lib import header, run_verus, strip_rust  # noqa: E402
 
 SPEC_FN = re.compile(r"pub\s+open\s+spec\s+fn\s+spec_step\s*\(([^)]*)\)\s*->\s*([^{]+?)\s*\{", re.S)
 MUTANT_FN = re.compile(r"pub\s+open\s+spec\s+fn\s+mutant_step\s*\(([^)]*)\)\s*->\s*([^{]+?)\s*\{", re.S)
@@ -66,6 +66,28 @@ def params(text):
     return out
 
 
+def split_top(text):
+    """Split on commas that are not inside (), [] or {}; refuse unbalanced text."""
+    parts, depth, cur = [], 0, ""
+    for ch in text:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth < 0:
+                raise SystemExit("pdd-input has unbalanced brackets")
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if depth != 0:
+        raise SystemExit("pdd-input has unbalanced brackets")
+    if cur.strip():
+        parts.append(cur)
+    return [x.strip() for x in parts]
+
+
 def norm(text):
     return " ".join(text.split())
 
@@ -77,6 +99,28 @@ def mutant_body(text):
     while i < len(lines) and (not lines[i].strip() or lines[i].lstrip().startswith("//")):
         i += 1
     return "\n".join(lines[i:]).strip() + "\n"
+
+
+ITEM = re.compile(r"^\s*(?:#\[|(?:pub(?:\([^)]*\))?\s+)?(?:open\s+|closed\s+)?(?:spec\s+|proof\s+|exec\s+)?"
+                  r"(?:fn|struct|enum|const|static|mod|use|type|trait|impl|macro_rules!|broadcast|axiom|global)\b)", re.M)
+
+
+def check_single_item(path, src):
+    """A mutant file holds exactly one item, `mutant_step`, and nothing that could hide a spec or statement name."""
+    items = ITEM.findall(strip_rust(src))
+    if len(items) != 1 or len(MUTANT_FN.findall(src)) != 1:
+        raise SystemExit(f"{path}: a mutant file holds exactly one item, `pub open spec fn mutant_step`; "
+                         f"found {len(items)} items")
+    depth = 0
+    body = strip_rust(src)
+    end = None
+    for k, ch in enumerate(body):
+        depth += {"{": 1, "}": -1}.get(ch, 0)
+        if ch == "}" and depth == 0:
+            end = k
+            break
+    if end is None or body[end + 1:].strip():
+        raise SystemExit(f"{path}: text after the end of `mutant_step`")
 
 
 def module_text(unit, mutant_src, probe):
@@ -104,15 +148,22 @@ def run_probe(repo, unit, mutant_src, probe):
     return status, out
 
 
+def probe_line(mutant_src, probe):
+    """The line of the probe's assert in judge.rs, as module_text lays it out."""
+    text = module_text("u", mutant_src, probe)
+    return text[:text.index("proof fn judge_probe")].count("\n") + 2
+
+
 def evaluate(repo, unit, mutant_src, goal):
     """Evaluate a closed boolean expression with Verus: "true", "false" or "unknown"."""
     probe = f"proof fn judge_probe() {{\n    assert({goal}) by (compute);\n}}\n"
+    line = probe_line(mutant_src, probe)
     status, out = run_probe(repo, unit, mutant_src, probe)
     if status == "pass":
         return "true", out
     errors = [line for line in out.splitlines() if line.startswith("error")]
     refuted = len(errors) == 2 and SIMPLIFIES_TO_FALSE.match(errors[0]) and errors[1].startswith("error: aborting")
-    if status == "error" and refuted and "judge.rs:" in out:
+    if status == "error" and refuted and re.search(rf"--> \S*judge\.rs:{line}:", out):
         return "false", out
     return "unknown", out
 
@@ -133,11 +184,14 @@ def judge(repo, unit, mutant_path):
     mm = MUTANT_FN.search(src)
     if not mm:
         raise SystemExit(f"{mutant_path}: no `pub open spec fn mutant_step`")
+    check_single_item(mutant_path, src)
     if [t for _, t in params(mm.group(1))] != [t for _, t in spec_params] or norm(mm.group(2)) != spec_ret:
         raise SystemExit(f"{mutant_path}: mutant_step must have the parameter and result types of spec_step")
     args = h["input"].strip()
     if not (args.startswith("(") and args.endswith(")")):
         raise SystemExit(f"{mutant_path}: pdd-input must be a parenthesized argument list")
+    if len(split_top(args[1:-1])) != len(spec_params):
+        raise SystemExit(f"{mutant_path}: pdd-input must give exactly {len(spec_params)} arguments")
     call_m, call_s = f"mutant_step{args}", f"spec_step{args}"
 
     statements = sorted((repo / "statements" / unit).glob("s*.rs"))

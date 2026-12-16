@@ -29,7 +29,9 @@ candidates": the candidates may miss its input, so this is not a proof of
 equivalence.
 
 Then judge_mutant.py judges the mutant at that input. The script writes each
-mutant to mutants/<unit>/gNN.rs and a summary to stdout as JSON.
+mutant to mutants/<unit>/gNN.rs and a summary to stdout as JSON. The exit
+code is 1 when any mutant is not killed (survivor, unknown, not different
+or equivalent on the candidates), because each needs a classification.
 """
 
 import argparse
@@ -202,7 +204,10 @@ def main():
     with ThreadPoolExecutor(a.jobs) as pool:
         results = list(pool.map(lambda kw: make(repo, a.unit, out_dir, kw[0], *kw[1]), chosen))
     print(json.dumps(results, indent=2))
-    return 0
+    open_ = [r["mutant"] for r in results if r["verdict"] != "killed"]
+    if open_:
+        print(f"{len(open_)} mutants not killed: {', '.join(open_)}", file=sys.stderr)
+    return 1 if open_ else 0
 
 
 if __name__ == "__main__":

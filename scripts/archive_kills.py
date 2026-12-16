@@ -11,7 +11,8 @@ kills.rs from scratch each time, so the file always matches the mutants given.
 The verify gate then replays every kill on every commit.
 
 It prints one line per mutant and a JSON summary to --summary when given.
-Survivors and unknowns are not archived; they are findings.
+Survivors and unknowns are not archived; they are findings, and the exit
+code is 1 when there is any.
 """
 
 import argparse
@@ -69,7 +70,10 @@ def main():
         a.summary.write_text(json.dumps([{k: r.get(k) for k in ("mutant", "input", "verdict", "killed_by")}
                                          for r in results], indent=2) + "\n")
     print(f"{len(parts)} kills archived in {kills.relative_to(repo)}")
-    return 0
+    open_ = [r["mutant"] for r in results if r["verdict"] != "killed"]
+    if open_:
+        print(f"FAIL  {len(open_)} mutants not killed: {', '.join(open_)}")
+    return 1 if open_ else 0
 
 
 if __name__ == "__main__":

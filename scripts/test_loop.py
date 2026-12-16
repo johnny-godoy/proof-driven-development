@@ -70,6 +70,10 @@ def repo_with(tmp, body=GOOD, text=None):
     work.mkdir()
     for d in ("core", "stage0"):
         shutil.copytree(ROOT / d, work / d, ignore=shutil.ignore_patterns("__pycache__", "statements.rs"))
+    machine = work / "core" / "src" / "machine"
+    for extra in ("kills.rs", "step.rs", "equivalent.rs"):
+        (machine / extra).unlink(missing_ok=True)
+    (machine / "mod.rs").write_text("use vstd::prelude::*;\n\nverus! {\n\npub mod spec;\n\n} // verus!\n")
     lib = work / "core" / "src" / "lib.rs"
     lib.write_text(lib.read_text().replace("pub mod statements;\n", ""))
     (work / "statements" / "machine").mkdir(parents=True)
@@ -89,7 +93,12 @@ def statement_cases():
     yield "reject quantifier", {"body": "forall|x: u8| x == x"}, "uses a quantifier"
     yield "reject call to the spec", {"body": "out == spec_step(op, ev, f)"}, "calls `spec_step`"
     yield "reject missing claim", {"text": STATEMENT.replace("BODY", GOOD).replace("// pdd-claim", "// x")}, "pdd-claim is missing"
-    yield "reject missing proof", {"text": STATEMENT.replace("BODY", GOOD).replace("s01_holds", "other")}, "no `proof fn s01_holds("
+    helper = STATEMENT.replace("BODY", "out == h(op, ev, f)").replace(
+        "pub open spec fn s01", "pub open spec fn h(op: Op, ev: Event, f: Facts) -> StepResult { spec_step(op, ev, f) }\n\npub open spec fn s01")
+    yield "reject a helper that restates the spec", {"text": helper}, "defines one spec function"
+    weak = STATEMENT.replace("BODY", GOOD).replace("ensures s01(op, ev, f, spec_step(op, ev, f)),", "ensures true,")
+    yield "reject a proof that does not use the spec", {"text": weak}, "must ensure `s01("
+    yield "reject missing proof", {"text": STATEMENT.replace("BODY", GOOD).replace("s01_holds", "other")}, "`proof fn s01_holds(...)` must ensure"
 
 
 def judge_cases():
@@ -98,6 +107,14 @@ def judge_cases():
     yield "not different", GOOD, SAME, INPUT, "not-different"
     yield "killed when Verus names the false comparison", IF_FORM, BLOCKED, INPUT, "killed"
     yield "unknown when compute cannot decide", "vstd::pervasive::arbitrary::<bool>()", BLOCKED, INPUT, "unknown"
+
+
+def refusal_cases():
+    shadow = "\npub open spec fn s01(op: Op, ev: Event, f: Facts, out: StepResult) -> bool { false }\n"
+    false_probe = "\nproof fn p() { assert(false) by (compute); }\n"
+    yield "a mutant that shadows a statement", shadow, INPUT, "exactly one item"
+    yield "a mutant that adds a failing proof", false_probe, INPUT, "exactly one item"
+    yield "an input with the wrong number of arguments", "", "(Event::GateFails, all_true())", "exactly 3 arguments"
 
 
 def main():
@@ -110,6 +127,12 @@ def main():
             failures += not ok
             print(f"{'ok  ' if ok else 'FAIL'}  statements: {name}" + ("" if ok else f": {findings}"))
         work = repo_with(tmp)
+        (work / "core/src/machine/impl_fixture.rs").write_text(
+            "fn step(op: Op, ev: Event, f: Facts) -> (r: StepResult)\n    ensures\n        true,\n{\n}\n")
+        findings = check_statements.check_implementation(work, "machine", "core/src/machine/impl_fixture.rs", "step")
+        ok = any("does not ensure s01" in x for x in findings)
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'}  statements: reject an implementation that leaves a statement out")
         check_statements.wire(work, "machine")
         status, _ = run_verus(work)
         ok = status == "pass"
@@ -122,6 +145,18 @@ def main():
             ok = result["verdict"] == expect
             failures += not ok
             print(f"{'ok  ' if ok else 'FAIL'}  judge: {name} ({result['verdict']})")
+        for name, extra, inp, expect in refusal_cases():
+            work = repo_with(tmp)
+            check_statements.wire(work, "machine")
+            m = mutant(work, READY_NO_SPEND, inp)
+            m.write_text(m.read_text() + extra)
+            try:
+                result = judge_mutant.judge(work, "machine", m)
+                ok, got = False, result["verdict"]
+            except SystemExit as e:
+                ok, got = expect in str(e), str(e)
+            failures += not ok
+            print(f"{'ok  ' if ok else 'FAIL'}  judge: refuse {name}" + ("" if ok else f": {got}"))
         work = repo_with(tmp)
         check_statements.wire(work, "machine")
         m = mutant(work, BLOCKED)
