@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c08
 # pdd-statement: statements/machine/s10.rs
-# pdd-input: state at core/src/machine/step.rs line 76: OpState::Cancelled -> OpState::Ready; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 77: OpState::Cancelled -> OpState::Ready; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -73,7 +73,7 @@
+@@ -74,7 +74,7 @@
      match ev {
          Event::RepairRemovesNode => match op.state {
              OpState::Cancelled => StepResult { op, action: Action::Rejected },

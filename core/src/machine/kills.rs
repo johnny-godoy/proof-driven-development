@@ -1204,6 +1204,987 @@ proof fn kill_g100() {
     assert(!s05(Op { state: OpState::Cancelled, retries_left: 2, blocks: 0 }, Event::PredecessorFinished, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }, mutant_g100(Op { state: OpState::Cancelled, retries_left: 2, blocks: 0 }, Event::PredecessorFinished, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }))) by (compute);
 }
 
+// pdd-mutant: machine/g101
+// pdd-input: (Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-no-count: an error block is not counted (spec.rs line 198)
+// pdd-killed-by: statements/machine/s02.rs
+pub open spec fn mutant_g101(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            StepResult { op: with_state(op, OpState::Blocked), action: Action::RouteEvent { target: route_for(op.blocks) } }
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g101() {
+    assert(mutant_g101(Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s02(Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g101(Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g102
+// pdd-input: (Op { state: OpState::Ready, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-route: an error always routes to Orchestrator (spec.rs line 198)
+// pdd-killed-by: statements/machine/s02.rs
+pub open spec fn mutant_g102(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            StepResult { op: enter_blocked(op), action: Action::RouteEvent { target: RouteTarget::Orchestrator } }
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g102() {
+    assert(mutant_g102(Op { state: OpState::Ready, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Ready, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s02(Op { state: OpState::Ready, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g102(Op { state: OpState::Ready, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g103
+// pdd-input: (Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-route: an error always routes to NextQuestionnaireSecondBlock (spec.rs line 198)
+// pdd-killed-by: statements/machine/s02.rs
+pub open spec fn mutant_g103(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            StepResult { op: enter_blocked(op), action: Action::RouteEvent { target: RouteTarget::NextQuestionnaireSecondBlock } }
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g103() {
+    assert(mutant_g103(Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s02(Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g103(Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g104
+// pdd-input: (Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-no-count: an error block is not counted (spec.rs line 205)
+// pdd-killed-by: statements/machine/s03.rs
+pub open spec fn mutant_g104(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            StepResult { op: with_state(op, OpState::Blocked), action: Action::RouteEvent { target: route_for(op.blocks) } }
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g104() {
+    assert(mutant_g104(Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s03(Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g104(Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g105
+// pdd-input: (Op { state: OpState::Running, retries_left: 0, blocks: 1 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-route: an error always routes to Orchestrator (spec.rs line 205)
+// pdd-killed-by: statements/machine/s03.rs
+pub open spec fn mutant_g105(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            StepResult { op: enter_blocked(op), action: Action::RouteEvent { target: RouteTarget::Orchestrator } }
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g105() {
+    assert(mutant_g105(Op { state: OpState::Running, retries_left: 0, blocks: 1 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Running, retries_left: 0, blocks: 1 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s03(Op { state: OpState::Running, retries_left: 0, blocks: 1 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g105(Op { state: OpState::Running, retries_left: 0, blocks: 1 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g106
+// pdd-input: (Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-route: an error always routes to NextQuestionnaireSecondBlock (spec.rs line 205)
+// pdd-killed-by: statements/machine/s03.rs
+pub open spec fn mutant_g106(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            StepResult { op: enter_blocked(op), action: Action::RouteEvent { target: RouteTarget::NextQuestionnaireSecondBlock } }
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g106() {
+    assert(mutant_g106(Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s03(Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g106(Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g107
+// pdd-input: (Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-no-count: an error block is not counted (spec.rs line 225)
+// pdd-killed-by: statements/machine/s06.rs
+pub open spec fn mutant_g107(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            StepResult { op: with_state(op, OpState::Blocked), action: Action::RouteEvent { target: route_for(op.blocks) } }
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g107() {
+    assert(mutant_g107(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s06(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g107(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g108
+// pdd-input: (Op { state: OpState::Gating, retries_left: 0, blocks: 1 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-route: an error always routes to Orchestrator (spec.rs line 225)
+// pdd-killed-by: statements/machine/s06.rs
+pub open spec fn mutant_g108(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            StepResult { op: enter_blocked(op), action: Action::RouteEvent { target: RouteTarget::Orchestrator } }
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g108() {
+    assert(mutant_g108(Op { state: OpState::Gating, retries_left: 0, blocks: 1 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Gating, retries_left: 0, blocks: 1 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s06(Op { state: OpState::Gating, retries_left: 0, blocks: 1 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g108(Op { state: OpState::Gating, retries_left: 0, blocks: 1 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g109
+// pdd-input: (Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-route: an error always routes to NextQuestionnaireSecondBlock (spec.rs line 225)
+// pdd-killed-by: statements/machine/s06.rs
+pub open spec fn mutant_g109(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            StepResult { op: enter_blocked(op), action: Action::RouteEvent { target: RouteTarget::NextQuestionnaireSecondBlock } }
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g109() {
+    assert(mutant_g109(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s06(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g109(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
 // pdd-mutant: machine/g11
 // pdd-input: (Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::PredecessorFinished, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })
 // pdd-idea: state: go to Done, not Ready (spec.rs line 188)
@@ -1311,6 +2292,660 @@ pub open spec fn mutant_g11(op: Op, ev: Event, f: Facts) -> StepResult {
 proof fn kill_g11() {
     assert(mutant_g11(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::PredecessorFinished, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }) != spec_step(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::PredecessorFinished, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })) by (compute);
     assert(!s01(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::PredecessorFinished, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }, mutant_g11(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::PredecessorFinished, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }))) by (compute);
+}
+
+// pdd-mutant: machine/g110
+// pdd-input: (Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-no-count: an error block is not counted (spec.rs line 256)
+// pdd-killed-by: statements/machine/s08.rs
+pub open spec fn mutant_g110(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            StepResult { op: with_state(op, OpState::Blocked), action: Action::RouteEvent { target: route_for(op.blocks) } }
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g110() {
+    assert(mutant_g110(Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s08(Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g110(Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g111
+// pdd-input: (Op { state: OpState::Blocked, retries_left: 0, blocks: 1 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-route: an error always routes to Orchestrator (spec.rs line 256)
+// pdd-killed-by: statements/machine/s08.rs
+pub open spec fn mutant_g111(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            StepResult { op: enter_blocked(op), action: Action::RouteEvent { target: RouteTarget::Orchestrator } }
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g111() {
+    assert(mutant_g111(Op { state: OpState::Blocked, retries_left: 0, blocks: 1 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Blocked, retries_left: 0, blocks: 1 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s08(Op { state: OpState::Blocked, retries_left: 0, blocks: 1 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g111(Op { state: OpState::Blocked, retries_left: 0, blocks: 1 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g112
+// pdd-input: (Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })
+// pdd-idea: error-route: an error always routes to NextQuestionnaireSecondBlock (spec.rs line 256)
+// pdd-killed-by: statements/machine/s08.rs
+pub open spec fn mutant_g112(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            StepResult { op: enter_blocked(op), action: Action::RouteEvent { target: RouteTarget::NextQuestionnaireSecondBlock } }
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => error(op),
+    }
+}
+
+proof fn kill_g112() {
+    assert(mutant_g112(Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }) != spec_step(Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })) by (compute);
+    assert(!s08(Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }, mutant_g112(Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false }))) by (compute);
+}
+
+// pdd-mutant: machine/g113
+// pdd-input: (Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })
+// pdd-idea: error-no-count: an error block is not counted (spec.rs line 278)
+// pdd-killed-by: statements/machine/s05.rs
+pub open spec fn mutant_g113(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => StepResult { op: with_state(op, OpState::Blocked), action: Action::RouteEvent { target: route_for(op.blocks) } },
+    }
+}
+
+proof fn kill_g113() {
+    assert(mutant_g113(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }) != spec_step(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })) by (compute);
+    assert(!s05(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }, mutant_g113(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }))) by (compute);
+}
+
+// pdd-mutant: machine/g114
+// pdd-input: (Op { state: OpState::Planned, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })
+// pdd-idea: error-route: an error always routes to Orchestrator (spec.rs line 278)
+// pdd-killed-by: statements/machine/s05.rs
+pub open spec fn mutant_g114(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => StepResult { op: enter_blocked(op), action: Action::RouteEvent { target: RouteTarget::Orchestrator } },
+    }
+}
+
+proof fn kill_g114() {
+    assert(mutant_g114(Op { state: OpState::Planned, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }) != spec_step(Op { state: OpState::Planned, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })) by (compute);
+    assert(!s05(Op { state: OpState::Planned, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }, mutant_g114(Op { state: OpState::Planned, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }))) by (compute);
+}
+
+// pdd-mutant: machine/g115
+// pdd-input: (Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })
+// pdd-idea: error-route: an error always routes to NextQuestionnaireSecondBlock (spec.rs line 278)
+// pdd-killed-by: statements/machine/s05.rs
+pub open spec fn mutant_g115(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        // Row 1: Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set
+        // Decision 0003 C1: with the guard false the operation stays Planned and the driver does nothing; this is
+        // the normal case for an operation with several predecessors, not an error.
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        // Row 2: Ready | The schedule assigns a slot | The position has free capacity | Running | Create the
+        // worktree, start a session with the brief
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 3: Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 4: Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first
+        // block of this operation, to a human on the second
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        // Row 5: Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for
+        // inspection, and route the event as above
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        // Row 6: Gating | All gates pass | Every review finding has a disposition | Done | Merge, release
+        // successors, re-solve
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            // Decision 0003 Q1: a failed guard is an error.
+            error(op)
+        },
+        // Row 7: Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with
+        // holdouts as a count only
+        // Row 8: Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the
+        // first block of this operation, to a human on the second (with Q17: the driver then asks for a split)
+        // Row 7 lowers the count by one: "Each retry starts a fresh session with the failure log" against a number
+        // of retries that pdd.toml sets (paragraph "Escalate after a fixed budget").
+        // Decision 0003 Q7 confirms that decision 0002 Q17 ("the driver then asks for a split") is part of the
+        // action of row 8: the driver routes the event and names a split as the first option; the orchestrator may
+        // still change the plan or ask a human. The guards "Retries left" and "No retries left" cover every case,
+        // so rows 7 and 8 have no failed guard.
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        // Row 9: Blocked | Answer or repair applied | Repair valid | Ready | Re-solve
+        // Decision 0003 Q3: an applied answer or repair sets the block count to zero, so the next block goes to the
+        // orchestrator again. Q5: the retry count is kept; a repair that wants more retries must change the plan.
+        // Decision 0003 Q1: an invalid repair is a failed guard, so an error: the operation stays Blocked with the
+        // block count up by one, and the event is routed.
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        // Row 10: Done | An upstream statement reopens | None | Planned | Mark the work for redo
+        // Decision 0003 Q6 and C3: on a redo only the block count goes to zero; the retry count is kept.
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        // Row 11: Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree
+        // Decision 0003 Q2: Cancelled is final, so "Any state" is every state except Cancelled; a second removal is
+        // rejected, with no action.
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        // Decision 0003 C2: Done is already merged; any event other than rows 10 and 11 leaves it Done, with no
+        // action.
+        (OpState::Done, _) => rejected(op),
+        // Decision 0003 Q2: Cancelled is final; no event leaves it.
+        (OpState::Cancelled, _) => rejected(op),
+        // Decision 0003 Q1: every other pair of state and event is an error, routed like need-info.
+        _ => StepResult { op: enter_blocked(op), action: Action::RouteEvent { target: RouteTarget::NextQuestionnaireSecondBlock } },
+    }
+}
+
+proof fn kill_g115() {
+    assert(mutant_g115(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }) != spec_step(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })) by (compute);
+    assert(!s05(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }, mutant_g115(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true }))) by (compute);
 }
 
 // pdd-mutant: machine/g12

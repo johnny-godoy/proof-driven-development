@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c24
 # pdd-statement: statements/machine/s01.rs
-# pdd-input: state at core/src/machine/step.rs line 86: OpState::Ready -> OpState::Cancelled; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 87: OpState::Ready -> OpState::Cancelled; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -83,7 +83,7 @@
+@@ -84,7 +84,7 @@
              },
              OpState::Planned => match ev {
                  Event::PredecessorFinished => if f.all_predecessors_done {

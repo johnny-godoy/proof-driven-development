@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c36
 # pdd-statement: statements/machine/s03.rs
-# pdd-input: state at core/src/machine/step.rs line 102: OpState::Gating -> OpState::Cancelled; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 103: OpState::Gating -> OpState::Cancelled; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -99,7 +99,7 @@
+@@ -100,7 +100,7 @@
              },
              OpState::Running => match ev {
                  Event::ResultFileWritten => if f.schema_valid {

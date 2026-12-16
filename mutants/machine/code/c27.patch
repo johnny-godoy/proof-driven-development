@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c27
 # pdd-statement: statements/machine/s02.rs
-# pdd-input: state at core/src/machine/step.rs line 94: OpState::Running -> OpState::Gating; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 95: OpState::Running -> OpState::Gating; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -91,7 +91,7 @@
+@@ -92,7 +92,7 @@
              },
              OpState::Ready => match ev {
                  Event::SlotAssigned => if f.free_capacity {

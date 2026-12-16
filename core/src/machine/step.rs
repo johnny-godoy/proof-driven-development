@@ -1,4 +1,5 @@
-// Exec implementation of the operation state machine. It is checked against the frozen statements s01 to s10.
+// Exec implementation of the operation state machine. Verus checks it against the statements s01 to s10 (s01 frozen,
+// s02 to s10 provisional, as of decision 0003).
 use vstd::prelude::*;
 use crate::machine::spec::*;
 use crate::statements::*;

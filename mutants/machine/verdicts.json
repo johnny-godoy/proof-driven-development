@@ -66,10 +66,100 @@
     "killed_by": "statements/machine/s05.rs"
   },
   {
+    "mutant": "machine/g101",
+    "input": "(Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s02.rs"
+  },
+  {
+    "mutant": "machine/g102",
+    "input": "(Op { state: OpState::Ready, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s02.rs"
+  },
+  {
+    "mutant": "machine/g103",
+    "input": "(Op { state: OpState::Ready, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s02.rs"
+  },
+  {
+    "mutant": "machine/g104",
+    "input": "(Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s03.rs"
+  },
+  {
+    "mutant": "machine/g105",
+    "input": "(Op { state: OpState::Running, retries_left: 0, blocks: 1 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s03.rs"
+  },
+  {
+    "mutant": "machine/g106",
+    "input": "(Op { state: OpState::Running, retries_left: 2, blocks: 0 }, Event::ResultFileWritten, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s03.rs"
+  },
+  {
+    "mutant": "machine/g107",
+    "input": "(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s06.rs"
+  },
+  {
+    "mutant": "machine/g108",
+    "input": "(Op { state: OpState::Gating, retries_left: 0, blocks: 1 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s06.rs"
+  },
+  {
+    "mutant": "machine/g109",
+    "input": "(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::AllGatesPass, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s06.rs"
+  },
+  {
     "mutant": "machine/g11",
     "input": "(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::PredecessorFinished, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })",
     "verdict": "killed",
     "killed_by": "statements/machine/s01.rs"
+  },
+  {
+    "mutant": "machine/g110",
+    "input": "(Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s08.rs"
+  },
+  {
+    "mutant": "machine/g111",
+    "input": "(Op { state: OpState::Blocked, retries_left: 0, blocks: 1 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s08.rs"
+  },
+  {
+    "mutant": "machine/g112",
+    "input": "(Op { state: OpState::Blocked, retries_left: 2, blocks: 0 }, Event::AnswerOrRepairApplied, Facts { all_predecessors_done: false, free_capacity: false, schema_valid: false, every_finding_disposed: false, repair_valid: false })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s08.rs"
+  },
+  {
+    "mutant": "machine/g113",
+    "input": "(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s05.rs"
+  },
+  {
+    "mutant": "machine/g114",
+    "input": "(Op { state: OpState::Planned, retries_left: 0, blocks: 1 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s05.rs"
+  },
+  {
+    "mutant": "machine/g115",
+    "input": "(Op { state: OpState::Planned, retries_left: 2, blocks: 0 }, Event::SlotAssigned, Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true })",
+    "verdict": "killed",
+    "killed_by": "statements/machine/s05.rs"
   },
   {
     "mutant": "machine/g12",

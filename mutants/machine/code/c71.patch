@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c71
 # pdd-statement: statements/machine/s07.rs
-# pdd-input: bound at core/src/machine/step.rs line 119: > 0 -> > 1; the verifier finds the input
+# pdd-input: bound at core/src/machine/step.rs line 120: > 0 -> > 1; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -116,7 +116,7 @@
+@@ -117,7 +117,7 @@
                  } else {
                      blocked(retries, blocks)
                  },

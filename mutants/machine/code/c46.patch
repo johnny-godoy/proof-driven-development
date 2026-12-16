@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c46
 # pdd-statement: statements/machine/s06.rs
-# pdd-input: state at core/src/machine/step.rs line 115: OpState::Done -> OpState::Gating; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 116: OpState::Done -> OpState::Gating; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -112,7 +112,7 @@
+@@ -113,7 +113,7 @@
              },
              OpState::Gating => match ev {
                  Event::AllGatesPass => if f.every_finding_disposed {

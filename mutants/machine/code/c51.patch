@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c51
 # pdd-statement: statements/machine/s07.rs
-# pdd-input: state at core/src/machine/step.rs line 120: OpState::Ready -> OpState::Gating; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 121: OpState::Ready -> OpState::Gating; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -117,7 +117,7 @@
+@@ -118,7 +118,7 @@
                      blocked(retries, blocks)
                  },
                  Event::GateFails => if retries > 0 {

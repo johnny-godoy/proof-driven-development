@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c16
 # pdd-statement: statements/machine/s09.rs
-# pdd-input: state at core/src/machine/step.rs line 81: OpState::Planned -> OpState::Blocked; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 82: OpState::Planned -> OpState::Blocked; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -78,7 +78,7 @@
+@@ -79,7 +79,7 @@
          _ => match op.state {
              OpState::Cancelled => StepResult { op, action: Action::Rejected },
              OpState::Done => match ev {

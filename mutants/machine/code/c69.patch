@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c69
 # pdd-statement: statements/machine/s02.rs
-# pdd-input: route at core/src/machine/step.rs line 38: RouteTarget::Orchestrator -> RouteTarget::NextQuestionnaireSecondBlock; the verifier finds the input
+# pdd-input: route at core/src/machine/step.rs line 39: RouteTarget::Orchestrator -> RouteTarget::NextQuestionnaireSecondBlock; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -35,7 +35,7 @@
+@@ -36,7 +36,7 @@
          r.op.state == OpState::Blocked,
          r.op.retries_left == retries_left,
          r.op.blocks == (if blocks < 255 { blocks + 1 } else { 255 }),

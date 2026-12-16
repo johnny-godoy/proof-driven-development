@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c59
 # pdd-statement: statements/machine/s07.rs
-# pdd-input: state at core/src/machine/step.rs line 123: OpState::Blocked -> OpState::Done; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 124: OpState::Blocked -> OpState::Done; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -120,7 +120,7 @@
+@@ -121,7 +121,7 @@
                      moved(OpState::Ready, retries - 1, blocks, Action::AttachFailureLogToNextBrief)
                  } else {
                      StepResult {

@@ -1,9 +1,9 @@
 # pdd-mutant: machine/code/c62
 # pdd-statement: statements/machine/s08.rs
-# pdd-input: state at core/src/machine/step.rs line 131: OpState::Ready -> OpState::Running; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 132: OpState::Ready -> OpState::Running; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -128,7 +128,7 @@
+@@ -129,7 +129,7 @@
              },
              OpState::Blocked => match ev {
                  Event::AnswerOrRepairApplied => if f.repair_valid {
