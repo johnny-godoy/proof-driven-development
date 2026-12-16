@@ -1,14 +1,14 @@
 # pdd-mutant: machine/code/c07
-# pdd-statement: statements/machine/s02.rs
-# pdd-input: state at core/src/machine/step.rs line 52: OpState::Running -> OpState::Planned; the verifier finds the input
+# pdd-statement: statements/machine/s10.rs
+# pdd-input: state at core/src/machine/step.rs line 76: OpState::Cancelled -> OpState::Planned; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -49,7 +49,7 @@
+@@ -73,7 +73,7 @@
+     match ev {
+         Event::RepairRemovesNode => match op.state {
+             OpState::Cancelled => StepResult { op, action: Action::Rejected },
+-            _ => moved(OpState::Cancelled, retries, blocks, Action::StopSessionDeleteWorktree),
++            _ => moved(OpState::Planned, retries, blocks, Action::StopSessionDeleteWorktree),
          },
-         Event::SlotAssigned => match op.state {
-             OpState::Ready if f.free_capacity => StepResult {
--                op: Op { state: OpState::Running, retries_left: rl, blocks: bl },
-+                op: Op { state: OpState::Planned, retries_left: rl, blocks: bl },
-                 action: Action::CreateWorktreeAndStartSession,
-             },
-             _ => StepResult { op, action: Action::Rejected },
+         _ => match op.state {
+             OpState::Cancelled => StepResult { op, action: Action::Rejected },

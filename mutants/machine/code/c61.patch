@@ -1,14 +1,14 @@
 # pdd-mutant: machine/code/c61
 # pdd-statement: statements/machine/s08.rs
-# pdd-input: guard at core/src/machine/step.rs line 100: if f.repair_valid => -> if !f.repair_valid =>; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 131: OpState::Ready -> OpState::Planned; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -97,7 +97,7 @@
-             _ => StepResult { op, action: Action::Rejected },
-         },
-         Event::AnswerOrRepairApplied => match op.state {
--            OpState::Blocked if f.repair_valid => StepResult {
-+            OpState::Blocked if !f.repair_valid => StepResult {
-                 op: Op { state: OpState::Ready, retries_left: rl, blocks: bl },
-                 action: Action::Resolve,
+@@ -128,7 +128,7 @@
              },
+             OpState::Blocked => match ev {
+                 Event::AnswerOrRepairApplied => if f.repair_valid {
+-                    moved(OpState::Ready, retries, 0, Action::Resolve)
++                    moved(OpState::Planned, retries, 0, Action::Resolve)
+                 } else {
+                     blocked(retries, blocks)
+                 },

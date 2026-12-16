@@ -1,14 +1,14 @@
 # pdd-mutant: machine/code/c53
 # pdd-statement: statements/machine/s07.rs
-# pdd-input: action at core/src/machine/step.rs line 89: Action::AttachFailureLogToNextBrief -> Action::Rejected; the verifier finds the input
+# pdd-input: state at core/src/machine/step.rs line 120: OpState::Ready -> OpState::Done; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -86,7 +86,7 @@
-             OpState::Gating => if rl > 0 {
-                 StepResult {
-                     op: Op { state: OpState::Ready, retries_left: rl - 1, blocks: bl },
--                    action: Action::AttachFailureLogToNextBrief,
-+                    action: Action::Rejected,
-                 }
-             } else {
-                 StepResult {
+@@ -117,7 +117,7 @@
+                     blocked(retries, blocks)
+                 },
+                 Event::GateFails => if retries > 0 {
+-                    moved(OpState::Ready, retries - 1, blocks, Action::AttachFailureLogToNextBrief)
++                    moved(OpState::Done, retries - 1, blocks, Action::AttachFailureLogToNextBrief)
+                 } else {
+                     StepResult {
+                         op: Op { state: OpState::Blocked, retries_left: 0, blocks: next_blocks(blocks) },

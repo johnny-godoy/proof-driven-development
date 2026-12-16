@@ -1,14 +1,14 @@
 # pdd-mutant: machine/code/c13
-# pdd-statement: statements/machine/s03.rs
-# pdd-input: state at core/src/machine/step.rs line 59: OpState::Gating -> OpState::Planned; the verifier finds the input
+# pdd-statement: statements/machine/s09.rs
+# pdd-input: state at core/src/machine/step.rs line 81: OpState::Planned -> OpState::Ready; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -56,7 +56,7 @@
-         },
-         Event::ResultFileWritten => match op.state {
-             OpState::Running if f.schema_valid => StepResult {
--                op: Op { state: OpState::Gating, retries_left: rl, blocks: bl },
-+                op: Op { state: OpState::Planned, retries_left: rl, blocks: bl },
-                 action: Action::PushBranchStartCiAndReviewer,
+@@ -78,7 +78,7 @@
+         _ => match op.state {
+             OpState::Cancelled => StepResult { op, action: Action::Rejected },
+             OpState::Done => match ev {
+-                Event::UpstreamStatementReopens => moved(OpState::Planned, retries, 0, Action::MarkWorkForRedo),
++                Event::UpstreamStatementReopens => moved(OpState::Ready, retries, 0, Action::MarkWorkForRedo),
+                 _ => StepResult { op, action: Action::Rejected },
              },
-             _ => StepResult { op, action: Action::Rejected },
+             OpState::Planned => match ev {

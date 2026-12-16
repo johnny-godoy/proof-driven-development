@@ -1,14 +1,14 @@
 # pdd-mutant: machine/code/c51
-# pdd-statement: statements/machine/s03.rs
-# pdd-input: action at core/src/machine/step.rs line 60: Action::PushBranchStartCiAndReviewer -> Action::Rejected; the verifier finds the input
+# pdd-statement: statements/machine/s07.rs
+# pdd-input: state at core/src/machine/step.rs line 120: OpState::Ready -> OpState::Gating; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -57,7 +57,7 @@
-         Event::ResultFileWritten => match op.state {
-             OpState::Running if f.schema_valid => StepResult {
-                 op: Op { state: OpState::Gating, retries_left: rl, blocks: bl },
--                action: Action::PushBranchStartCiAndReviewer,
-+                action: Action::Rejected,
-             },
-             _ => StepResult { op, action: Action::Rejected },
-         },
+@@ -117,7 +117,7 @@
+                     blocked(retries, blocks)
+                 },
+                 Event::GateFails => if retries > 0 {
+-                    moved(OpState::Ready, retries - 1, blocks, Action::AttachFailureLogToNextBrief)
++                    moved(OpState::Gating, retries - 1, blocks, Action::AttachFailureLogToNextBrief)
+                 } else {
+                     StepResult {
+                         op: Op { state: OpState::Blocked, retries_left: 0, blocks: next_blocks(blocks) },

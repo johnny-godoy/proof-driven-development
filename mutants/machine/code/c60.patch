@@ -1,14 +1,14 @@
 # pdd-mutant: machine/code/c60
-# pdd-statement: statements/machine/s06.rs
-# pdd-input: guard at core/src/machine/step.rs line 79: if f.every_finding_disposed => -> if !f.every_finding_disposed =>; the verifier finds the input
+# pdd-statement: statements/machine/s07.rs
+# pdd-input: state at core/src/machine/step.rs line 123: OpState::Blocked -> OpState::Cancelled; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -76,7 +76,7 @@
-             _ => StepResult { op, action: Action::Rejected },
-         },
-         Event::AllGatesPass => match op.state {
--            OpState::Gating if f.every_finding_disposed => StepResult {
-+            OpState::Gating if !f.every_finding_disposed => StepResult {
-                 op: Op { state: OpState::Done, retries_left: rl, blocks: bl },
-                 action: Action::MergeReleaseSuccessorsResolve,
-             },
+@@ -120,7 +120,7 @@
+                     moved(OpState::Ready, retries - 1, blocks, Action::AttachFailureLogToNextBrief)
+                 } else {
+                     StepResult {
+-                        op: Op { state: OpState::Blocked, retries_left: 0, blocks: next_blocks(blocks) },
++                        op: Op { state: OpState::Cancelled, retries_left: 0, blocks: next_blocks(blocks) },
+                         action: Action::RouteEventAndAskForSplit { target: route(blocks) },
+                     }
+                 },

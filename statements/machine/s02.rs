@@ -1,9 +1,9 @@
-// pdd-status: reopened
-// pdd-sha256: 52657508cf8e68c60cf2e7057cf9da588042419d92ed8cda83879df417f71643
+// pdd-status: provisional
+// pdd-sha256: 8736e6892fca0d230e7542bc135b0d0e173bd8131bc58582ec0035982d6c375b
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
-// pdd-source: source/method-excerpt.md, table row "Ready | The schedule assigns a slot | The position has free capacity | Running | Create the worktree, start a session with the brief"
-// pdd-claim: When the schedule assigns a slot to a Ready operation, it becomes Running with both counters kept and the driver creates the worktree and starts a session if the position has free capacity, and otherwise the event is rejected and the operation stays as it is, counters included. The guard-false clause rests on "reading: a row applies only under its guard, and an event whose guard fails is rejected with the operation unchanged (state and both counters) and no driver action", with "Each retry starts a fresh session with the failure log" (only a retry uses the budget) and "If the same operation is blocked a second time" (only a block counts).
+// pdd-source: source/method-excerpt.md, table row "Ready | The schedule assigns a slot | The position has free capacity | Running | Create the worktree, start a session with the brief"; source/decision-0003.md Q1 ("The event is an error: the operation goes to Blocked and the event is routed like a need-info event") and the table "The machine after this decision" (row "A guard fails (rows 2, 3, 6, 9) ...": "Blocked, block count up by one, routed like need-info (Q1)"), with the need-info row of source/method-excerpt.md "Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second", source/decision-0002-excerpt.md Q1 ("The driver adds the question to the next questionnaire, marked as a second block") and source/decision-0003.md Q4 ("Like the second: to a human, through the next questionnaire")
+// pdd-claim: When the schedule assigns a slot to a Ready operation and the position has free capacity, the operation becomes Running with both counters kept and the driver creates the worktree and starts a session, and otherwise the event is an error: the operation goes to Blocked with its retry count kept, and the driver routes the event like a need-info event; the block routes to the orchestrator if the block count before the step is 0 and to the next questionnaire as a second block otherwise, and the block count goes up by one (it stays at 255, the largest value, since the count may not fall: a fall would send a later block to the orchestrator against Q4).
 use vstd::prelude::*;
 use crate::machine::spec::*;
 
@@ -17,8 +17,10 @@ pub open spec fn s02(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
             && out.op.blocks == op.blocks
             && out.action == Action::CreateWorktreeAndStartSession
         } else {
-            out.op == op
-            && out.action == Action::Rejected
+            out.op.state == OpState::Blocked
+            && out.op.retries_left == op.retries_left
+            && out.op.blocks == (if op.blocks < 255 { op.blocks + 1 } else { 255 })
+            && out.action == (Action::RouteEvent { target: (if op.blocks == 0 { RouteTarget::Orchestrator } else { RouteTarget::NextQuestionnaireSecondBlock }) })
         }
     )
 }

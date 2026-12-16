@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c63
+# pdd-statement: statements/machine/s08.rs
+# pdd-input: state at core/src/machine/step.rs line 131: OpState::Ready -> OpState::Gating; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -128,7 +128,7 @@
+             },
+             OpState::Blocked => match ev {
+                 Event::AnswerOrRepairApplied => if f.repair_valid {
+-                    moved(OpState::Ready, retries, 0, Action::Resolve)
++                    moved(OpState::Gating, retries, 0, Action::Resolve)
+                 } else {
+                     blocked(retries, blocks)
+                 },

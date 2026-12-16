@@ -1,0 +1,14 @@
+# pdd-mutant: machine/code/c67
+# pdd-statement: statements/machine/s04.rs
+# pdd-input: route at core/src/machine/step.rs line 11: RouteTarget::Orchestrator -> RouteTarget::NextQuestionnaireSecondBlock; the verifier finds the input
+--- a/core/src/machine/step.rs
++++ b/core/src/machine/step.rs
+@@ -8,7 +8,7 @@
+ /// Where a block routes, from the block count before the step.
+ fn route(blocks_before: u8) -> (t: RouteTarget)
+     ensures
+-        t == (if blocks_before == 0 { RouteTarget::Orchestrator } else { RouteTarget::NextQuestionnaireSecondBlock }),
++        t == (if blocks_before == 0 { RouteTarget::NextQuestionnaireSecondBlock } else { RouteTarget::NextQuestionnaireSecondBlock }),
+ {
+     if blocks_before == 0 {
+         RouteTarget::Orchestrator

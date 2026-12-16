@@ -1,14 +1,14 @@
 # pdd-mutant: machine/code/c06
-# pdd-statement: statements/machine/s01.rs
-# pdd-input: state at core/src/machine/step.rs line 45: OpState::Ready -> OpState::Cancelled; the verifier finds the input
+# pdd-statement: statements/machine/s02.rs
+# pdd-input: state at core/src/machine/step.rs line 35: OpState::Blocked -> OpState::Cancelled; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -42,7 +42,7 @@
-     match ev {
-         Event::PredecessorFinished => match op.state {
-             OpState::Planned if f.all_predecessors_done => StepResult {
--                op: Op { state: OpState::Ready, retries_left: rl, blocks: bl },
-+                op: Op { state: OpState::Cancelled, retries_left: rl, blocks: bl },
-                 action: Action::AddToReadySet,
-             },
-             _ => StepResult { op, action: Action::Rejected },
+@@ -32,7 +32,7 @@
+ /// An error, or a block: enter Blocked with the retry count kept, and route the event.
+ fn blocked(retries_left: u8, blocks: u8) -> (r: StepResult)
+     ensures
+-        r.op.state == OpState::Blocked,
++        r.op.state == OpState::Cancelled,
+         r.op.retries_left == retries_left,
+         r.op.blocks == (if blocks < 255 { blocks + 1 } else { 255 }),
+         r.action == (Action::RouteEvent { target: (if blocks == 0 { RouteTarget::Orchestrator } else { RouteTarget::NextQuestionnaireSecondBlock }) }),

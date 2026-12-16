@@ -1,9 +1,9 @@
-// pdd-status: reopened
-// pdd-sha256: 63f7db39fa5a372f6b048e3c29efcda2758f13b3c6fc19401b815dac37724976
+// pdd-status: provisional
+// pdd-sha256: 80d9f114d2cceb013f9d3cde1f36fd5232b5e5a358ed9fd3e25a36cd0e7df21d
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
-// pdd-source: source/method-excerpt.md, table rows "Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second" and "Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for inspection, and route the event as above", with source/decision-0002-excerpt.md Q1
-// pdd-claim: A need-info event or a timeout or spent budget moves a Running operation to Blocked whatever the facts, keeps its retries, counts one more block, and routes the event (on a timeout it also stops the session and keeps the worktree) to the orchestrator on the first block and to the next questionnaire as a second block on the second (third and later blocks and the count at 255 are OPEN and left free).
+// pdd-source: source/method-excerpt.md, table rows "Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second" and "Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for inspection, and route the event as above"; source/decision-0002-excerpt.md Q1 ("The driver adds the question to the next questionnaire, marked as a second block"); source/decision-0003.md Q4 ("Like the second: to a human, through the next questionnaire") and the row "A third or later block | ... | Next questionnaire (Q4)"
+// pdd-claim: A need-info event or a timeout or spent budget moves a Running operation to Blocked whatever the facts, with its retry count kept; on a need-info event the driver routes the event, and on a timeout it stops the session, keeps the worktree and routes the event; the block routes to the orchestrator if the block count before the step is 0 and to the next questionnaire as a second block otherwise, and the block count goes up by one (it stays at 255, the largest value, since the count may not fall: a fall would send a later block to the orchestrator against Q4).
 use vstd::prelude::*;
 use crate::machine::spec::*;
 
@@ -13,18 +13,12 @@ pub open spec fn s04(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     (op.state == OpState::Running && (ev == Event::NeedInfo || ev == Event::TimeoutOrBudgetSpent)) ==> (
         out.op.state == OpState::Blocked
         && out.op.retries_left == op.retries_left
-        && (op.blocks < 255 ==> out.op.blocks == op.blocks + 1)
-        && match out.action {
-            Action::RouteEvent { target } =>
-                ev == Event::NeedInfo
-                && (op.blocks == 0 ==> target == RouteTarget::Orchestrator)
-                && (op.blocks == 1 ==> target == RouteTarget::NextQuestionnaireSecondBlock),
-            Action::StopSessionKeepWorktreeAndRoute { target } =>
-                ev == Event::TimeoutOrBudgetSpent
-                && (op.blocks == 0 ==> target == RouteTarget::Orchestrator)
-                && (op.blocks == 1 ==> target == RouteTarget::NextQuestionnaireSecondBlock),
-            _ => false,
-        }
+        && out.op.blocks == (if op.blocks < 255 { op.blocks + 1 } else { 255 })
+        && (if ev == Event::NeedInfo {
+            out.action == (Action::RouteEvent { target: (if op.blocks == 0 { RouteTarget::Orchestrator } else { RouteTarget::NextQuestionnaireSecondBlock }) })
+        } else {
+            out.action == (Action::StopSessionKeepWorktreeAndRoute { target: (if op.blocks == 0 { RouteTarget::Orchestrator } else { RouteTarget::NextQuestionnaireSecondBlock }) })
+        })
     )
 }
 

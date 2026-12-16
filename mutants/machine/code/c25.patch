@@ -1,14 +1,14 @@
 # pdd-mutant: machine/code/c25
-# pdd-statement: statements/machine/s07.rs
-# pdd-input: state at core/src/machine/step.rs line 88: OpState::Ready -> OpState::Planned; the verifier finds the input
+# pdd-statement: statements/machine/s02.rs
+# pdd-input: state at core/src/machine/step.rs line 94: OpState::Running -> OpState::Planned; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -85,7 +85,7 @@
-         Event::GateFails => match op.state {
-             OpState::Gating => if rl > 0 {
-                 StepResult {
--                    op: Op { state: OpState::Ready, retries_left: rl - 1, blocks: bl },
-+                    op: Op { state: OpState::Planned, retries_left: rl - 1, blocks: bl },
-                     action: Action::AttachFailureLogToNextBrief,
-                 }
-             } else {
+@@ -91,7 +91,7 @@
+             },
+             OpState::Ready => match ev {
+                 Event::SlotAssigned => if f.free_capacity {
+-                    moved(OpState::Running, retries, blocks, Action::CreateWorktreeAndStartSession)
++                    moved(OpState::Planned, retries, blocks, Action::CreateWorktreeAndStartSession)
+                 } else {
+                     blocked(retries, blocks)
+                 },

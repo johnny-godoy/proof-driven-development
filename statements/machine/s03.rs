@@ -1,9 +1,9 @@
-// pdd-status: reopened
-// pdd-sha256: df1e611f084292f306cbfc9d80efeac4392caf9b3abedb42b5b61fc922af3f2a
+// pdd-status: provisional
+// pdd-sha256: ad64ee8bd8cca3c25d15002c4628bce3b17b24a50c51a058a79baf55826922b6
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
-// pdd-source: source/method-excerpt.md, table row "Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer"
-// pdd-claim: When a Running operation writes its result file, it becomes Gating with both counters kept and the driver pushes the branch and starts CI and the reviewer if the schema is valid, and otherwise the event is rejected and the operation stays as it is, counters included. The guard-false clause rests on "reading: a row applies only under its guard, and an event whose guard fails is rejected with the operation unchanged (state and both counters) and no driver action", with "Each retry starts a fresh session with the failure log" (only a retry uses the budget) and "If the same operation is blocked a second time" (only a block counts).
+// pdd-source: source/method-excerpt.md, table row "Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer"; source/decision-0003.md Q1 ("The event is an error: the operation goes to Blocked and the event is routed like a need-info event") and the table "The machine after this decision" (row "A guard fails (rows 2, 3, 6, 9) ...": "Blocked, block count up by one, routed like need-info (Q1)"), with the need-info row of source/method-excerpt.md "Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second", source/decision-0002-excerpt.md Q1 ("The driver adds the question to the next questionnaire, marked as a second block") and source/decision-0003.md Q4 ("Like the second: to a human, through the next questionnaire")
+// pdd-claim: When a Running operation writes its result file and the schema is valid, the operation becomes Gating with both counters kept and the driver pushes the branch and starts CI and the reviewer, and otherwise the event is an error: the operation goes to Blocked with its retry count kept, and the driver routes the event like a need-info event; the block routes to the orchestrator if the block count before the step is 0 and to the next questionnaire as a second block otherwise, and the block count goes up by one (it stays at 255, the largest value, since the count may not fall: a fall would send a later block to the orchestrator against Q4).
 use vstd::prelude::*;
 use crate::machine::spec::*;
 
@@ -17,8 +17,10 @@ pub open spec fn s03(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
             && out.op.blocks == op.blocks
             && out.action == Action::PushBranchStartCiAndReviewer
         } else {
-            out.op == op
-            && out.action == Action::Rejected
+            out.op.state == OpState::Blocked
+            && out.op.retries_left == op.retries_left
+            && out.op.blocks == (if op.blocks < 255 { op.blocks + 1 } else { 255 })
+            && out.action == (Action::RouteEvent { target: (if op.blocks == 0 { RouteTarget::Orchestrator } else { RouteTarget::NextQuestionnaireSecondBlock }) })
         }
     )
 }

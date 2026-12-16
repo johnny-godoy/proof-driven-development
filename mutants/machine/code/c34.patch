@@ -1,14 +1,14 @@
 # pdd-mutant: machine/code/c34
-# pdd-statement: statements/machine/s08.rs
-# pdd-input: state at core/src/machine/step.rs line 101: OpState::Ready -> OpState::Blocked; the verifier finds the input
+# pdd-statement: statements/machine/s03.rs
+# pdd-input: state at core/src/machine/step.rs line 102: OpState::Gating -> OpState::Blocked; the verifier finds the input
 --- a/core/src/machine/step.rs
 +++ b/core/src/machine/step.rs
-@@ -98,7 +98,7 @@
-         },
-         Event::AnswerOrRepairApplied => match op.state {
-             OpState::Blocked if f.repair_valid => StepResult {
--                op: Op { state: OpState::Ready, retries_left: rl, blocks: bl },
-+                op: Op { state: OpState::Blocked, retries_left: rl, blocks: bl },
-                 action: Action::Resolve,
+@@ -99,7 +99,7 @@
              },
-             _ => StepResult { op, action: Action::Rejected },
+             OpState::Running => match ev {
+                 Event::ResultFileWritten => if f.schema_valid {
+-                    moved(OpState::Gating, retries, blocks, Action::PushBranchStartCiAndReviewer)
++                    moved(OpState::Blocked, retries, blocks, Action::PushBranchStartCiAndReviewer)
+                 } else {
+                     blocked(retries, blocks)
+                 },
