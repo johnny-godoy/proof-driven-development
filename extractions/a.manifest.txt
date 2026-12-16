@@ -1,0 +1,22 @@
+# pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
+# pdd-stale: false
+# Context manifest of extraction A, as the agent reported it (self-reported, not checked).
+/tmp/pdd-extract/A/method.md
+/tmp/pdd-extract/A/extraction.toml (own output, read back by the append, sort and validation scripts)
+wc -l /tmp/pdd-extract/A/method.md; grep -n '^#' /tmp/pdd-extract/A/method.md
+python3 --version; ls -la /tmp/pdd-extract/A/
+cd /tmp && python3 -I - (heredoc: append chunk 1 of rules to /tmp/pdd-extract/A/extraction.toml, checking quotes against method.md)
+cd /tmp && python3 -I - (heredoc: append chunk 2)
+cd /tmp && python3 -I - (heredoc: append chunk 3)
+cd /tmp && python3 -I - (heredoc: append chunk 4)
+cd /tmp && python3 -I - (heredoc: append chunk 5)
+cd /tmp && python3 -I - (heredoc: append chunk 6)
+cd /tmp && python3 -I - (heredoc: append chunk 7)
+cd /tmp && python3 -I - (heredoc: append chunk 8)
+cd /tmp && python3 -I - (heredoc: append chunk 9)
+cd /tmp && python3 -I - (heredoc: append chunk 10)
+cd /tmp && python3 -I - (heredoc: append chunk 11)
+cd /tmp && python3 -I - (heredoc: sort entries by position in method.md and renumber extraction.toml)
+cd /tmp && python3 -I - (heredoc: validate extraction.toml quotes, ids, counts)
+cd /tmp && python3 -I - (heredoc: look up entry ids in extraction.toml)
+cd /tmp && python3 -I - (heredoc: look up entry ids in extraction.toml); printf ... > /tmp/pdd-extract/A/manifest.txt

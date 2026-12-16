@@ -58,6 +58,11 @@ gate must reject. Until the first release exists, stage 0 alone is the gate.
   one meaning.
 - Write every step that needs no judgment as driver code, not as an agent step: hashing, gates, worktrees, receipts,
   pushes, merges.
+- Give the owner each questionnaire as an interactive HTML page, not as Markdown, because the owner answers faster by
+  clicking than by typing, and a generated answer has no transcription errors. Write the questions in
+  `questionnaires/NNNN-name.toml`, each with a default and the alternative readings, and render the page with
+  `scripts/render_questionnaire.py`. The page must build the full answer text, every question with the answer that
+  applies, for the owner to copy and paste back. Never edit the rendered HTML by hand.
 </writing>
 
 <commits>
