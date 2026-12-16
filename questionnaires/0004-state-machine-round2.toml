@@ -1,0 +1,72 @@
+# Questionnaire 0004: what is still open after round 2 of unit 1, the operation state machine (decision 0003).
+# The source of questionnaires/0004-state-machine-round2.html. Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0004-state-machine-round2.toml
+# Each question has a default; `alternatives` are the other readings. `rows` names the statements each answer touches.
+
+id = "0004"
+title = "Questionnaire 0004"
+subtitle = "Unit 1, round 2: what decision 0003 leaves open"
+method_commit = "7836f0ca3d4d955d48b8042a19309c182eb93c96"
+source = "reports/2026-12-16-unit1.md, decisions/0003-state-machine.md, statements/machine/"
+intro = "Decision 0003 is applied and the loop ran again: s02-s10 are provisional, every mutant is killed, and Verus proves that the 10 statements fix the spec on every input. A second reviewer and the agents found five cases that decision 0003 does not decide, and one wrong citation in the final s01. Each question has a default. A question you do not answer takes its default. An answer that differs from the default reopens the statements it names; the last question approves the batch."
+
+[[section]]
+id = "q1"
+title = "Cases that a literal Q1 gives"
+note = "Q1 of decision 0003 makes every unlisted event an error that blocks the operation. Clarifications C1 and C2 exempted row 1 and Done. These cases were not asked."
+
+[[section]]
+id = "pinned"
+title = "Choices an agent made"
+
+[[section]]
+id = "batch"
+title = "Citation and batch approval"
+
+[[question]]
+id = "Q1"
+section = "q1"
+rows = ["s05", "s08"]
+question = "A Planned operation that gets an unlisted event (for example \"the schedule assigns a slot\") goes to Blocked. A valid repair then sends it to Ready, although its predecessors may not be Done. The method's only way from Planned to Ready is row 1, guarded by \"All predecessors Done\". Is that bypass intended?"
+default = "No. An unlisted event on Planned leaves the operation Planned with no action, as on Done (C2). Only row 1 makes it Ready."
+alternatives = ["No. The error blocks the operation, but a repair returns it to Planned, not Ready, when it came from Planned.", "Yes. A repair is checked by the orchestrator, so the bypass is the orchestrator's decision."]
+
+[[question]]
+id = "Q2"
+section = "q1"
+rows = ["s05"]
+question = "Row 4 (need-info) does not stop the session. If the same session later times out, the timeout reaches a Blocked operation, counts as a second block, and goes to a human, though it is the same episode. Is that intended?"
+default = "No. On a Blocked operation, \"timeout or budget spent\" is rejected with no action: the block is already routed."
+alternatives = ["No. Row 4 also stops the session, so no later timeout can come.", "Yes. A timeout while blocked is a second problem and goes to a human."]
+
+[[question]]
+id = "Q3"
+section = "q1"
+rows = ["s05"]
+question = "Other events that are valid but late or repeated now block the operation too, for example \"answer or repair applied\" on a Running operation, or \"a predecessor finishes\" on an operation that is already Ready after a redo. Before decision 0003 they were rejected. Keep Q1 for these?"
+default = "No. A repeated or late event of a row that already happened is rejected with no action; Q1 applies only to events that no row could explain."
+alternatives = ["Yes. Keep Q1 literally: every such event blocks the operation."]
+
+[[question]]
+id = "Q4"
+section = "pinned"
+rows = ["s02", "s03", "s04", "s05", "s06", "s07", "s08"]
+question = "The method gives no limit for the block count. The statements require it to stay at 255 (the largest value of its type) once it gets there. Is that right?"
+default = "Yes. The count stays at 255; every count from 1 up routes the same way, so the value does not matter beyond that."
+alternatives = ["No. Make the block count unbounded, so no limit is needed."]
+
+[[question]]
+id = "Q5"
+section = "batch"
+rows = ["s01"]
+question = "s01 is final, but its claim cites the reading \"an event whose guard fails is rejected\", which Q1 of decision 0003 overturned; only C1 keeps it for row 1. Its behavior is right, its citation is not. Reopen s01 to fix the citation?"
+default = "Yes. Reopen s01 (the auditor's right); only its pdd-source and pdd-claim change, to cite C1."
+alternatives = ["No. Keep s01 as it is; the report records the stale citation."]
+
+[[question]]
+id = "Q6"
+section = "batch"
+rows = ["s02-s10"]
+question = "Approve the batch of s02-s10, so that their freeze becomes final?"
+default = "Yes, with these answers. The statements that these answers reopen go through the loop again; the others become final."
+alternatives = ["Not yet. I will read the statements first."]
