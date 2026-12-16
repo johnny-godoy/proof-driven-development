@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: 54ba167ccff4ece295d1249e47a37c37dd7c497c698ae656cf16b33321eb75cf
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table row "Blocked | Answer or repair applied | Repair valid | Ready | Re-solve", the sentence "validates the repair, re-solves and dispatches", and paragraph "Escalate after a fixed budget" ("If the same operation is blocked a second time, the driver asks a human directly")

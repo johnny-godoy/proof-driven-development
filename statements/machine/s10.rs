@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: 3a6e3b2d8c1af691dcf166dc9c95d1b78d3a46ce5fbc12586c96cbbc28f029cf
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table row "Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree", with the sentence "any state can also end in Cancelled when a repair removes the node"

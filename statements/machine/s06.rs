@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: 9b11f1f9d2ea23131bec231174d4749fe36cfc5fd5c20d4d1e937f88226a1c07
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table row "Gating | All gates pass | Every review finding has a disposition | Done | Merge, release successors, re-solve", with source/decision-0002-excerpt.md Q2

@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: 5f8ac9b1fa1377c06a4bf52d31082d9608ed0f11d35c574021fe33f0f864f970
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table rows "Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with holdouts as a count only" and "Gating | A gate fails | No retries left | Blocked | Route the event: ...", with source/decision-0002-excerpt.md Q1 and Q17

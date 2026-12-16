@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: 1d5191101e27a28cb2e43b4bb3ef1c74591bb044b910ee8e3e57c68f314b2701
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, the state table (its From and Event columns), the diagram caption "An operation reaches Done only through the gates", and the sentence "Every failure path leads back to Ready through a retry, an answer or a repair; any state can also end in Cancelled when a repair removes the node"
