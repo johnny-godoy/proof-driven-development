@@ -63,4 +63,9 @@ gate must reject. Until the first release exists, stage 0 alone is the gate.
 <commits>
 Use conventional commits (`type(scope): description`), one purpose per commit, and at most 400 changed lines unless a
 `Large-Commit: <reason>` trailer explains why. Keep each pull request to one topic. Never bypass a hook.
+
+Do not write review status in a pull request title or description ("Draft", "waiting for review", "pending
+approval"). GitHub already shows whether a pull request is a draft, and the text goes stale after the owner approves.
+Describe what the change does and which proposal it implements. The `Status` header of the proposal file records the
+decision.
 </commits>
