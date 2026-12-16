@@ -55,6 +55,8 @@ def coverage_cases(tmp):
     yield "reject id used twice", write(tmp, "m3.toml", head + both + both.replace("R-001", "R-002")), [a, b], "A-001: used 2 times"
     yield "reject one-sided row without resolution", write(tmp, "m4.toml", head + row.format(src='["A-001"]', d="Formalized", extra='unit = "m"') + '[[rejected]]\nids = ["B-001"]\nreason = "dup"\n'), [a, b], "add a `resolution`"
     yield "reject Excluded without reason", write(tmp, "m5.toml", head + row.format(src='["A-001", "B-001"]', d="Excluded", extra="")), [a, b], "needs `reason`"
+    yield "reject Excluded without approval", write(tmp, "m7.toml", head + row.format(src='["A-001", "B-001"]', d="Excluded", extra='reason = "v0-scope: x"')), [a, b], "needs `approved`"
+    yield "accept approved exclusion", write(tmp, "m8.toml", head + row.format(src='["A-001", "B-001"]', d="Excluded", extra='reason = "v0-scope: x"\napproved = "decision 0001"')), [a, b], None
     yield "reject unknown disposition", write(tmp, "m6.toml", head + row.format(src='["A-001", "B-001"]', d="Planned", extra="")), [a, b], "is not one of"
 
 

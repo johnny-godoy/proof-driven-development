@@ -10,7 +10,9 @@ resolved. So this check fails when:
 - a row has no disposition, or lacks the field its disposition needs;
 - a row comes from one extraction only and has no `resolution` saying why the
   other extraction has no entry for it;
-- a rejection has no reason.
+- a rejection has no reason;
+- an Excluded row has no `approved` field naming the owner's decision record,
+  because the method requires the owner to approve each exclusion.
 
 It then prints the counts per disposition and how many rows both extractions
 found. Agreement shows that both found the same rules, not that they found all.
@@ -51,6 +53,8 @@ def check(matrix_path, extraction_paths):
             findings.append(f"{rid}: disposition {disp!r} is not one of {sorted(NEEDS)}")
         elif not r.get(NEEDS[disp]):
             findings.append(f"{rid}: a {disp} row needs `{NEEDS[disp]}`")
+        elif disp == "Excluded" and not r.get("approved"):
+            findings.append(f"{rid}: an Excluded row needs `approved`, the owner's decision record")
         found_by = {s.split("-")[0] for s in r.get("sources", [])}
         if not found_by:
             findings.append(f"{rid}: no sources")
