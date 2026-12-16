@@ -1,0 +1,54 @@
+# Stage 0
+
+Stage 0 is the set of hand-written checks that gate this repository until the first release of pdd exists. It does not
+use pdd. The owner reviews all of it, so it is kept small: Python standard library only, one file per gate.
+
+Only the human changes this directory. An agent proposes a change in `proposals/` and stops.
+
+## The gates
+
+Each gate is a function `check(repo, base)` that returns a list of findings. No findings means pass. A gate that crashes
+counts as a failure.
+
+| Gate | File | Rejects |
+| --- | --- | --- |
+| frozen | `gate_frozen.py` | A `provisional` or `frozen` statement whose content differs from its `pdd-sha256`, or from the base revision. A status move other than provisional to frozen, or either to reopened. A deleted locked statement |
+| method-commit | `gate_method_commit.py` | A file under `statements/` or `extractions/` with no `pdd-method-commit`, or one that names a commit that did not change `docs/method.md`. A `pdd-stale` value that does not tell whether `docs/method.md` changed since that commit |
+| axioms | `gate_axioms.py` | In `core/` and `statements/`: `assume`, `admit`, `axiom fn`, `assume_specification`, `uninterp`, `unsafe`, `cfg`, `include!`, `macro_rules!`, every `verifier` attribute outside a short safe list (so `external_body`, `external`, `truncate` and `rlimit` too), and any code outside the one `verus! { }` block of a file. `trusted.toml` can allow one item at one place |
+| diff | `gate_diff.py` | Against the base revision, in `core/`: a removed fn, struct or enum; a changed fn signature or modifier; a changed `requires`, `recommends` or `decreases`; a removed or changed `ensures` clause; a changed spec fn body; a changed struct or enum. New `ensures` clauses and new items are allowed |
+| verify | `gate_verify.py` | A Verus version other than the pin. A `core/src/lib.rs` that does not verify with `--no-cheating`. A statement file that the core crate does not include |
+| mutants | `gate_mutants.py` | An archived mutant (`mutants/**/*.patch`) that verifies (a survivor), does not apply, fails to compile, changes files outside `core/`, or lacks its header |
+
+`selftest.py` runs every control in `controls/<gate>/<case>/` through its gate. A negative control (`reject`) must fail
+for the reason that its `expect` file names. A positive control (`accept`) must pass, so a gate that rejects everything
+also fails the self-test. Each gate must have at least one negative control.
+
+## Run it
+
+```bash
+export VERUS="$(bash stage0/install_verus.sh "$HOME/verus")"
+```
+
+```bash
+python3 stage0/selftest.py
+```
+
+```bash
+python3 stage0/run.py --base origin/main
+```
+
+CI (`.github/workflows/stage0.yml`) runs the self-test first, then the gates against the pull request base.
+
+## What stage 0 does not check
+
+- Who made a change. Stage 0 cannot tell a commit by the owner from a commit by an agent. Promotion to `frozen`, new
+  lines in `trusted.toml`, changes to `stage0/` and a deliberate contract change all need the owner. Branch protection
+  and CODEOWNERS on GitHub must enforce that. They are settings outside this repository.
+- That a rejected mutant was refuted. The mutant gate shows that no archived mutant verifies. A verification failure can
+  come from a hard proof, not from a refutation at the distinguishing input.
+- The meaning of a statement against its source. Only the auditor checks that.
+- Red builds. The verify gate is the green build: it bans `external_body`, which red stubs need. The red build belongs
+  to the loop.
+- Code outside `core/` and `statements/`. It is not verified and not audited.
+- The parsers are text-based. `gate_diff.py` reads Verus items with a brace counter, not a Rust parser. Its controls show
+  the cases it handles; unusual syntax can make it fail on correct code (it fails closed) or miss a change.
