@@ -1,5 +1,5 @@
 // pdd-status: provisional
-// pdd-sha256: ad64ee8bd8cca3c25d15002c4628bce3b17b24a50c51a058a79baf55826922b6
+// pdd-sha256: 670a82d2fed89f42b0d7466d7de30948b9c8d36e3e1e32f60ce4b226e86a8af8
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table row "Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer"; source/decision-0003.md Q1 ("The event is an error: the operation goes to Blocked and the event is routed like a need-info event") and the table "The machine after this decision" (row "A guard fails (rows 2, 3, 6, 9) ...": "Blocked, block count up by one, routed like need-info (Q1)"), with the need-info row of source/method-excerpt.md "Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second", source/decision-0002-excerpt.md Q1 ("The driver adds the question to the next questionnaire, marked as a second block") and source/decision-0003.md Q4 ("Like the second: to a human, through the next questionnaire")
@@ -9,7 +9,7 @@ use crate::machine::spec::*;
 
 verus! {
 
-pub open spec fn s03(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
+pub open spec fn running_moves_to_gating_when_result_valid(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     (op.state == OpState::Running && ev == Event::ResultFileWritten) ==> (
         if f.schema_valid {
             out.op.state == OpState::Gating
@@ -25,8 +25,8 @@ pub open spec fn s03(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     )
 }
 
-proof fn s03_holds(op: Op, ev: Event, f: Facts)
-    ensures s03(op, ev, f, spec_step(op, ev, f)),
+proof fn running_moves_to_gating_when_result_valid_holds(op: Op, ev: Event, f: Facts)
+    ensures running_moves_to_gating_when_result_valid(op, ev, f, spec_step(op, ev, f)),
 {
 }
 

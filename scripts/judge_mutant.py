@@ -12,8 +12,8 @@ type as spec_step:
     pub open spec fn mutant_step(...) -> ... { ... }
 
 pdd-input is a tuple of Rust expressions, one for each parameter of
-spec_step. Each statement is a file statements/<unit>/sNN.rs that defines
-`pub open spec fn sNN(<the parameters of spec_step>, out: <its result>) -> bool`.
+spec_step. Each statement is a file statements/<unit>/<name>.rs that defines
+`pub open spec fn <name>(<the parameters of spec_step>, out: <its result>) -> bool`.
 
 The judge builds a copy of the repository, adds a module with the mutant and
 one probe, and asks the pinned Verus (with --no-cheating) to evaluate one
@@ -194,7 +194,7 @@ def judge(repo, unit, mutant_path):
         raise SystemExit(f"{mutant_path}: pdd-input must give exactly {len(spec_params)} arguments")
     call_m, call_s = f"mutant_step{args}", f"spec_step{args}"
 
-    statements = sorted((repo / "statements" / unit).glob("s*.rs"))
+    statements = sorted((repo / "statements" / unit).glob("*.rs"))
     names = []
     for s in statements:
         if re.search(STATEMENT_FN.format(name=re.escape(s.stem)), s.read_text()):

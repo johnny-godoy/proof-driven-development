@@ -1,5 +1,5 @@
 // pdd-status: provisional
-// pdd-sha256: 0e12821a91133cd44bbb2b34615ee191d86598ade15e421fd71611203c6de22d
+// pdd-sha256: 722901bc714c29687948af1cc2ae0619d96fb2181004cc9c4dc6e49fdb3b0719
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table row "Gating | All gates pass | Every review finding has a disposition | Done | Merge, release successors, re-solve"; source/decision-0003.md Q1 ("The event is an error: the operation goes to Blocked and the event is routed like a need-info event") and the table "The machine after this decision" (row "A guard fails (rows 2, 3, 6, 9) ...": "Blocked, block count up by one, routed like need-info (Q1)"), with the need-info row of source/method-excerpt.md "Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second", source/decision-0002-excerpt.md Q1 ("The driver adds the question to the next questionnaire, marked as a second block") and source/decision-0003.md Q4 ("Like the second: to a human, through the next questionnaire"); source/decision-0002-excerpt.md Q2 ("Done merges to main at once")
@@ -9,7 +9,7 @@ use crate::machine::spec::*;
 
 verus! {
 
-pub open spec fn s06(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
+pub open spec fn gating_becomes_done_when_gates_pass(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     (op.state == OpState::Gating && ev == Event::AllGatesPass) ==> (
         if f.every_finding_disposed {
             out.op.state == OpState::Done
@@ -25,8 +25,8 @@ pub open spec fn s06(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     )
 }
 
-proof fn s06_holds(op: Op, ev: Event, f: Facts)
-    ensures s06(op, ev, f, spec_step(op, ev, f)),
+proof fn gating_becomes_done_when_gates_pass_holds(op: Op, ev: Event, f: Facts)
+    ensures gating_becomes_done_when_gates_pass(op, ev, f, spec_step(op, ev, f)),
 {
 }
 

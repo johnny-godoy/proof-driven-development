@@ -1,44 +1,44 @@
 use vstd::prelude::*;
 
-#[path = "../../statements/machine/s01.rs"]
-pub mod s01;
-pub use s01::*;
+#[path = "../../statements/machine/blocked_returns_to_ready_on_valid_repair.rs"]
+pub mod blocked_returns_to_ready_on_valid_repair;
+pub use blocked_returns_to_ready_on_valid_repair::*;
 
-#[path = "../../statements/machine/s02.rs"]
-pub mod s02;
-pub use s02::*;
+#[path = "../../statements/machine/done_returns_to_planned_when_statement_reopens.rs"]
+pub mod done_returns_to_planned_when_statement_reopens;
+pub use done_returns_to_planned_when_statement_reopens::*;
 
-#[path = "../../statements/machine/s03.rs"]
-pub mod s03;
-pub use s03::*;
+#[path = "../../statements/machine/failed_gate_retries_or_blocks.rs"]
+pub mod failed_gate_retries_or_blocks;
+pub use failed_gate_retries_or_blocks::*;
 
-#[path = "../../statements/machine/s04.rs"]
-pub mod s04;
-pub use s04::*;
+#[path = "../../statements/machine/gating_becomes_done_when_gates_pass.rs"]
+pub mod gating_becomes_done_when_gates_pass;
+pub use gating_becomes_done_when_gates_pass::*;
 
-#[path = "../../statements/machine/s05.rs"]
-pub mod s05;
-pub use s05::*;
+#[path = "../../statements/machine/planned_becomes_ready_when_predecessors_done.rs"]
+pub mod planned_becomes_ready_when_predecessors_done;
+pub use planned_becomes_ready_when_predecessors_done::*;
 
-#[path = "../../statements/machine/s06.rs"]
-pub mod s06;
-pub use s06::*;
+#[path = "../../statements/machine/ready_starts_running_when_capacity_free.rs"]
+pub mod ready_starts_running_when_capacity_free;
+pub use ready_starts_running_when_capacity_free::*;
 
-#[path = "../../statements/machine/s07.rs"]
-pub mod s07;
-pub use s07::*;
+#[path = "../../statements/machine/removal_cancels_any_live_operation.rs"]
+pub mod removal_cancels_any_live_operation;
+pub use removal_cancels_any_live_operation::*;
 
-#[path = "../../statements/machine/s08.rs"]
-pub mod s08;
-pub use s08::*;
+#[path = "../../statements/machine/running_blocks_on_need_info_or_timeout.rs"]
+pub mod running_blocks_on_need_info_or_timeout;
+pub use running_blocks_on_need_info_or_timeout::*;
 
-#[path = "../../statements/machine/s09.rs"]
-pub mod s09;
-pub use s09::*;
+#[path = "../../statements/machine/running_moves_to_gating_when_result_valid.rs"]
+pub mod running_moves_to_gating_when_result_valid;
+pub use running_moves_to_gating_when_result_valid::*;
 
-#[path = "../../statements/machine/s10.rs"]
-pub mod s10;
-pub use s10::*;
+#[path = "../../statements/machine/unlisted_events_block_except_on_done_and_cancelled.rs"]
+pub mod unlisted_events_block_except_on_done_and_cancelled;
+pub use unlisted_events_block_except_on_done_and_cancelled::*;
 
 verus! {
 } // verus!

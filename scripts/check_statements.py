@@ -1,29 +1,30 @@
 #!/usr/bin/env python3
 """Check the shape of a unit's statements, and wire them into the crate.
 
-Each statement is statements/<unit>/sNN.rs. The check rejects a statement
-that:
+Each statement is statements/<unit>/<name>.rs, where <name> says in snake
+case what the statement checks. The check rejects a statement that:
 
 - lacks a header line pdd-status, pdd-method-commit, pdd-stale, pdd-source
   or pdd-claim;
-- does not define `pub open spec fn sNN(` (the predicate named after the
-  file) and `proof fn sNN_holds(`;
+- does not define `pub open spec fn <name>(` (the predicate named after
+  the file) and `proof fn <name>_holds(`;
 - uses `forall` or `exists` in the predicate, because the mutant judge must
   evaluate the predicate at one concrete input;
 - calls a function of the unit's spec (spec.rs) in the predicate, because a
   statement that restates the spec cannot catch the spec's own errors;
-- defines any spec function other than sNN (a helper would escape the
+- defines any spec function other than <name> (a helper would escape the
   checks above);
-- has a proof sNN_holds that does not ensure sNN(<params>, spec_step(<params>)).
+- has a proof <name>_holds that does not ensure <name>(<params>, spec_step(<params>));
+- is not included by core/src/statements.rs, the hand-kept list that wires the
+  statements into the crate.
 
 With --implementation PATH FN, it also checks that the exec function FN
-ensures sNN(...) for every statement, so a new statement cannot be left out
+ensures <name>(...) for every statement, so a new statement cannot be left out
 of the code's contract.
 
-With --wire, it writes core/src/statements.rs, which includes every
-statement file by #[path], and adds `pub mod statements;` to the verus!
-block of core/src/lib.rs when it is not there. Wiring needs no judgment, so
-the driver does it, not an agent.
+With --wire, it rewrites core/src/statements.rs from the statement files and
+adds `pub mod statements;` to core/src/lib.rs when it is not there. The file
+is committed, because the crate does not compile without it.
 
 Exit code 0 when there are no findings.
 """
@@ -39,7 +40,7 @@ from lib import header, strip_rust  # noqa: E402
 
 FIELDS = ("status", "method-commit", "stale", "source", "claim")
 SPEC_FN_NAME = re.compile(r"\bspec\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)")
-STATEMENT_NAME = re.compile(r"^s\d\d$")
+STATEMENT_NAME = re.compile(r"^[a-z][a-z0-9_]*[a-z0-9]$")
 MAX_STATEMENTS = 10
 
 
@@ -75,7 +76,7 @@ def check(repo, unit):
         rel = path.relative_to(repo)
         name = path.stem
         if not STATEMENT_NAME.match(name):
-            findings.append(f"{rel}: a statement file is named sNN.rs")
+            findings.append(f"{rel}: a statement file is named in snake case after what it checks")
             continue
         text = path.read_text()
         h = header(text)
@@ -100,24 +101,29 @@ def check(repo, unit):
         for fn in sorted(spec_fns):
             if re.search(rf"\b{fn}\s*\(", body):
                 findings.append(f"{rel}: the predicate calls `{fn}` of the spec; state the property directly")
+    wiring = repo / "core" / "src" / "statements.rs"
+    wired = wiring.read_text() if wiring.exists() else ""
+    for path in files:
+        if f'#[path = "../../statements/{unit}/{path.name}"]' not in wired:
+            findings.append(f"core/src/statements.rs: does not include statements/{unit}/{path.name}")
     return findings
 
 
 def check_implementation(repo, unit, path, fn):
-    """The exec function `fn` in `path` ensures sNN(...) for every statement of the unit."""
+    """The exec function `fn` in `path` ensures <name>(...) for every statement of the unit."""
     repo = Path(repo)
     code = strip_rust((repo / path).read_text())
     m = re.search(rf"\bfn\s+{fn}\s*\([^)]*\)\s*->\s*\([^)]*\)\s*ensures(.*?)\n\{{", code, re.S)
     if not m:
         return [f"{path}: no `fn {fn}(...) -> (r: ...) ensures ...`"]
-    ensured = set(re.findall(r"\b(s\d\d)\s*\(", m.group(1)))
-    names = {p.stem for p in (repo / "statements" / unit).glob("s*.rs")}
-    return [f"{path}: `{fn}` does not ensure {n}" for n in sorted(names - ensured)]
+    names = {p.stem for p in (repo / "statements" / unit).glob("*.rs")}
+    return [f"{path}: `{fn}` does not ensure {n}" for n in sorted(names)
+            if not re.search(rf"\b{n}\s*\(", m.group(1))]
 
 
 def wire(repo, unit):
     repo = Path(repo)
-    files = sorted((repo / "statements" / unit).glob("s*.rs"))
+    files = sorted((repo / "statements" / unit).glob("*.rs"))
     lines = ["use vstd::prelude::*;", ""]
     for path in files:
         lines += [f'#[path = "../../statements/{unit}/{path.name}"]', f"pub mod {path.stem};",
@@ -144,8 +150,9 @@ def main():
         findings += check_implementation(a.repo, a.unit, *a.implementation)
     for f in findings:
         print(f"FAIL  {f}")
-    if a.wire and not findings:
+    if a.wire:
         wire(a.repo, a.unit)
+        findings = [f for f in findings if not f.startswith("core/src/statements.rs:")]
     print("pass" if not findings else f"{len(findings)} findings")
     return 1 if findings else 0
 

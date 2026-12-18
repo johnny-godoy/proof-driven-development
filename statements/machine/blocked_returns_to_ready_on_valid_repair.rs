@@ -1,5 +1,5 @@
 // pdd-status: provisional
-// pdd-sha256: fe371df8a828b4f5dabf1d08971ca9dad466543ef609f2dbfa5ce583c7af4875
+// pdd-sha256: 7ca351e58d602e99313d664d619b439caad3c7dde6a877ab44dc2d0c6d669a30
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table row "Blocked | Answer or repair applied | Repair valid | Ready | Re-solve"; source/decision-0003.md Q3 ("An applied answer or repair resets the block count to zero, so the next block goes to the orchestrator again"), Q5 ("The retry count is kept; a repair that wants more retries must change the plan") and the row "Row 9, a valid repair | ... | Block count to zero, retry count kept (Q3, Q5)"; for the invalid repair: source/decision-0003.md Q1 ("The event is an error: the operation goes to Blocked and the event is routed like a need-info event") and the table "The machine after this decision" (row "A guard fails (rows 2, 3, 6, 9) ...": "Blocked, block count up by one, routed like need-info (Q1)"), with the need-info row of source/method-excerpt.md "Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second", source/decision-0002-excerpt.md Q1 ("The driver adds the question to the next questionnaire, marked as a second block") and source/decision-0003.md Q4 ("Like the second: to a human, through the next questionnaire")
@@ -9,7 +9,7 @@ use crate::machine::spec::*;
 
 verus! {
 
-pub open spec fn s08(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
+pub open spec fn blocked_returns_to_ready_on_valid_repair(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     (op.state == OpState::Blocked && ev == Event::AnswerOrRepairApplied) ==> (
         if f.repair_valid {
             out.op.state == OpState::Ready
@@ -25,8 +25,8 @@ pub open spec fn s08(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     )
 }
 
-proof fn s08_holds(op: Op, ev: Event, f: Facts)
-    ensures s08(op, ev, f, spec_step(op, ev, f)),
+proof fn blocked_returns_to_ready_on_valid_repair_holds(op: Op, ev: Event, f: Facts)
+    ensures blocked_returns_to_ready_on_valid_repair(op, ev, f, spec_step(op, ev, f)),
 {
 }
 

@@ -1,5 +1,5 @@
 // pdd-status: provisional
-// pdd-sha256: ec1b2b4194f128b87b075ff8c4e23d08d507749aab5dae3efb735c426048cb3a
+// pdd-sha256: 6f735337ef0284a8069e465150c5d1867d78ec888b7f6c63e93a5d83622572e4
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, the state table (its From and Event columns: the pairs that no row lists); source/decision-0003.md Q1 ("The event is an error: the operation goes to Blocked and the event is routed like a need-info event") and the table "The machine after this decision" (row "A guard fails (rows 2, 3, 6, 9) ...": "Blocked, block count up by one, routed like need-info (Q1)"), with the need-info row of source/method-excerpt.md "Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second", source/decision-0002-excerpt.md Q1 ("The driver adds the question to the next questionnaire, marked as a second block") and source/decision-0003.md Q4 ("Like the second: to a human, through the next questionnaire") and the row "no row lists the event (except on Done and Cancelled)"; source/decision-0003.md C2 ("An event other than \"an upstream statement reopens\" (row 10) or \"a repair removes the node\" (row 11) leaves it Done, with no action") and the row "Stray event on Done | Rejected | The same (C2)"; source/decision-0003.md Q2 ("Cancelled is final: no event leaves it. A second removal is rejected, with no action") and the row "Any event on Cancelled | Rejected | The same (Q2)"
@@ -9,7 +9,7 @@ use crate::machine::spec::*;
 
 verus! {
 
-pub open spec fn s05(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
+pub open spec fn unlisted_events_block_except_on_done_and_cancelled(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     (
         (
             op.state != OpState::Done
@@ -37,8 +37,8 @@ pub open spec fn s05(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     && (op.state == OpState::Cancelled ==> (out.op == op && out.action == Action::Rejected))
 }
 
-proof fn s05_holds(op: Op, ev: Event, f: Facts)
-    ensures s05(op, ev, f, spec_step(op, ev, f)),
+proof fn unlisted_events_block_except_on_done_and_cancelled_holds(op: Op, ev: Event, f: Facts)
+    ensures unlisted_events_block_except_on_done_and_cancelled(op, ev, f, spec_step(op, ev, f)),
 {
 }
 

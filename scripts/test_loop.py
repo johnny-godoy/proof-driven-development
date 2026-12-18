@@ -32,12 +32,12 @@ use crate::machine::spec::*;
 
 verus! {
 
-pub open spec fn s01(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
+pub open spec fn failed_gate_with_retries_goes_to_ready(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     BODY
 }
 
-proof fn s01_holds(op: Op, ev: Event, f: Facts)
-    ensures s01(op, ev, f, spec_step(op, ev, f)),
+proof fn failed_gate_with_retries_goes_to_ready_holds(op: Op, ev: Event, f: Facts)
+    ensures failed_gate_with_retries_goes_to_ready(op, ev, f, spec_step(op, ev, f)),
 {
 }
 
@@ -48,7 +48,7 @@ GOOD = ("(op.state == OpState::Gating && ev == Event::GateFails && op.retries_le
 IF_FORM = ("if op.state == OpState::Gating && ev == Event::GateFails && op.retries_left > 0 "
            "{ out.op.state == OpState::Ready } else { true }")
 INPUT = "(Op { state: OpState::Gating, retries_left: 2, blocks: 0 }, Event::GateFails, all_true())"
-MUTANT = """// pdd-mutant: machine/m01
+MUTANT = """// pdd-mutant: machine/failed_gate_changed_for_test
 // pdd-input: INPUT
 // pdd-idea: test
 pub open spec fn mutant_step(op: Op, ev: Event, f: Facts) -> StepResult {
@@ -77,13 +77,13 @@ def repo_with(tmp, body=GOOD, text=None):
     lib = work / "core" / "src" / "lib.rs"
     lib.write_text(lib.read_text().replace("pub mod statements;\n", ""))
     (work / "statements" / "machine").mkdir(parents=True)
-    (work / "statements" / "machine" / "s01.rs").write_text(text or STATEMENT.replace("BODY", body))
+    (work / "statements" / "machine" / "failed_gate_with_retries_goes_to_ready.rs").write_text(text or STATEMENT.replace("BODY", body))
     (work / "mutants" / "machine").mkdir(parents=True)
     return work
 
 
 def mutant(work, out, inp=INPUT):
-    p = work / "mutants" / "machine" / "m01.rs"
+    p = work / "mutants" / "machine" / "failed_gate_changed_for_test.rs"
     p.write_text(MUTANT.replace("INPUT", inp).replace("OUT", out))
     return p
 
@@ -94,11 +94,12 @@ def statement_cases():
     yield "reject call to the spec", {"body": "out == spec_step(op, ev, f)"}, "calls `spec_step`"
     yield "reject missing claim", {"text": STATEMENT.replace("BODY", GOOD).replace("// pdd-claim", "// x")}, "pdd-claim is missing"
     helper = STATEMENT.replace("BODY", "out == h(op, ev, f)").replace(
-        "pub open spec fn s01", "pub open spec fn h(op: Op, ev: Event, f: Facts) -> StepResult { spec_step(op, ev, f) }\n\npub open spec fn s01")
+        "pub open spec fn failed_gate_with_retries_goes_to_ready", "pub open spec fn h(op: Op, ev: Event, f: Facts) -> StepResult { spec_step(op, ev, f) }\n\npub open spec fn failed_gate_with_retries_goes_to_ready")
     yield "reject a helper that restates the spec", {"text": helper}, "defines one spec function"
-    weak = STATEMENT.replace("BODY", GOOD).replace("ensures s01(op, ev, f, spec_step(op, ev, f)),", "ensures true,")
-    yield "reject a proof that does not use the spec", {"text": weak}, "must ensure `s01("
-    yield "reject missing proof", {"text": STATEMENT.replace("BODY", GOOD).replace("s01_holds", "other")}, "`proof fn s01_holds(...)` must ensure"
+    weak = STATEMENT.replace("BODY", GOOD).replace("ensures failed_gate_with_retries_goes_to_ready(op, ev, f, spec_step(op, ev, f)),", "ensures true,")
+    yield "reject a proof that does not use the spec", {"text": weak}, "must ensure `failed_gate_with_retries_goes_to_ready("
+    yield "reject a statement missing from the wiring list", {"unwired": True}, "does not include"
+    yield "reject missing proof", {"text": STATEMENT.replace("BODY", GOOD).replace("failed_gate_with_retries_goes_to_ready_holds", "other")}, "`proof fn failed_gate_with_retries_goes_to_ready_holds(...)` must ensure"
 
 
 def judge_cases():
@@ -110,7 +111,7 @@ def judge_cases():
 
 
 def refusal_cases():
-    shadow = "\npub open spec fn s01(op: Op, ev: Event, f: Facts, out: StepResult) -> bool { false }\n"
+    shadow = "\npub open spec fn failed_gate_with_retries_goes_to_ready(op: Op, ev: Event, f: Facts, out: StepResult) -> bool { false }\n"
     false_probe = "\nproof fn p() { assert(false) by (compute); }\n"
     yield "a mutant that shadows a statement", shadow, INPUT, "exactly one item"
     yield "a mutant that adds a failing proof", false_probe, INPUT, "exactly one item"
@@ -121,7 +122,11 @@ def main():
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         for name, kw, expect in statement_cases():
+            kw = dict(kw)
+            unwired = kw.pop("unwired", False)
             work = repo_with(tmp, **kw)
+            if not unwired:
+                check_statements.wire(work, "machine")
             findings = check_statements.check(work, "machine")
             ok = (not findings) if expect is None else any(expect in f for f in findings)
             failures += not ok
@@ -130,7 +135,7 @@ def main():
         (work / "core/src/machine/impl_fixture.rs").write_text(
             "fn step(op: Op, ev: Event, f: Facts) -> (r: StepResult)\n    ensures\n        true,\n{\n}\n")
         findings = check_statements.check_implementation(work, "machine", "core/src/machine/impl_fixture.rs", "step")
-        ok = any("does not ensure s01" in x for x in findings)
+        ok = any("does not ensure failed_gate_with_retries_goes_to_ready" in x for x in findings)
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'}  statements: reject an implementation that leaves a statement out")
         check_statements.wire(work, "machine")

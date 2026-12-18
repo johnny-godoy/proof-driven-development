@@ -1,5 +1,5 @@
 // pdd-status: provisional
-// pdd-sha256: 8736e6892fca0d230e7542bc135b0d0e173bd8131bc58582ec0035982d6c375b
+// pdd-sha256: 5aa1a190a622e5a95c884fe60e429e7cef40190ca1ad03ceeff4eac8a66b1609
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table row "Ready | The schedule assigns a slot | The position has free capacity | Running | Create the worktree, start a session with the brief"; source/decision-0003.md Q1 ("The event is an error: the operation goes to Blocked and the event is routed like a need-info event") and the table "The machine after this decision" (row "A guard fails (rows 2, 3, 6, 9) ...": "Blocked, block count up by one, routed like need-info (Q1)"), with the need-info row of source/method-excerpt.md "Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second", source/decision-0002-excerpt.md Q1 ("The driver adds the question to the next questionnaire, marked as a second block") and source/decision-0003.md Q4 ("Like the second: to a human, through the next questionnaire")
@@ -9,7 +9,7 @@ use crate::machine::spec::*;
 
 verus! {
 
-pub open spec fn s02(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
+pub open spec fn ready_starts_running_when_capacity_free(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     (op.state == OpState::Ready && ev == Event::SlotAssigned) ==> (
         if f.free_capacity {
             out.op.state == OpState::Running
@@ -25,8 +25,8 @@ pub open spec fn s02(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     )
 }
 
-proof fn s02_holds(op: Op, ev: Event, f: Facts)
-    ensures s02(op, ev, f, spec_step(op, ev, f)),
+proof fn ready_starts_running_when_capacity_free_holds(op: Op, ev: Event, f: Facts)
+    ensures ready_starts_running_when_capacity_free(op, ev, f, spec_step(op, ev, f)),
 {
 }
 

@@ -1,5 +1,5 @@
 // pdd-status: frozen
-// pdd-sha256: 27560fbbf8b0bb2d8b1ffcc5e531f7365bd6583557011f8ba28dae7617b8c3d7
+// pdd-sha256: 683931b161c7af79db7624c16577b34a5f9c12110da36db134fb3d8ca02146a0
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table row "Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set"
@@ -9,7 +9,7 @@ use crate::machine::spec::*;
 
 verus! {
 
-pub open spec fn s01(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
+pub open spec fn planned_becomes_ready_when_predecessors_done(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     (op.state == OpState::Planned && ev == Event::PredecessorFinished) ==> (
         if f.all_predecessors_done {
             out.op.state == OpState::Ready
@@ -23,8 +23,8 @@ pub open spec fn s01(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     )
 }
 
-proof fn s01_holds(op: Op, ev: Event, f: Facts)
-    ensures s01(op, ev, f, spec_step(op, ev, f)),
+proof fn planned_becomes_ready_when_predecessors_done_holds(op: Op, ev: Event, f: Facts)
+    ensures planned_becomes_ready_when_predecessors_done(op, ev, f, spec_step(op, ev, f)),
 {
 }
 

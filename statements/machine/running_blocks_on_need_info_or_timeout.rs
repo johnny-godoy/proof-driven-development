@@ -1,5 +1,5 @@
 // pdd-status: provisional
-// pdd-sha256: 80d9f114d2cceb013f9d3cde1f36fd5232b5e5a358ed9fd3e25a36cd0e7df21d
+// pdd-sha256: 44b3dae2f78da870d17f86ddd3c98026e172b7c90c9af5c348b5274cacc3aeec
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table rows "Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second" and "Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for inspection, and route the event as above"; source/decision-0002-excerpt.md Q1 ("The driver adds the question to the next questionnaire, marked as a second block"); source/decision-0003.md Q4 ("Like the second: to a human, through the next questionnaire") and the row "A third or later block | ... | Next questionnaire (Q4)"
@@ -9,7 +9,7 @@ use crate::machine::spec::*;
 
 verus! {
 
-pub open spec fn s04(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
+pub open spec fn running_blocks_on_need_info_or_timeout(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     (op.state == OpState::Running && (ev == Event::NeedInfo || ev == Event::TimeoutOrBudgetSpent)) ==> (
         out.op.state == OpState::Blocked
         && out.op.retries_left == op.retries_left
@@ -22,8 +22,8 @@ pub open spec fn s04(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     )
 }
 
-proof fn s04_holds(op: Op, ev: Event, f: Facts)
-    ensures s04(op, ev, f, spec_step(op, ev, f)),
+proof fn running_blocks_on_need_info_or_timeout_holds(op: Op, ev: Event, f: Facts)
+    ensures running_blocks_on_need_info_or_timeout(op, ev, f, spec_step(op, ev, f)),
 {
 }
 

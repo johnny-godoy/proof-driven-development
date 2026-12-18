@@ -14,7 +14,7 @@ Operators, each on one site of the file:
 
 For each mutant the script applies the change to a copy of the repository and
 runs the pinned Verus with --no-cheating, as stage 0's mutant gate does. A
-mutant that fails a postcondition sNN(op, ev, f, r) is written as mutants/<unit>/code/cNN.patch
+mutant that fails a statement's postcondition `<name>(op, ev, f, r)` is written as mutants/<unit>/code/cNN.patch
 with the header lines that the gate reads. A mutant that verifies is a
 survivor: the statements allow it. It is reported, not archived, because the
 gate would reject it, and the exit code is 1. A mutant that fails only a
@@ -35,6 +35,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "stage0"))
 from lib import run_verus  # noqa: E402
+
+
+STATEMENTS = set()
 
 
 def in_pattern(text, pos):
@@ -98,6 +101,7 @@ def main():
     text = (repo / rel).read_text()
     spec = (repo / "core" / "src" / a.unit / "spec.rs").read_text()
     states, routes = enum_variants(spec, "OpState"), enum_variants(spec, "RouteTarget")
+    STATEMENTS.update(p.stem for p in (repo / "statements" / a.unit).glob("*.rs"))
     muts = []
     for op, i, j, repl in sites(text, states, routes):
         line = text[:i].count("\n") + 1
@@ -108,7 +112,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     summary, n = [], 0
     for (op, line, old, new, mutated), (status, log) in zip(muts, statuses):
-        failed = sorted(set(re.findall(r"\b(s\d\d)\(op, ev, f, r\)", log)))
+        failed = sorted(set(re.findall(r"\b(\w+)\(op, ev, f, r\)", log)) & STATEMENTS)
         entry = {"operator": op, "line": line, "from": old, "to": new, "status": status, "failed": failed}
         if status == "verify-fail" and failed:
             n += 1

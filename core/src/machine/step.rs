@@ -1,5 +1,5 @@
-// Exec implementation of the operation state machine. Verus checks it against the statements s01 to s10 (s01 frozen,
-// s02 to s10 provisional, as of decision 0003).
+// Exec implementation of the operation state machine. Verus checks it against the statements planned_becomes_ready_when_predecessors_done to removal_cancels_any_live_operation (planned_becomes_ready_when_predecessors_done frozen,
+// ready_starts_running_when_capacity_free to removal_cancels_any_live_operation provisional, as of decision 0003).
 use vstd::prelude::*;
 use crate::machine::spec::*;
 use crate::statements::*;
@@ -58,16 +58,16 @@ fn moved(s: OpState, retries_left: u8, blocks: u8, action: Action) -> (r: StepRe
 /// One step of the operation state machine.
 pub fn step(op: Op, ev: Event, f: Facts) -> (r: StepResult)
     ensures
-        s01(op, ev, f, r),
-        s02(op, ev, f, r),
-        s03(op, ev, f, r),
-        s04(op, ev, f, r),
-        s05(op, ev, f, r),
-        s06(op, ev, f, r),
-        s07(op, ev, f, r),
-        s08(op, ev, f, r),
-        s09(op, ev, f, r),
-        s10(op, ev, f, r),
+        planned_becomes_ready_when_predecessors_done(op, ev, f, r),
+        ready_starts_running_when_capacity_free(op, ev, f, r),
+        running_moves_to_gating_when_result_valid(op, ev, f, r),
+        running_blocks_on_need_info_or_timeout(op, ev, f, r),
+        unlisted_events_block_except_on_done_and_cancelled(op, ev, f, r),
+        gating_becomes_done_when_gates_pass(op, ev, f, r),
+        failed_gate_retries_or_blocks(op, ev, f, r),
+        blocked_returns_to_ready_on_valid_repair(op, ev, f, r),
+        done_returns_to_planned_when_statement_reopens(op, ev, f, r),
+        removal_cancels_any_live_operation(op, ev, f, r),
 {
     let retries = op.retries_left;
     let blocks = op.blocks;

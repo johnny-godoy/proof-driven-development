@@ -1,6 +1,6 @@
 // Two whole-input facts about unit machine, checked by Verus.
 //
-// 1. The statements determine the spec: any output that satisfies s01 to s10 at an input is the spec's output there.
+// 1. The statements determine the spec: any output that satisfies planned_becomes_ready_when_predecessors_done to removal_cancels_any_live_operation at an input is the spec's output there.
 //    So every one-step mutant that differs from the spec at some input is rejected by some statement at that input,
 //    and any implementation that ensures the statements equals spec_step on every input.
 // 2. Proven equivalent mutants (docs/method.md, "Classify every mutant that the tests do not kill"). g92 is the
@@ -14,16 +14,16 @@ verus! {
 
 proof fn statements_determine_spec(op: Op, ev: Event, f: Facts, out: StepResult)
     requires
-        s01(op, ev, f, out) &&
-        s02(op, ev, f, out) &&
-        s03(op, ev, f, out) &&
-        s04(op, ev, f, out) &&
-        s05(op, ev, f, out) &&
-        s06(op, ev, f, out) &&
-        s07(op, ev, f, out) &&
-        s08(op, ev, f, out) &&
-        s09(op, ev, f, out) &&
-        s10(op, ev, f, out),
+        planned_becomes_ready_when_predecessors_done(op, ev, f, out) &&
+        ready_starts_running_when_capacity_free(op, ev, f, out) &&
+        running_moves_to_gating_when_result_valid(op, ev, f, out) &&
+        running_blocks_on_need_info_or_timeout(op, ev, f, out) &&
+        unlisted_events_block_except_on_done_and_cancelled(op, ev, f, out) &&
+        gating_becomes_done_when_gates_pass(op, ev, f, out) &&
+        failed_gate_retries_or_blocks(op, ev, f, out) &&
+        blocked_returns_to_ready_on_valid_repair(op, ev, f, out) &&
+        done_returns_to_planned_when_statement_reopens(op, ev, f, out) &&
+        removal_cancels_any_live_operation(op, ev, f, out),
     ensures
         out == spec_step(op, ev, f),
 {
