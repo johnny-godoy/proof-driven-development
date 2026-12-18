@@ -134,6 +134,9 @@ def sites(fn, types):
         for r in routes:
             fixed = f"StepResult {{ op: enter_blocked(op), action: Action::RouteEvent {{ target: RouteTarget::{r} }} }}"
             yield "error-route", m.start(), m.end(), fixed, f"an error always routes to {r}"
+    # A guard that calls a spec helper on the state and the event, such as the test for a late or repeated event.
+    for m in re.finditer(r"if (\w+)\(op\.state, ev\) \{", fn):
+        yield "neg-test", m.start(), m.end(), f"if !{m.group(1)}(op.state, ev) {{", f"negate the test {m.group(1)}"
 
 
 def arm_at(fn, pos):
