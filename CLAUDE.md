@@ -60,9 +60,18 @@ gate must reject. Until the first release exists, stage 0 alone is the gate.
   pushes, merges.
 - Give the owner each questionnaire as an interactive HTML page, not as Markdown, because the owner answers faster by
   clicking than by typing, and a generated answer has no transcription errors. Write the questions in
-  `questionnaires/NNNN-name.toml`, each with a default and the alternative readings, and render the page with
-  `scripts/render_questionnaire.py`. The page must build the full answer text, every question with the answer that
-  applies, for the owner to copy and paste back. Never edit the rendered HTML by hand.
+  `questionnaires/NNNN-name.toml` and render the page with `scripts/render_questionnaire.py`. The page must build the
+  full answer text, every question with the answer that applies, for the owner to copy and paste back. Never edit the
+  rendered HTML by hand.
+- Write each question so the owner can answer it without opening another file. Phrase it so that "Yes" is the
+  recommended answer, because a fixed default reads fastest. Name things by what they are ("the rule that a failed
+  gate retries or blocks"), never by an id ("s07", "Q3 of decision 0003", "g92"). Give a concrete example of the case
+  that the question decides.
+- Name files, functions and statements by what they do or check, so a text search for the behavior finds them:
+  `failed_gate_retries_or_blocks.rs`, not `s07.rs`. Numbers are fine only as an ordering prefix of a record that is
+  never renamed, such as `decisions/0003-state-machine.md`.
+- Do not commit a file that a script regenerates from committed sources: gitignore it, and commit the source and the
+  script. A generated file in the repository makes diffs long and merges conflict, and it hides the real change.
 </writing>
 
 <commits>
