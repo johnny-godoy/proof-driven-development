@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: 91c1ec9ff62ae105ece9a2e9019db6134204f00c64b5c67df88a64e98d2d13e7
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, table row "Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set"; source/decision-0003.md C1 ("When \"a predecessor finishes\" and not all predecessors are Done, the operation stays Planned and the driver does nothing. This is the normal case for an operation with several predecessors, not an error") and the row "Row 1 guard fails | Rejected, operation unchanged | The same (C1)"; source/decision-0004.md, answer "Planned operations ignore unexpected events" ("The event is ignored, as on a finished operation. Only \"all predecessors finished\" makes it ready"), the row "Done, Cancelled, and row 1 with its check false | Ignored | The same" and the sentence "\"Ignored\" is the existing action `Rejected`: the operation stays exactly as it is and the driver takes no action"
