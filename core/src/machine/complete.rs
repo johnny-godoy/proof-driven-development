@@ -1,11 +1,11 @@
-// Two whole-input facts about unit machine, checked by Verus.
+// Two whole-input facts about the operation state machine, checked by Verus.
 //
-// 1. The statements determine the spec: any output that satisfies planned_becomes_ready_when_predecessors_done to removal_cancels_any_live_operation at an input is the spec's output there.
-//    So every one-step mutant that differs from the spec at some input is rejected by some statement at that input,
-//    and any implementation that ensures the statements equals spec_step on every input.
-// 2. Proven equivalent mutants (docs/method.md, "Classify every mutant that the tests do not kill"). g92 is the
-//    mechanical mutant drop-arm (drop the arm (OpState::Running, Event::NeedInfo)) of scripts/mutate_spec.py; it equals spec_step on every input, so it is not a
-//    mutant.
+// 1. The statements determine the spec: an output that satisfies all ten statements at an input is the spec's output
+//    there. So every one-step mutant that differs from the spec at some input is rejected by some statement at that
+//    input, and any implementation that ensures the statements equals spec_step on every input.
+// 2. Proven equivalent mutants (docs/method.md, "Classify every mutant that the tests do not kill"). Each is a
+//    mechanical mutant of scripts/mutate_spec.py, copied here under its name, with a proof that it equals spec_step on
+//    every input. scripts/run_mutants.py checks that each copy still matches the mutant it generates.
 use vstd::prelude::*;
 use crate::machine::spec::*;
 use crate::statements::*;
@@ -29,7 +29,7 @@ proof fn statements_determine_spec(op: Op, ev: Event, f: Facts, out: StepResult)
 {
 }
 
-pub open spec fn mutant_g92(op: Op, ev: Event, f: Facts) -> StepResult {
+pub open spec fn mutant_drop_row_running_need_info(op: Op, ev: Event, f: Facts) -> StepResult {
     match (op.state, ev) {
         (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
             StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
@@ -86,8 +86,8 @@ pub open spec fn mutant_g92(op: Op, ev: Event, f: Facts) -> StepResult {
     }
 }
 
-proof fn g92_equivalent(op: Op, ev: Event, f: Facts)
-    ensures mutant_g92(op, ev, f) == spec_step(op, ev, f),
+proof fn drop_row_running_need_info_is_equivalent(op: Op, ev: Event, f: Facts)
+    ensures mutant_drop_row_running_need_info(op, ev, f) == spec_step(op, ev, f),
 {
 }
 

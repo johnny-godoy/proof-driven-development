@@ -71,7 +71,7 @@ def repo_with(tmp, body=GOOD, text=None):
     for d in ("core", "stage0"):
         shutil.copytree(ROOT / d, work / d, ignore=shutil.ignore_patterns("__pycache__", "statements.rs"))
     machine = work / "core" / "src" / "machine"
-    for extra in ("kills.rs", "step.rs", "equivalent.rs"):
+    for extra in ("step.rs",):
         (machine / extra).unlink(missing_ok=True)
     (machine / "mod.rs").write_text("use vstd::prelude::*;\n\nverus! {\n\npub mod spec;\n\n} // verus!\n")
     lib = work / "core" / "src" / "lib.rs"
@@ -118,6 +118,31 @@ def refusal_cases():
     yield "an input with the wrong number of arguments", "", "(Event::GateFails, all_true())", "exactly 3 arguments"
 
 
+def equivalence_controls():
+    """run_mutants.py accepts a proven equivalent only if complete.rs holds a matching copy."""
+    import mutate_spec
+    import run_mutants
+    failures = 0
+    spec = (ROOT / "core/src/machine/spec.rs").read_text()
+    work = mutate_spec.mechanical_mutants(spec)
+    name = "drop_row_running_need_info"
+    copy = work[name][2].replace("fn mutant_step", f"fn mutant_{name}", 1)
+    proof = f"proof fn {name}_is_equivalent(op: Op, ev: Event, f: Facts) {{}}\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        complete = Path(tmp) / "core/src/machine/complete.rs"
+        complete.parent.mkdir(parents=True)
+        for label, text, expect in [
+            ("accept a matching copy", copy + proof, True),
+            ("refuse a stale copy", copy.replace("OpState::Ready", "OpState::Done", 1) + proof, False),
+        ]:
+            complete.write_text(text)
+            proven, _ = run_mutants.proven_equivalents(Path(tmp), "machine", work)
+            ok = (name in proven) == expect
+            failures += not ok
+            print(f"{'ok  ' if ok else 'FAIL'}  equivalents: {label}")
+    return failures
+
+
 def main():
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -162,19 +187,7 @@ def main():
                 ok, got = expect in str(e), str(e)
             failures += not ok
             print(f"{'ok  ' if ok else 'FAIL'}  judge: refuse {name}" + ("" if ok else f": {got}"))
-        work = repo_with(tmp)
-        check_statements.wire(work, "machine")
-        m = mutant(work, BLOCKED)
-        result = judge_mutant.judge(work, "machine", m)
-        kills = work / "core" / "src" / "machine" / "kills.rs"
-        kills.write_text("use vstd::prelude::*;\nuse crate::machine::spec::*;\nuse crate::statements::*;\n\nverus! {\n\n"
-                         + judge_mutant.archive_text(m, result) + "\n} // verus!\n")
-        mod = work / "core" / "src" / "machine" / "mod.rs"
-        mod.write_text(mod.read_text().replace("pub mod spec;", "pub mod spec;\npub mod kills;"))
-        status, _ = run_verus(work)
-        ok = status == "pass"
-        failures += not ok
-        print(f"{'ok  ' if ok else 'FAIL'}  judge: archived kill verifies ({status})")
+        failures += equivalence_controls()
     print("all controls behave as expected" if not failures else f"{failures} controls failed")
     return 1 if failures else 0
 

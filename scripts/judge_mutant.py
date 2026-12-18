@@ -5,7 +5,7 @@ A mutant is a file mutants/<unit>/<id>.rs. It holds header lines and one
 Verus spec function named mutant_step with the same parameters and result
 type as spec_step:
 
-    // pdd-mutant: machine/m01
+    // pdd-mutant: machine/redo_refills_the_retry_budget
     // pdd-input: (Status::Gating, Event::GateFail, Counters { ... })
     // pdd-idea: a failed gate always returns to Ready
 
@@ -28,11 +28,6 @@ or neither, which the judge records as "unknown". The questions:
    first such S, in file order). If it is true for every S: "survivor".
 
 Anything else is "unknown". Only a refutation kills.
-
-With --archive, a killed mutant is written as Verus text to stdout, ready to
-append to core/src/<unit>/kills.rs: the mutant function renamed to
-mutant_<id> and a proof that the killing statement rejects its output at the
-input. The verify gate then replays the kill on every commit.
 
 Exit code: 0 killed, 1 survivor, 2 unknown or not-different, 3 usage or setup
 error.
@@ -228,38 +223,14 @@ def judge(repo, unit, mutant_path):
     return result
 
 
-def archive_text(mutant_path, result):
-    text = mutant_path.read_text()
-    ident = result["mutant"].split("/")[-1]
-    src = mutant_body(text).replace("fn mutant_step", f"fn mutant_{ident}", 1)
-    args = result["input"]
-    inner = args[1:-1].strip()
-    sep = ", " if inner else ""
-    stmt = Path(result["killed_by"]).stem
-    call = f"mutant_{ident}{args}"
-    lines = [f"// {line.strip()[2:].strip()}" for line in text.splitlines() if line.strip().startswith("// pdd-")]
-    lines.append(f"// pdd-killed-by: {result['killed_by']}")
-    return (
-        "\n".join(lines) + "\n" + src + "\n"
-        f"proof fn kill_{ident}() {{\n"
-        f"    assert({call} != spec_step{args}) by (compute);\n"
-        f"    assert(!{stmt}({inner}{sep}{call})) by (compute);\n"
-        "}\n"
-    )
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("mutant", type=Path)
     ap.add_argument("--repo", default=str(ROOT))
     ap.add_argument("--unit", default="machine")
-    ap.add_argument("--archive", action="store_true", help="print the kill archive text if killed")
     a = ap.parse_args()
     result = judge(a.repo, a.unit, a.mutant)
-    if a.archive and result["verdict"] == "killed":
-        print(archive_text(a.mutant, result))
-    else:
-        print(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2))
     return {"killed": 0, "survivor": 1}.get(result["verdict"], 2)
 
 

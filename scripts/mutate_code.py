@@ -14,10 +14,14 @@ Operators, each on one site of the file:
 
 For each mutant the script applies the change to a copy of the repository and
 runs the pinned Verus with --no-cheating, as stage 0's mutant gate does. A
-mutant that fails a statement's postcondition `<name>(op, ev, f, r)` is written as mutants/<unit>/code/cNN.patch
+mutant that fails a statement's postcondition `<name>(op, ev, f, r)` is written as
+mutants/<unit>/code/<name>.patch (gitignored), where <name> says what changed,
 with the header lines that the gate reads. A mutant that verifies is a
 survivor: the statements allow it. It is reported, not archived, because the
-gate would reject it, and the exit code is 1. A mutant that fails only a
+gate would reject it, and the exit code is 1, unless
+core/src/<unit>/complete.rs proves that the statements determine the spec:
+then a mutant that meets every statement equals the spec, and so the
+original, and it is reported as equivalent. A mutant that fails only a
 helper's own contract, or does not compile, is not kept; the counts of each
 kind go to stderr.
 """
@@ -37,7 +41,12 @@ sys.path.insert(0, str(ROOT / "stage0"))
 from lib import run_verus  # noqa: E402
 
 
-STATEMENTS = set()
+STATEMENTS = set()  # filled in main
+
+
+def slug(text):
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text)
+    return re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", text.lower())).strip("_")
 
 
 def in_pattern(text, pos):
@@ -109,26 +118,34 @@ def main():
     with ThreadPoolExecutor(a.jobs) as pool:
         statuses = list(pool.map(lambda m: run(repo, rel, m[4]), muts))
     out = a.out or repo / "mutants" / a.unit / "code"
-    out.mkdir(parents=True, exist_ok=True)
-    summary, n = [], 0
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    complete = repo / "core" / "src" / a.unit / "complete.rs"
+    determined = complete.exists() and re.search(r"proof\s+fn\s+statements_determine_spec\s*\(", complete.read_text())
+    summary, used = [], set()
     for (op, line, old, new, mutated), (status, log) in zip(muts, statuses):
         failed = sorted(set(re.findall(r"\b(\w+)\(op, ev, f, r\)", log)) & STATEMENTS)
         entry = {"operator": op, "line": line, "from": old, "to": new, "status": status, "failed": failed}
         if status == "verify-fail" and failed:
-            n += 1
+            name = base = slug(f"{op} {old} to {new} line {line}")
+            k = 2
+            while name in used:
+                name, k = f"{base}_{k}", k + 1
+            used.add(name)
             diff = "".join(difflib.unified_diff(text.splitlines(True), mutated.splitlines(True),
                                                 f"a/{rel}", f"b/{rel}"))
-            (out / f"c{n:02d}.patch").write_text(
-                f"# pdd-mutant: {a.unit}/code/c{n:02d}\n"
+            (out / f"{name}.patch").write_text(
+                f"# pdd-mutant: {a.unit}/code/{name}\n"
                 f"# pdd-statement: statements/{a.unit}/{failed[0]}.rs\n"
                 f"# pdd-input: {op} at {rel} line {line}: {old} -> {new}; the verifier finds the input\n"
                 + diff)
-            entry["patch"] = f"c{n:02d}.patch"
+            entry["patch"] = f"{name}.patch"
         summary.append(entry)
     print(json.dumps(summary, indent=2))
     counts = {}
     for e in summary:
         kind = ("rejected by a statement" if e.get("patch") else
+                "equivalent: verifies, and the statements determine the spec" if e["status"] == "pass" and determined else
                 "survivor (verifies)" if e["status"] == "pass" else
                 "fails only a helper contract" if e["status"] == "verify-fail" else
                 f"does not reach verification ({e['status']})")

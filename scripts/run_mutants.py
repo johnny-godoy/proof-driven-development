@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Generate and judge every mutant of a unit's spec, and fail unless each one is killed or proven equivalent.
+
+    python3 scripts/run_mutants.py --unit machine
+
+The mutants are:
+
+- the mechanical mutants of scripts/mutate_spec.py, regenerated on every run
+  into mutants/<unit>/generated/ (gitignored), and
+- the mutants that agents wrote, committed as mutants/<unit>/<name>.rs.
+
+Each is judged with scripts/judge_mutant.py at its distinguishing input. A
+judgment that says "killed" is itself a Verus proof that a statement rejects
+the mutant's output, so nothing is archived: the next run judges again.
+
+A mechanical mutant with no distinguishing input counts only if
+core/src/<unit>/complete.rs proves it equivalent: it holds a copy named
+mutant_<name> and a proof <name>_is_equivalent. The copy must match the
+mutant that this run generates (comments and spacing aside), so a stale copy
+cannot stand in for a changed mutant.
+
+Exit code 0 when every mutant is killed or proven equivalent; 1 otherwise.
+"""
+
+import argparse
+import json
+import re
+import shutil
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import judge_mutant  # noqa: E402
+import mutate_spec  # noqa: E402
+
+
+def norm(code):
+    code = re.sub(r"//[^\n]*", "", code)
+    return re.sub(r"\s+", "", code)
+
+
+def proven_equivalents(repo, unit, work):
+    """Names of mechanical mutants that complete.rs proves equivalent, with a copy that matches this run's mutant."""
+    path = repo / "core" / "src" / unit / "complete.rs"
+    text = path.read_text() if path.exists() else ""
+    proven, findings = set(), []
+    for name in re.findall(r"proof\s+fn\s+(\w+)_is_equivalent\s*\(", text):
+        m = re.search(rf"pub\s+open\s+spec\s+fn\s+mutant_{name}\s*\(", text)
+        if name not in work or not m:
+            findings.append(f"complete.rs: {name} is not a mechanical mutant of this spec")
+            continue
+        copy = text[m.start():].replace(f"fn mutant_{name}", "fn spec_step", 1)
+        copy = copy[:mutate_spec.step_body(copy)[1]]
+        generated = work[name][2].replace("fn mutant_step", "fn spec_step", 1)
+        if norm(copy) != norm(generated):
+            findings.append(f"complete.rs: the copy of {name} no longer matches the generated mutant")
+            continue
+        proven.add(name)
+    return proven, findings
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--repo", default=str(ROOT))
+    ap.add_argument("--unit", default="machine")
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--json", type=Path, help="also write every verdict to this file")
+    a = ap.parse_args()
+    repo = Path(a.repo).resolve()
+    spec = (repo / "core" / "src" / a.unit / "spec.rs").read_text()
+    work = mutate_spec.mechanical_mutants(spec)
+    out = repo / "mutants" / a.unit / "generated"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    agent = sorted((repo / "mutants" / a.unit).glob("*.rs"))
+
+    def judge_agent(path):
+        r = judge_mutant.judge(repo, a.unit, path)
+        return {"mutant": r["mutant"], "source": "agent", "verdict": r["verdict"], "killed_by": r.get("killed_by")}
+
+    def judge_mechanical(item):
+        name, (op, desc, src, arm) = item
+        r = mutate_spec.make(repo, a.unit, out, name, op, desc, src, arm)
+        r.update(source="mechanical", mutant=f"{a.unit}/{name}")
+        return r
+
+    with ThreadPoolExecutor(a.jobs) as pool:
+        results = list(pool.map(judge_agent, agent)) + list(pool.map(judge_mechanical, work.items()))
+    proven, findings = proven_equivalents(repo, a.unit, work)
+    for r in results:
+        if r["verdict"] == "equivalent on the candidates" and r["mutant"].split("/")[-1] in proven:
+            r["verdict"] = "proven equivalent"
+    counts = {}
+    for r in results:
+        counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
+        if r["verdict"] not in ("killed", "proven equivalent"):
+            findings.append(f"{r['mutant']} ({r['source']}): {r['verdict']}")
+    for verdict, n in sorted(counts.items()):
+        print(f"{n:4}  {verdict}")
+    for f in findings:
+        print(f"FAIL  {f}")
+    if a.json:
+        a.json.write_text(json.dumps(results, indent=2) + "\n")
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

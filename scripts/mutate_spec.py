@@ -34,7 +34,7 @@ candidates": the candidates may miss its input, so this is not a proof of
 equivalence.
 
 Then judge_mutant.py judges the mutant at that input. The script writes each
-mutant to mutants/<unit>/gNN.rs and a summary to stdout as JSON. The exit
+mutant to <out>/<name>.rs, where <name> says what the mutant changes and a summary to stdout as JSON. The exit
 code is 1 when any mutant is not killed (survivor, unknown, not different
 or equivalent on the candidates), because each needs a classification.
 """
@@ -128,7 +128,6 @@ def sites(fn, types):
         yield "is-variant", m.start(), m.end(), "false", f"`{m.group(0)}` is never true"
     for a in arms(fn)[:-1]:
         yield "drop-arm", a[0], a[1], "", f"drop the arm ({a[2]}, {a[3]})"
-    # Operators added later go last, so the ids of earlier mutants (and of their archived kills) stay the same.
     for m in re.finditer(r"\berror\(op\)", fn):
         uncounted = "StepResult { op: with_state(op, OpState::Blocked), action: Action::RouteEvent { target: route_for(op.blocks) } }"
         yield "error-no-count", m.start(), m.end(), uncounted, "an error block is not counted"
@@ -182,13 +181,30 @@ def find_input(repo, unit, src, cands):
     return found, ("unknown" if unknown and found is None else None)
 
 
-def make(repo, unit, out_dir, index, op, desc, src, arm):
+def slug(text):
+    return re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", text.lower())).strip("_")
+
+
+def snake(word):
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", word).lower()
+
+
+def mutant_name(op, desc, arm):
+    """A name that says what the mutant changes and where, for example
+    go_to_done_not_ready_on_planned_predecessor_finished."""
+    where = "any" if arm is None else "_".join(snake(x.split("::")[-1]) for x in arm[2:4] if x != "_") or "any"
+    if op == "drop-arm":
+        return f"drop_row_{where}"
+    what = slug(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", desc.replace("f.", "").replace("`", "")))
+    return f"{what}_on_{where}"
+
+
+def make(repo, unit, out_dir, ident, op, desc, src, arm):
     types = TYPES
     inp, doubt = find_input(repo, unit, src, candidates(types, arm[2], arm[3]) if arm else [])
     if inp is None:
         inp, doubt2 = find_input(repo, unit, src, candidates(types, "_", "_"))
         doubt = doubt or doubt2
-    ident = f"g{index:02d}"
     entry = {"mutant": f"{unit}/{ident}", "operator": op, "idea": desc}
     if inp is None:
         entry["verdict"] = ("unknown: Verus could not decide some candidates" if doubt
@@ -204,6 +220,26 @@ def make(repo, unit, out_dir, index, op, desc, src, arm):
 TYPES = {}
 
 
+def mechanical_mutants(spec):
+    """{name: (operator, description, mutant source, arm)} for every one-site change of spec_step."""
+    TYPES.update(states=enum_variants(spec, "OpState"), events=enum_variants(spec, "Event"),
+                 routes=enum_variants(spec, "RouteTarget"), facts=struct_fields(spec, "Facts"),
+                 struct_actions=[v for v in re.findall(r"^\s*(\w+)\s*\{", re.search(
+                     r"pub enum Action\s*\{(.*?)\n\}", spec, re.S).group(1), re.M)])
+    s, e = step_body(spec)
+    fn = spec[s:e].replace("fn spec_step", "fn mutant_step", 1)
+    work = {}
+    for op, i, j, repl, desc in sites(fn, TYPES):
+        arm = arm_at(fn, i)
+        name = base = mutant_name(op, desc, arm)
+        k = 2
+        while name in work:
+            name, k = f"{base}_{k}", k + 1
+        line = spec[:s].count("\n") + fn[:i].count("\n") + 1
+        work[name] = (op, f"{desc} (spec.rs line {line})", fn[:i] + repl + fn[j:] + "\n", arm)
+    return work
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--repo", default=str(ROOT))
@@ -211,27 +247,18 @@ def main():
     ap.add_argument("--out", type=Path, help="folder for the mutant files (default mutants/<unit>)")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--list", action="store_true", help="only list the mutants, do not judge")
-    ap.add_argument("--only", help="comma-separated mutant ids to run, for example g06,g69")
+    ap.add_argument("--only", help="comma-separated mutant names to run (see --list)")
     a = ap.parse_args()
     repo = Path(a.repo)
     spec = (repo / "core" / "src" / a.unit / "spec.rs").read_text()
-    TYPES.update(states=enum_variants(spec, "OpState"), events=enum_variants(spec, "Event"),
-                 routes=enum_variants(spec, "RouteTarget"), facts=struct_fields(spec, "Facts"),
-                 struct_actions=[v for v in re.findall(r"^\s*(\w+)\s*\{", re.search(
-                     r"pub enum Action\s*\{(.*?)\n\}", spec, re.S).group(1), re.M)])
-    s, e = step_body(spec)
-    fn = spec[s:e].replace("fn spec_step", "fn mutant_step", 1)
-    work = []
-    for op, i, j, repl, desc in sites(fn, TYPES):
-        line = spec[:s].count("\n") + fn[:i].count("\n") + 1
-        work.append((op, f"{desc} (spec.rs line {line})", fn[:i] + repl + fn[j:] + "\n", arm_at(fn, i)))
+    work = mechanical_mutants(spec)
     if a.list:
-        for k, (op, desc, _, _) in enumerate(work, 1):
-            print(f"g{k:02d}  {op:12}  {desc}")
+        for name, (op, desc, _, _) in work.items():
+            print(f"{name}  ({desc})")
         return 0
-    chosen = list(enumerate(work, 1))
+    chosen = list(work.items())
     if a.only:
-        keep = {int(x.strip().lstrip("g")) for x in a.only.split(",")}
+        keep = {x.strip() for x in a.only.split(",")}
         chosen = [c for c in chosen if c[0] in keep]
     out_dir = a.out or repo / "mutants" / a.unit
     out_dir.mkdir(parents=True, exist_ok=True)
