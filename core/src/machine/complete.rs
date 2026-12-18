@@ -29,4 +29,150 @@ proof fn statements_determine_spec(op: Op, ev: Event, f: Facts, out: StepResult)
 {
 }
 
+// drop_row_done: drop the arm (OpState::Done, _). Without it, the test for a late or repeated event
+// (decision 0004) still ignores every stray event there, because every event that a row applies on some state can
+// be followed, within the attempt, by steps that reach this state.
+pub open spec fn mutant_drop_row_done(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            error(op)
+        },
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            error(op)
+        },
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            error(op)
+        },
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        (OpState::Cancelled, _) => rejected(op),
+        (OpState::Planned, _) => rejected(op),
+        _ => if explained_by_earlier_step(op.state, ev) {
+            rejected(op)
+        } else {
+            error(op)
+        },
+    }
+}
+
+proof fn drop_row_done_is_equivalent(op: Op, ev: Event, f: Facts)
+    ensures mutant_drop_row_done(op, ev, f) == spec_step(op, ev, f),
+{
+}
+
+// drop_row_cancelled: drop the arm (OpState::Cancelled, _). Without it, the test for a late or repeated event
+// (decision 0004) still ignores every stray event there, because every event that a row applies on some state can
+// be followed, within the attempt, by steps that reach this state.
+pub open spec fn mutant_drop_row_cancelled(op: Op, ev: Event, f: Facts) -> StepResult {
+    match (op.state, ev) {
+        (OpState::Planned, Event::PredecessorFinished) => if f.all_predecessors_done {
+            StepResult { op: with_state(op, OpState::Ready), action: Action::AddToReadySet }
+        } else {
+            rejected(op)
+        },
+        (OpState::Ready, Event::SlotAssigned) => if f.free_capacity {
+            StepResult { op: with_state(op, OpState::Running), action: Action::CreateWorktreeAndStartSession }
+        } else {
+            error(op)
+        },
+        (OpState::Running, Event::ResultFileWritten) => if f.schema_valid {
+            StepResult { op: with_state(op, OpState::Gating), action: Action::PushBranchStartCiAndReviewer }
+        } else {
+            error(op)
+        },
+        (OpState::Running, Event::NeedInfo) => StepResult {
+            op: enter_blocked(op),
+            action: Action::RouteEvent { target: route_for(op.blocks) },
+        },
+        (OpState::Running, Event::TimeoutOrBudgetSpent) => StepResult {
+            op: enter_blocked(op),
+            action: Action::StopSessionKeepWorktreeAndRoute { target: route_for(op.blocks) },
+        },
+        (OpState::Gating, Event::AllGatesPass) => if f.every_finding_disposed {
+            StepResult { op: with_state(op, OpState::Done), action: Action::MergeReleaseSuccessorsResolve }
+        } else {
+            error(op)
+        },
+        (OpState::Gating, Event::GateFails) => if op.retries_left > 0 {
+            StepResult {
+                op: Op { state: OpState::Ready, retries_left: (op.retries_left - 1) as u8, blocks: op.blocks },
+                action: Action::AttachFailureLogToNextBrief,
+            }
+        } else {
+            StepResult {
+                op: enter_blocked(op),
+                action: Action::RouteEventAndAskForSplit { target: route_for(op.blocks) },
+            }
+        },
+        (OpState::Blocked, Event::AnswerOrRepairApplied) => if f.repair_valid {
+            StepResult { op: with_state_reset_blocks(op, OpState::Ready), action: Action::Resolve }
+        } else {
+            error(op)
+        },
+        (OpState::Done, Event::UpstreamStatementReopens) => StepResult {
+            op: with_state_reset_blocks(op, OpState::Planned),
+            action: Action::MarkWorkForRedo,
+        },
+        (_, Event::RepairRemovesNode) => if op.state is Cancelled {
+            rejected(op)
+        } else {
+            StepResult { op: with_state(op, OpState::Cancelled), action: Action::StopSessionDeleteWorktree }
+        },
+        (OpState::Done, _) => rejected(op),
+        (OpState::Planned, _) => rejected(op),
+        _ => if explained_by_earlier_step(op.state, ev) {
+            rejected(op)
+        } else {
+            error(op)
+        },
+    }
+}
+
+proof fn drop_row_cancelled_is_equivalent(op: Op, ev: Event, f: Facts)
+    ensures mutant_drop_row_cancelled(op, ev, f) == spec_step(op, ev, f),
+{
+}
+
 } // verus!
