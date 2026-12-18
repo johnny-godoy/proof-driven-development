@@ -1,5 +1,6 @@
 __pycache__/
 # Generated; regenerate with the named script, never commit.
+questionnaires/*.html
 # scripts/run_mutants.py
 mutants/*/generated/
 # scripts/mutate_code.py

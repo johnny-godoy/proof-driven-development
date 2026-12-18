@@ -11,6 +11,7 @@ The TOML file is the source; never edit the HTML by hand.
 
 import html
 import json
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -56,6 +57,7 @@ article.changed{border-color:var(--accent);box-shadow:inset 4px 0 0 var(--accent
 .qid{font:600 18px Outfit,Inter,sans-serif}
 .rows{font-size:13px;color:var(--muted)}
 .q{margin:6px 0 10px;font-weight:600}
+.ex{margin:0 0 10px;padding:8px 12px;border-left:3px solid var(--line);color:var(--muted);max-width:70ch}
 label.opt{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:8px;cursor:pointer;min-height:44px}
 label.opt:hover{background:var(--soft)}
 label.opt input{margin-top:4px;width:20px;height:20px;flex:none;accent-color:var(--accent)}
@@ -127,10 +129,11 @@ for (const s of D.section) {
   for (const q of D.question.filter(x => x.section === s.id)) {
     const art = el('article'); art.id = 'card-' + q.id;
     const head = el('div', 'qhead');
-    head.append(el('span', 'qid', q.id));
+    head.append(el('span', 'qid', q.title || q.id));
     if (q.rows.length) head.append(el('span', 'rows', 'Rows ' + q.rows.join(', ')));
     art.append(head, el('p', 'q', q.question));
-    const opts = [['default', 'Default', q.default]].concat(q.alternatives.map((t, i) => ['alt' + i, 'Alternative', t]));
+    if (q.example) art.append(el('p', 'ex', 'Example: ' + q.example));
+    const opts = [['default', q.title ? 'Recommended' : 'Default', q.default]].concat(q.alternatives.map((t, i) => ['alt' + i, q.title ? 'Other answer' : 'Alternative', t]));
     opts.push(['own', 'Your own answer', '']);
     for (const [val, tag, text] of opts) {
       const lab = el('label', 'opt');
@@ -157,10 +160,10 @@ function update() {
   document.getElementById('nc').textContent = ch.length;
   for (const q of D.question) document.getElementById('card-' + q.id).classList.toggle('changed', changed(q));
   const lines = ['Answers to ' + D.title + ': ' + D.subtitle + ' (docs/method.md at ' + D.method_commit.slice(0, 7) + ')',
-    'Changed from default: ' + (ch.length ? ch.map(q => q.id).join(', ') : 'none, all defaults'), ''];
+    'Changed from the recommended answer: ' + (ch.length ? ch.map(q => q.title || q.id).join('; ') : 'none'), ''];
   for (const q of D.question) {
     const [kind, text] = answerOf(q);
-    lines.push(q.id + ' (' + kind + '): ' + text);
+    lines.push((q.title || q.id) + ' (' + (kind === 'default' ? 'recommended' : kind) + '): ' + text);
   }
   out.value = lines.join('\n');
 }
@@ -195,6 +198,14 @@ def main():
             sys.exit(f"{q['id']}: unknown section {q['section']}")
         q.setdefault("alternatives", [])
         q.setdefault("rows", [])
+        if "title" in q:
+            # The house style (CLAUDE.md): a plain title, an example, and "Yes" as the recommended answer.
+            if not q.get("example"):
+                sys.exit(f"{q['id']}: a question with a title also needs an example")
+            if not q["default"].startswith("Yes"):
+                sys.exit(f"{q['id']}: phrase the question so that the recommended answer starts with \"Yes\"")
+            if re.search(r"\b(?:Q\d+|s\d\d|g\d\d|[CR]-?\d{2,})\b", " ".join([q["title"], q["question"], q["example"], q["default"], *q["alternatives"]])):
+                sys.exit(f"{q['id']}: name things instead of citing ids such as Q3, s07 or g92")
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     page = TEMPLATE.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload)
     out = src.with_suffix(".html")

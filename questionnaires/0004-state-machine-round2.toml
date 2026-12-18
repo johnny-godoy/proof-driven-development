@@ -1,72 +1,78 @@
-# Questionnaire 0004: what is still open after round 2 of unit 1, the operation state machine (decision 0003).
-# The source of questionnaires/0004-state-machine-round2.html. Render it with:
+# Questionnaire 0004: what is still open in the operation state machine after the owner's second set of answers.
+# The source of questionnaires/0004-state-machine-round2.html (gitignored). Render it with:
 #   python3 scripts/render_questionnaire.py questionnaires/0004-state-machine-round2.toml
-# Each question has a default; `alternatives` are the other readings. `rows` names the statements each answer touches.
+# House style (CLAUDE.md): each question has a plain title, an example, and "Yes" as the recommended answer.
 
 id = "0004"
 title = "Questionnaire 0004"
-subtitle = "Unit 1, round 2: what decision 0003 leaves open"
+subtitle = "The operation state machine: six last choices"
 method_commit = "7836f0ca3d4d955d48b8042a19309c182eb93c96"
-source = "reports/2026-12-16-unit1.md, decisions/0003-state-machine.md, statements/machine/"
-intro = "Decision 0003 is applied and the loop ran again: s02-s10 are provisional, every mutant is killed, and Verus proves that the 10 statements fix the spec on every input. A second reviewer and the agents found five cases that decision 0003 does not decide, and one wrong citation in the final s01. Each question has a default. A question you do not answer takes its default. An answer that differs from the default reopens the statements it names; the last question approves the batch."
+source = "reports/2026-12-16-unit1.md, decisions/0003-state-machine.md"
+intro = "Your last answers are applied: the state machine, its ten rules and its code went through the loop again, and every attack on the rules failed. A reviewer and the agents found four cases your answers do not decide, and one rule that cites a reading you replaced. Every question below recommends \"Yes\". A question you do not answer takes the recommended answer."
 
 [[section]]
-id = "q1"
-title = "Cases that a literal Q1 gives"
-note = "Q1 of decision 0003 makes every unlisted event an error that blocks the operation. Clarifications C1 and C2 exempted row 1 and Done. These cases were not asked."
+id = "unexpected"
+title = "Events that arrive when nobody expects them"
+note = "You decided that an event no rule expects is an error: the operation stops and the orchestrator looks at it. You exempted operations that are Done or Cancelled, and a predecessor that finishes while others still run. These three cases were not asked."
 
 [[section]]
-id = "pinned"
-title = "Choices an agent made"
+id = "limits"
+title = "A limit the agents chose"
 
 [[section]]
-id = "batch"
-title = "Citation and batch approval"
+id = "final"
+title = "Making the rules final"
 
 [[question]]
-id = "Q1"
-section = "q1"
-rows = ["s05", "s08"]
-question = "A Planned operation that gets an unlisted event (for example \"the schedule assigns a slot\") goes to Blocked. A valid repair then sends it to Ready, although its predecessors may not be Done. The method's only way from Planned to Ready is row 1, guarded by \"All predecessors Done\". Is that bypass intended?"
-default = "No. An unlisted event on Planned leaves the operation Planned with no action, as on Done (C2). Only row 1 makes it Ready."
-alternatives = ["No. The error blocks the operation, but a repair returns it to Planned, not Ready, when it came from Planned.", "Yes. A repair is checked by the orchestrator, so the bypass is the orchestrator's decision."]
+id = "planned-ignores-strays"
+section = "unexpected"
+title = "Planned operations ignore unexpected events"
+question = "Should an unexpected event on an operation that waits for its predecessors be ignored, so that only \"all predecessors finished\" can make it ready to run?"
+example = "An operation waits for two predecessors. A stray \"slot assigned\" event arrives. Today the operation stops as an error; the orchestrator applies a valid repair, and the operation becomes ready to run while one predecessor is still working."
+default = "Yes. The event is ignored, as on a finished operation. Only \"all predecessors finished\" makes it ready."
+alternatives = ["No. The error stops it, but a repair sends it back to waiting, not to ready.", "No. Keep it as it is: the orchestrator checked the repair, so the shortcut is its decision."]
 
 [[question]]
-id = "Q2"
-section = "q1"
-rows = ["s05"]
-question = "Row 4 (need-info) does not stop the session. If the same session later times out, the timeout reaches a Blocked operation, counts as a second block, and goes to a human, though it is the same episode. Is that intended?"
-default = "No. On a Blocked operation, \"timeout or budget spent\" is rejected with no action: the block is already routed."
-alternatives = ["No. Row 4 also stops the session, so no later timeout can come.", "Yes. A timeout while blocked is a second problem and goes to a human."]
+id = "blocked-ignores-timeout"
+section = "unexpected"
+title = "A blocked operation ignores its session's timeout"
+question = "Should a timeout that arrives while the operation is already stopped for an answer be ignored, because the problem is already with the orchestrator?"
+example = "A worker asks for information, so the operation stops and the question goes to the orchestrator. The worker's session keeps running and times out ten minutes later. Today the timeout counts as a second stop, and the question goes to you, although it is the same problem."
+default = "Yes. A timeout on a stopped operation is ignored."
+alternatives = ["No. Asking for information also stops the session, so no timeout can come later.", "No. Keep it as it is: a timeout while stopped is a second problem and goes to a human."]
 
 [[question]]
-id = "Q3"
-section = "q1"
-rows = ["s05"]
-question = "Other events that are valid but late or repeated now block the operation too, for example \"answer or repair applied\" on a Running operation, or \"a predecessor finishes\" on an operation that is already Ready after a redo. Before decision 0003 they were rejected. Keep Q1 for these?"
-default = "No. A repeated or late event of a row that already happened is rejected with no action; Q1 applies only to events that no row could explain."
-alternatives = ["Yes. Keep Q1 literally: every such event blocks the operation."]
+id = "repeats-are-ignored"
+section = "unexpected"
+title = "Late or repeated events are ignored"
+question = "Should an event that repeats a step that already happened, or arrives after its moment, be ignored instead of stopping the operation?"
+example = "The orchestrator's answer arrives twice: the first copy sends the operation back to work, the second reaches it while it is running. Or after a redo, a predecessor reports again that it finished. Today each of these stops the operation as an error."
+default = "Yes. A late or repeated event is ignored. Only an event that no rule could explain stops the operation."
+alternatives = ["No. Keep it as it is: every unexpected event stops the operation."]
 
 [[question]]
-id = "Q4"
-section = "pinned"
-rows = ["s02", "s03", "s04", "s05", "s06", "s07", "s08"]
-question = "The method gives no limit for the block count. The statements require it to stay at 255 (the largest value of its type) once it gets there. Is that right?"
-default = "Yes. The count stays at 255; every count from 1 up routes the same way, so the value does not matter beyond that."
-alternatives = ["No. Make the block count unbounded, so no limit is needed."]
+id = "stop-count-limit"
+section = "limits"
+title = "The count of stops ends at 255"
+question = "The rules count how many times an operation has stopped, and route the first stop to the orchestrator and later ones to you. The count is stored in one byte. Should it stay at 255 once it gets there?"
+example = "An operation stops for the 256th time. The count stays at 255, and the stop goes to you, as every stop after the first does. A count that wrapped to 0 would send it to the orchestrator as if it were the first."
+default = "Yes. The count stays at 255. Every count from 1 up routes the same way, so the limit changes nothing else."
+alternatives = ["No. Make the count unbounded, so no limit is needed."]
 
 [[question]]
-id = "Q5"
-section = "batch"
-rows = ["s01"]
-question = "s01 is final, but its claim cites the reading \"an event whose guard fails is rejected\", which Q1 of decision 0003 overturned; only C1 keeps it for row 1. Its behavior is right, its citation is not. Reopen s01 to fix the citation?"
-default = "Yes. Reopen s01 (the auditor's right); only its pdd-source and pdd-claim change, to cite C1."
-alternatives = ["No. Keep s01 as it is; the report records the stale citation."]
+id = "fix-first-rule-source"
+section = "final"
+title = "Fix the source cited by the first rule"
+question = "The rule \"a waiting operation becomes ready when all its predecessors finish\" is final, and its behavior is right. But its text cites the reading \"an event whose guard fails is ignored\", which your answers replaced; only your exception for this one rule keeps it. Should I reopen this rule to fix the citation?"
+example = "Only two header lines of the rule would change: the source would cite your exception for this rule instead of the replaced reading. The check itself stays the same."
+default = "Yes. Reopen it, fix the two header lines, and freeze it again."
+alternatives = ["No. Keep it final as it is; the report records the wrong citation."]
 
 [[question]]
-id = "Q6"
-section = "batch"
-rows = ["s02-s10"]
-question = "Approve the batch of s02-s10, so that their freeze becomes final?"
-default = "Yes, with these answers. The statements that these answers reopen go through the loop again; the others become final."
-alternatives = ["Not yet. I will read the statements first."]
+id = "approve-rules"
+section = "final"
+title = "Approve the other nine rules as final"
+question = "Do you approve the other nine rules of the state machine as final, except any that your answers above reopen?"
+example = "The rule \"a failed gate retries or blocks\" becomes final: from then on it changes only if you reopen it. The rules that your answers reopen go through the loop once more, and come back to you."
+default = "Yes, with these answers."
+alternatives = ["No, not yet. I will read the rules first."]
