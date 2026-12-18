@@ -1,9 +1,8 @@
-// pdd-status: reopened
-// pdd-sha256: 683931b161c7af79db7624c16577b34a5f9c12110da36db134fb3d8ca02146a0
+// pdd-status: red
 // pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
 // pdd-stale: false
-// pdd-source: source/method-excerpt.md, table row "Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set"
-// pdd-claim: When a predecessor of a Planned operation finishes, the operation becomes Ready with both counters kept and the driver adds it to the ready set if all predecessors are Done, and otherwise the event is rejected and the operation stays as it is, counters included. The guard-false clause rests on "reading: a row applies only under its guard, and an event whose guard fails is rejected with the operation unchanged (state and both counters) and no driver action", with "Each retry starts a fresh session with the failure log" (only a retry uses the budget) and "If the same operation is blocked a second time" (only a block counts).
+// pdd-source: source/method-excerpt.md, table row "Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set"; source/decision-0003.md C1 ("When \"a predecessor finishes\" and not all predecessors are Done, the operation stays Planned and the driver does nothing. This is the normal case for an operation with several predecessors, not an error") and the row "Row 1 guard fails | Rejected, operation unchanged | The same (C1)"; source/decision-0004.md, answer "Planned operations ignore unexpected events" ("The event is ignored, as on a finished operation. Only \"all predecessors finished\" makes it ready"), the row "Done, Cancelled, and row 1 with its check false | Ignored | The same" and the sentence "\"Ignored\" is the existing action `Rejected`: the operation stays exactly as it is and the driver takes no action"
+// pdd-claim: When a predecessor of a Planned operation finishes, whatever the other facts: if all predecessors are Done, the operation becomes Ready with both counters kept and the driver adds it to the solver's ready set; otherwise the event is ignored: the operation stays exactly as it is (state and both counters) and the driver takes no action (Rejected). This is not an error, so the block count does not change.
 use vstd::prelude::*;
 use crate::machine::spec::*;
 

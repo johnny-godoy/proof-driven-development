@@ -36,9 +36,9 @@ pub use running_blocks_on_need_info_or_timeout::*;
 pub mod running_moves_to_gating_when_result_valid;
 pub use running_moves_to_gating_when_result_valid::*;
 
-#[path = "../../statements/machine/unlisted_events_block_except_on_done_and_cancelled.rs"]
-pub mod unlisted_events_block_except_on_done_and_cancelled;
-pub use unlisted_events_block_except_on_done_and_cancelled::*;
+#[path = "../../statements/machine/unlisted_events_ignored_except_reopen_on_active_states.rs"]
+pub mod unlisted_events_ignored_except_reopen_on_active_states;
+pub use unlisted_events_ignored_except_reopen_on_active_states::*;
 
 verus! {
 } // verus!
