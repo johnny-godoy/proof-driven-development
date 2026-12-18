@@ -8,15 +8,16 @@ pdd runs Proof-Driven Development. The spec in `{DIR}/core/src/machine/spec.rs` 
 `{DIR}/source/`. The statements in `{DIR}/statements/machine/` each state one property of a step. Later, the
 implementation only has to satisfy the statements, not the spec, so any wrong behavior that the statements accept is a
 wrong behavior that a verified implementation may have. Your survivors are the most useful thing you can produce; a
-mutant that a statement kills is useful too, because it is archived and replayed on every commit.
+mutant that a statement kills is useful too, because CI judges it again on every change.
 </context>
 
 <task>
-Write 10 to 20 mutants, `{DIR}/mutants/machine/r01.rs`, `r02.rs`, and so on. Each file holds these header lines, then
+Write 10 to 20 mutants, one file each under `{DIR}/mutants/machine/`, named by the wrong
+behavior it has (`redo_refills_the_retry_budget.rs`). Each file holds these header lines, then
 one function:
 
 ```
-// pdd-mutant: machine/rNN
+// pdd-mutant: machine/<file name without .rs>
 // pdd-input: (<op>, <event>, <facts>)
 // pdd-idea: <the wrong behavior, in one sentence>
 // pdd-why-wrong: <the row, sentence or answer of the source that forbids it, quoted>
@@ -27,7 +28,7 @@ pub open spec fn mutant_step(op: Op, ev: Event, f: Facts) -> StepResult { ... }
 mutant's output differs from the spec's. The function may call `spec_step` and the spec's helpers, so most mutants are a
 `match` that changes one case and falls back to `spec_step` for the rest.
 
-Judge each mutant with `{DIR}/judge.sh mutants/machine/rNN.rs`. It answers `killed` (and names the statement),
+Judge each mutant with `{DIR}/judge.sh mutants/machine/<name>.rs`. It answers `killed` (and names the statement),
 `survivor`, `not-different` (the mutant equals the spec at the input: fix the input) or `unknown`.
 </task>
 

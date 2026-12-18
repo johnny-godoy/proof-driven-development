@@ -12,7 +12,9 @@ files (rules in `{DIR}/source/stage0-rules.md`).
 </context>
 
 <task>
-Write at most 10 statements, `{DIR}/statements/machine/s01.rs`, `s02.rs`, and so on. Each file holds:
+Write at most 10 statements, one file each under `{DIR}/statements/machine/`. Name each file and its predicate by the behavior it checks, in snake
+case, so a text search for the behavior finds it: `planned_becomes_ready_when_predecessors_done.rs`, not `s01.rs`.
+Each file holds:
 
 1. These header lines, first in the file:
 
@@ -57,7 +59,7 @@ Then run `{DIR}/check.sh` until it passes. It wires your files into the crate an
 A statement for the row "Planned | A predecessor finishes | All predecessors Done | Ready":
 
 ```
-pub open spec fn s01(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
+pub open spec fn planned_waits_for_predecessors(op: Op, ev: Event, f: Facts, out: StepResult) -> bool {
     (op.state == OpState::Planned && ev == Event::PredecessorFinished && !f.all_predecessors_done)
         ==> out.op.state == OpState::Planned
 }

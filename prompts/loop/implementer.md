@@ -16,9 +16,9 @@ Write `{DIR}/core/src/machine/step.rs` and declare it in `{DIR}/core/src/machine
 ```
 pub fn step(op: Op, ev: Event, f: Facts) -> (r: StepResult)
     ensures
-        s01(op, ev, f, r),
+        planned_becomes_ready_when_predecessors_done(op, ev, f, r),
         ...
-        sNN(op, ev, f, r),
+        removal_cancels_any_live_operation(op, ev, f, r),
 ```
 
 with one `ensures` clause for each statement file, in file order, and nothing else in the `ensures`. Add a body and any

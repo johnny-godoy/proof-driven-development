@@ -5,8 +5,8 @@ the statements or the spec disagree with the source, or where a check passes wit
 
 <context>
 pdd runs Proof-Driven Development. The change in `{DIR}/change.diff` adds the spec of the operation state machine, its
-10 statements, the exec `step` proved against them, and the scripts that judge and archive mutants. The archived kills
-(`core/src/machine/kills.rs`) and the mutant files are left out of the diff because they are generated. The source is
+10 statements, the exec `step` proved against them, and the scripts that generate and judge mutants. Generated mutants are
+left out of the diff, because a script regenerates them. The source is
 in `{DIR}/source/`. The gates of stage 0 already passed, so do not re-check what they check (`{DIR}/source/stage0-rules.md`);
 look for what they cannot see.
 </context>
