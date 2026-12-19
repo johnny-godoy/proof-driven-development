@@ -51,6 +51,20 @@ jobs:
       - name: "Receipts: generate the code mutants for the stage 0 mutant gates"
         run: python3 scripts/mutate_code.py core/src/receipts/chain.rs --unit receipts
 
+      - name: "Gate plan: statements are complete and wired, and the four functions ensure each one"
+        run: >-
+          python3 scripts/check_statements.py --unit gate_plan
+          --implementation core/src/gate_plan/plan.rs plan
+          --implementation core/src/gate_plan/plan.rs verdict
+          --implementation core/src/gate_plan/plan.rs gate_broken
+          --implementation core/src/gate_plan/plan.rs retry_budget
+
+      - name: "Gate plan: judge every spec mutant (fails unless each is killed or proven equivalent)"
+        run: python3 scripts/run_mutants.py --unit gate_plan
+
+      - name: "Gate plan: generate the code mutants for the stage 0 mutant gates"
+        run: python3 scripts/mutate_code.py core/src/gate_plan/plan.rs --unit gate_plan
+
       - name: Gates on this change
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}

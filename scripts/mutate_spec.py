@@ -277,7 +277,7 @@ SEQUENCE_OPERATORS = """
     length-test    s.len() == n           ->  s.len() == n + 1; not n == 0 in a recursive
                                               function, where the empty sequence would reach
                                               the recursive call and the mutant would not compile
-    first-not-last s[s.len() - 1]         ->  s[0]
+    first-not-last s[s.len() - 1], s.last() ->  s[0]
     negate-eq      a == b                 ->  a != b
     skip-check     a line `a == b`        ->  `true`: the check is skipped
     skip-rest      a line `&& rest`       ->  deleted: the rest of the conjunction is skipped
@@ -288,14 +288,35 @@ SEQUENCE_OPERATORS = """
     no-append      s.push(x)              ->  s: nothing is appended
     drop-history   s.push(x)              ->  seq![x]: the earlier entries are lost
     front-not-back s.drop_last()          ->  s.drop_first()
+    negate-ne      a != b                 ->  a == b; not in a length test of the measure of a
+                                              recursive function (see never-branch)
+    other-variant  E::A                   ->  E::B, for each other variant B of a field-less enum E
+    never-branch   if c {                 ->  if false {: the branch is never taken; not for a
+                                              test `x.len() == 0`, because the branches below it
+                                              may index an empty sequence (an unspecified value,
+                                              so no input decides the mutant) or recurse on it (the
+                                              mutant fails its termination check); nor for a length
+                                              test of the measure of a recursive function, for the
+                                              same reason. The skip is by syntax, so it may also
+                                              skip a mutant that could be judged, such as one whose
+                                              earlier branches already show the length is not 0
+    always-branch  if c {                 ->  if true {: the branch is always taken
+    no-result      Some(x)                ->  None
+    no-sort        insert_by_cost_rank(s, g) -> s.push(g): the gate is added unsorted
+    no-advance     f(a.drop_first(), b.drop_first()) -> f(a.drop_first(), b) in a recursive call,
+                                              for an argument that is not the decreasing measure
 """
 SEQUENCE_OPS = {"off-by-one", "length-test", "first-not-last", "negate-eq", "skip-check", "skip-rest", "flip-base",
-                "start-value", "skip-hash", "field-ignored", "no-append", "drop-history", "front-not-back"}
+                "start-value", "skip-hash", "field-ignored", "no-append", "drop-history", "front-not-back",
+                "negate-ne", "other-variant", "never-branch", "always-branch", "no-result", "no-sort", "no-advance"}
 
 
-def sequence_sites(fn):
-    """Yield (operator, start, end, replacement, description) for specs over sequences. See SEQUENCE_OPERATORS."""
-    body = fn.index("{", rust_shapes.spec_fn(fn, r"\w+")["body_start"])
+def sequence_sites(fn, enums=None):
+    """Yield (operator, start, end, replacement, description) for specs over sequences. See SEQUENCE_OPERATORS.
+    `enums` maps each field-less enum of the spec to its variants."""
+    enums = enums or {}
+    shape = rust_shapes.spec_fn(fn, r"\w+")
+    body = fn.index("{", shape["body_start"])
     for m in re.finditer(r"(\w+)\.len\(\) - (\d+)", fn):
         n = int(m.group(2))
         yield "off-by-one", m.start(), m.end(), f"{m.group(1)}.len() - {n + 1}", f"index {m.group(1)}.len() - {n + 1}, not - {n}"
@@ -309,6 +330,9 @@ def sequence_sites(fn):
         yield "length-test", m.start(), m.end(), f"{m.group(1)}.len() == {n + 1}", f"test length {n + 1}, not {n}"
     for m in re.finditer(r"(\w+)\[\1\.len\(\) - 1\]", fn):
         yield "first-not-last", m.start(), m.end(), f"{m.group(1)}[0]", "read the first entry, not the last"
+    for m in re.finditer(r"(\w+)\.last\(\)", fn):
+        yield ("first-not-last", m.start(), m.end(), f"{m.group(1)}[0]",
+               f"read the first entry, not the last, at line {fn[:m.start()].count(chr(10)) + 1}")
     for m in re.finditer(r" == ", fn):
         if m.start() > body and not re.search(r"\.len\(\)$", fn[:m.start()]):
             yield "negate-eq", m.start(), m.end(), " != ", f"negate the comparison of line {fn[:m.start()].count(chr(10)) + 1}"
@@ -335,6 +359,55 @@ def sequence_sites(fn):
     for m in re.finditer(r"\.drop_last\(\)", fn):
         yield "front-not-back", m.start(), m.end(), ".drop_first()", "recurse on the chain without its first entry"
 
+    def line(pos):
+        return fn[:pos].count(chr(10)) + 1
+    measure = re.search(r"decreases\s+(\w+)\.len\(\)", fn[:body])
+
+    def guards_call(cond):
+        """A length test of the measure of a recursive function: changing it may let the recursive call run on an
+        empty sequence, so the mutant fails its termination check and no input decides it. The test is by syntax:
+        where earlier branches already show the length is not 0, a judgeable mutant is skipped too."""
+        return bool(recursive and measure and cond.startswith(measure.group(1) + ".")
+                    and re.fullmatch(r"\w+\.len\(\) (?:==|!=) \w+(?:\.\w+)*(?:\.len\(\))?", cond))
+    for m in re.finditer(r" != ", fn):
+        cond = re.search(r"\bif (.+?) \{\n", fn[fn.rindex(chr(10), 0, m.start()):])
+        if m.start() > body and not (cond and guards_call(cond.group(1))):
+            yield "negate-ne", m.start(), m.end(), " == ", f"negate the inequality of line {line(m.start())}"
+    for enum, variants in enums.items():
+        for m in re.finditer(rf"\b{enum}::(\w+)\b(?!\s*[{{(])", fn):
+            if m.start() > body and m.group(1) in variants:
+                for v in variants:
+                    if v != m.group(1):
+                        yield ("other-variant", m.start(), m.end(), f"{enum}::{v}",
+                               f"{snake(v)} not {snake(m.group(1))} at line {line(m.start())}")
+    for m in re.finditer(r"\bif (.+?) \{\n", fn):
+        if m.start() < body:
+            continue
+        cond = m.group(1)
+        guards_index = re.fullmatch(r"[\w.]+\.len\(\) == 0", cond)
+        if not (guards_index or guards_call(cond)):
+            yield "never-branch", m.start(1), m.end(1), "false", f"never take the branch of line {line(m.start())}"
+        yield "always-branch", m.start(1), m.end(1), "true", f"always take the branch of line {line(m.start())}"
+    for m in re.finditer(r"\bSome\(", fn):
+        end = rust_shapes.closing(fn, m.end() - 1)
+        if re.match(r"\s*=>", fn[end:]):
+            continue  # a match pattern, not a result
+        yield "no-result", m.start(), end, "None", f"no result at line {line(m.start())}"
+    for m in re.finditer(r"\binsert_by_cost_rank\(", fn):
+        end = rust_shapes.closing(fn, m.end() - 1)
+        args = rust_shapes.split_top(fn[m.end():end - 1])
+        if len(args) == 2:
+            yield ("no-sort", m.start(), end, f"{args[0].strip()}.push({args[1].strip()})",
+                   f"add the gate unsorted at line {line(m.start())}")
+    if measure:
+        for m in re.finditer(r"\b(mutant_\w+)\(", fn):
+            end = rust_shapes.closing(fn, m.end() - 1)
+            for a in re.finditer(r"\b(\w+)\.drop_first\(\)", fn[m.end():end]):
+                if a.group(1) != measure.group(1):
+                    s = m.end() + a.start()
+                    yield ("no-advance", s, m.end() + a.end(), a.group(1),
+                           f"do not advance {a.group(1)} in the recursive call of line {line(s)}")
+
 
 def as_mutant(spec, name):
     """The text of spec function `name`, renamed to its mutant, with recursive calls renamed too."""
@@ -350,10 +423,14 @@ def mechanical_mutants(spec):
                  routes=enum_variants(spec, "RouteTarget"), facts=struct_fields(spec, "Facts"),
                  struct_actions=re.findall(r"^\s*(\w+)\s*\{", action.group(1), re.M) if action else [])
     functions = rust_shapes.spec_functions(spec)
+    enums = {}
+    for e in re.finditer(r"pub enum (\w+)\s*\{(.*?)\n\}", spec, re.S):
+        if "{" not in re.sub(r"//[^\n]*", "", e.group(2)) and "(" not in re.sub(r"//[^\n]*", "", e.group(2)):
+            enums[e.group(1)] = enum_variants(spec, e.group(1))
     work = {}
     for target in functions:
         s, fn = as_mutant(spec, target)
-        found = list(sites(fn, TYPES)) if TYPES["states"] else list(sequence_sites(fn))
+        found = list(sites(fn, TYPES)) if TYPES["states"] else list(sequence_sites(fn, enums))
         for op, i, j, repl, desc in found:
             arm = arm_at(fn, i)
             name = base = mutant_name(op, desc, arm) + (f"_in_{target[5:]}" if len(functions) > 1 else "")

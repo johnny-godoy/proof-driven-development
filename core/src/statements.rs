@@ -1,5 +1,45 @@
 use vstd::prelude::*;
 
+#[path = "../../statements/gate_plan/gate_is_broken_unless_every_negative_control_failed_it.rs"]
+pub mod gate_is_broken_unless_every_negative_control_failed_it;
+pub use gate_is_broken_unless_every_negative_control_failed_it::*;
+
+#[path = "../../statements/gate_plan/gate_is_not_broken_when_every_negative_control_failed_it.rs"]
+pub mod gate_is_not_broken_when_every_negative_control_failed_it;
+pub use gate_is_not_broken_when_every_negative_control_failed_it::*;
+
+#[path = "../../statements/gate_plan/plan_has_one_place_for_each_gate_that_names_the_kind.rs"]
+pub mod plan_has_one_place_for_each_gate_that_names_the_kind;
+pub use plan_has_one_place_for_each_gate_that_names_the_kind::*;
+
+#[path = "../../statements/gate_plan/plan_holds_every_gate_that_names_the_kind.rs"]
+pub mod plan_holds_every_gate_that_names_the_kind;
+pub use plan_holds_every_gate_that_names_the_kind::*;
+
+#[path = "../../statements/gate_plan/plan_is_none_exactly_when_two_gates_of_the_kind_have_the_same_name.rs"]
+pub mod plan_is_none_exactly_when_two_gates_of_the_kind_have_the_same_name;
+pub use plan_is_none_exactly_when_two_gates_of_the_kind_have_the_same_name::*;
+
+#[path = "../../statements/gate_plan/plan_orders_gates_by_cost_rank_then_by_name.rs"]
+pub mod plan_orders_gates_by_cost_rank_then_by_name;
+pub use plan_orders_gates_by_cost_rank_then_by_name::*;
+
+#[path = "../../statements/gate_plan/retry_budget_is_none_for_a_kind_that_no_line_names.rs"]
+pub mod retry_budget_is_none_for_a_kind_that_no_line_names;
+pub use retry_budget_is_none_for_a_kind_that_no_line_names::*;
+
+#[path = "../../statements/gate_plan/retry_budget_is_the_number_of_the_first_line_that_names_the_kind.rs"]
+pub mod retry_budget_is_the_number_of_the_first_line_that_names_the_kind;
+pub use retry_budget_is_the_number_of_the_first_line_that_names_the_kind::*;
+
+#[path = "../../statements/gate_plan/verdict_fails_when_a_gate_of_the_plan_did_not_pass_or_is_broken.rs"]
+pub mod verdict_fails_when_a_gate_of_the_plan_did_not_pass_or_is_broken;
+pub use verdict_fails_when_a_gate_of_the_plan_did_not_pass_or_is_broken::*;
+
+#[path = "../../statements/gate_plan/verdict_passes_when_every_gate_of_the_plan_passed_and_is_not_broken.rs"]
+pub mod verdict_passes_when_every_gate_of_the_plan_passed_and_is_not_broken;
+pub use verdict_passes_when_every_gate_of_the_plan_passed_and_is_not_broken::*;
+
 #[path = "../../statements/machine/blocked_returns_to_ready_on_valid_repair.rs"]
 pub mod blocked_returns_to_ready_on_valid_repair;
 pub use blocked_returns_to_ready_on_valid_repair::*;

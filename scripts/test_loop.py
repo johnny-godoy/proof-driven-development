@@ -221,12 +221,12 @@ def two_unit_controls():
         print(f"{'ok  ' if ok else 'FAIL'}  two units: {label}" + ("" if ok else f": {got}"))
 
     with tempfile.TemporaryDirectory() as tmp:
-        for unit in ("machine", "receipts"):
+        for unit in ("machine", "receipts", "gate_plan"):
             work = Path(tmp) / unit
             shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns(".git", "__pycache__", "mutants"))
             judge_mutant.keep_one_unit(work, unit)
             wiring = (work / "core/src/statements.rs").read_text()
-            others = [u for u in ("machine", "receipts") if u != unit]
+            others = [u for u in ("machine", "receipts", "gate_plan") if u != unit]
             report(f"/statements/{unit}/" in wiring and not any(f"/statements/{o}/" in wiring for o in others)
                    and wiring.rstrip().endswith("} // verus!"), f"keep_one_unit({unit}) keeps only its wiring", wiring[-200:])
             status, _ = run_verus(work)
@@ -271,6 +271,56 @@ def two_unit_controls():
            "no code mutant lands inside a proof block", len(sites))
     report(rust_shapes.split_top("a < b, Map<K, V>, x >= 2") == ["a < b", "Map<K, V>", "x >= 2"],
            "a comparison in an input does not break the split")
+    snippet = """pub open spec fn mutant_walk(xs: Seq<u8>, ys: Seq<u8>) -> Verdict
+    decreases xs.len(),
+{
+    if xs.len() == 0 {
+        Verdict::Pass
+    } else if xs[0] != ys[0] {
+        Verdict::Fail
+    } else {
+        mutant_walk(xs.drop_first(), ys.drop_first())
+    }
+}
+"""
+    found = list(mutate_spec.sequence_sites(snippet, {"Verdict": ["Pass", "Fail"]}))
+    ops = [(op, snippet[i:j], repl) for op, i, j, repl, _ in found]
+    report(("never-branch", "xs.len() == 0", "false") not in ops and ("always-branch", "xs.len() == 0", "true") in ops,
+           "a test `s.len() == 0` that guards an index is never made false", ops)
+    report(("other-variant", "Verdict::Pass", "Verdict::Fail") in ops and ("negate-ne", " != ", " == ") in ops
+           and ("never-branch", "xs[0] != ys[0]", "false") in ops,
+           "enum variants swap, inequalities negate, other branches are skipped", ops)
+    report(("no-advance", "ys.drop_first()", "ys") in ops and ("no-advance", "xs.drop_first()", "xs") not in ops,
+           "a recursive call keeps advancing its decreasing measure", ops)
+    matched = """pub open spec fn mutant_pick(xs: Seq<u8>) -> Option<u8>
+{
+    match first(xs) {
+        None => None,
+        Some(x) => Some(x),
+    }
+}
+"""
+    found = [(op, matched[i:j]) for op, i, j, _, _ in mutate_spec.sequence_sites(matched, {})]
+    report(found.count(("no-result", "Some(x)")) == 1, "no-result changes a result, not a match pattern", found)
+    plan = """pub open spec fn mutant_plan(gs: Seq<Gate>, cs: Seq<u8>) -> Seq<Gate>
+    decreases gs.len(),
+{
+    if gs.len() == 0 {
+        Seq::empty()
+    } else if gs.len() != cs.len() {
+        Seq::empty()
+    } else {
+        insert_by_cost_rank(mutant_plan(gs.drop_last(), cs), gs.last())
+    }
+}
+"""
+    found = [(op, plan[i:j], repl) for op, i, j, repl, _ in mutate_spec.sequence_sites(plan, {})]
+    report(("no-sort", "insert_by_cost_rank(mutant_plan(gs.drop_last(), cs), gs.last())",
+            "mutant_plan(gs.drop_last(), cs).push(gs.last())") in found
+           and ("first-not-last", "gs.last()", "gs[0]") in found,
+           "no-sort appends unsorted, and first-not-last reads s.last()", found)
+    report(not any(op == "negate-ne" or (op == "never-branch" and site.startswith("gs.len()")) for op, site, _ in found),
+           "a length test of the recursive measure is neither skipped over nor negated", found)
     return failures
 
 
