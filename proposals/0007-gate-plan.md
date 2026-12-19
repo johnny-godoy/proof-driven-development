@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-19), as orchestrator |
 | Method | `docs/method.md` at the commit of proposal 0004 (`f0cddff`) |
@@ -128,3 +128,4 @@ implementer, reviewer.
 ## Change History
 
 - 2026-12-19: Draft.
+- 2026-12-19: Accepted by the owner in chat ("accepted and merged, start the unit 3 loop").
