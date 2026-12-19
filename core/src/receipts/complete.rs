@@ -124,6 +124,18 @@ pub proof fn statements_determine_spec(
     verify_statements_determine_spec(hash, chain, checked);
 }
 
+/// Proposal 0005, first claim: appending to a chain that verifies gives a chain that verifies. With
+/// `append_statements_determine_spec`, it holds of every output that meets the statements, so of `append` in chain.rs.
+pub proof fn append_keeps_a_chain_verified(hash: spec_fn(Entry) -> Hash, chain: Seq<Entry>, content: Seq<u8>)
+    requires
+        spec_verify(hash, chain),
+    ensures
+        spec_verify(hash, spec_append(hash, chain, content)),
+{
+    let out = spec_append(hash, chain, content);
+    assert(out.drop_last() =~= chain);
+}
+
 // ---------------------------------------------------------------- 2. Proven equivalent mechanical mutants
 
 /// The mechanical mutant keep_only_the_new_entry_at_line_3_in_append: on an empty chain, `seq![e]` in place of

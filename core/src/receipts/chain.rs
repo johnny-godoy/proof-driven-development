@@ -130,7 +130,6 @@ pub fn append(Ghost(hash): Ghost<spec_fn(Entry) -> Hash>, chain: Vec<ExecEntry>,
         append_names_the_hash_of_the_last_entry(hash, view_chain(chain@), content@, view_chain(r@)),
         append_stores_the_given_content_in_the_new_entry(hash, view_chain(chain@), content@, view_chain(r@)),
         append_to_empty_chain_names_the_start_value(hash, view_chain(chain@), content@, view_chain(r@)),
-        view_chain(r@) == spec_append(hash, view_chain(chain@), content@),
 {
     let ghost old_chain = chain@;
     let ghost content_v = content@;
@@ -159,7 +158,6 @@ pub fn verify(Ghost(hash): Ghost<spec_fn(Entry) -> Hash>, chain: &Vec<ExecEntry>
         verify_accepts_the_empty_chain(hash, view_chain(chain@), r),
         verify_rejects_a_first_entry_that_does_not_name_the_start_value(hash, view_chain(chain@), r),
         verify_rejects_an_entry_that_does_not_name_the_hash_before_it(hash, view_chain(chain@), r),
-        r == spec_verify(hash, view_chain(chain@)),
 {
     let ghost v = view_chain(chain@);
     proof {
