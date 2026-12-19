@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Judge one mutant of a spec function at its distinguishing input.
 
-A mutant is a file mutants/<unit>/<id>.rs. It holds header lines and one
-Verus spec function named mutant_step with the same parameters and result
-type as spec_step:
+A unit's spec (core/src/<unit>/spec.rs) has one or more functions under
+mutation, each named spec_<name>. A mutant is a file mutants/<unit>/<id>.rs.
+It holds header lines and one Verus spec function named mutant_<name> with the
+same parameters and result type as spec_<name>; for unit 1:
 
     // pdd-mutant: machine/redo_refills_the_retry_budget
     // pdd-input: (Status::Gating, Event::GateFail, Counters { ... })
@@ -12,8 +13,11 @@ type as spec_step:
     pub open spec fn mutant_step(...) -> ... { ... }
 
 pdd-input is a tuple of Rust expressions, one for each parameter of
-spec_step. Each statement is a file statements/<unit>/<name>.rs that defines
-`pub open spec fn <name>(<the parameters of spec_step>, out: <its result>) -> bool`.
+spec_<name>. Each statement is a file statements/<unit>/<statement>.rs that defines
+`pub open spec fn <statement>(<the parameters of spec_<name>>, out: <its result>) -> bool`
+and a proof `<statement>_holds` that ensures it of spec_<name>; that proof says
+which spec function the statement is about, and the judge asks only the
+statements about the function that the mutant replaces.
 
 The judge builds a copy of the repository, adds a module with the mutant and
 one probe, and asks the pinned Verus (with --no-cheating) to evaluate one
@@ -21,9 +25,9 @@ closed expression by `assert(...) by (compute)`. Verus then answers "true"
 (it verifies), "false" (it reports that the expression simplifies to false)
 or neither, which the judge records as "unknown". The questions:
 
-1. differs: mutant_step(input) != spec_step(input). If this is false, the
+1. differs: mutant_<name>(input) != spec_<name>(input). If this is false, the
    mutant equals the spec at this input: verdict "not-different".
-2. for each statement S: S(input, mutant_step(input)). If this is false, S
+2. for each statement S about spec_<name>: S(input, mutant_<name>(input)). If this is false, S
    rejects the mutant's output at the input: verdict "killed by S" (the
    first such S, in file order). If it is true for every S: "survivor".
 
@@ -46,41 +50,21 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "stage0"))
 from lib import header, run_verus, strip_rust  # noqa: E402
 
-SPEC_FN = re.compile(r"pub\s+open\s+spec\s+fn\s+spec_step\s*\(([^)]*)\)\s*->\s*([^{]+?)\s*\{", re.S)
-MUTANT_FN = re.compile(r"pub\s+open\s+spec\s+fn\s+mutant_step\s*\(([^)]*)\)\s*->\s*([^{]+?)\s*\{", re.S)
+sys.path.insert(0, str(ROOT / "scripts"))
+import rust_shapes  # noqa: E402
+from rust_shapes import params, split_top as _split_top  # noqa: E402,F401
+
+MUTANT_FN = re.compile(r"pub\s+open\s+spec\s+fn\s+mutant_\w+\s*\(")
 SIMPLIFIES_TO_FALSE = re.compile(r"^error: expression simplifies to (?:false|`.*`, which evaluates to false)$")
 STATEMENT_FN = r"pub\s+open\s+spec\s+fn\s+{name}\s*\("
 
 
-def params(text):
-    """Split 'a: A, b: B' into [('a', 'A'), ('b', 'B')]."""
-    out = []
-    for part in [p.strip() for p in text.split(",") if p.strip()]:
-        name, _, typ = part.partition(":")
-        out.append((name.strip(), " ".join(typ.split())))
-    return out
-
-
 def split_top(text):
-    """Split on commas that are not inside (), [] or {}; refuse unbalanced text."""
-    parts, depth, cur = [], 0, ""
-    for ch in text:
-        if ch in "([{":
-            depth += 1
-        elif ch in ")]}":
-            depth -= 1
-            if depth < 0:
-                raise SystemExit("pdd-input has unbalanced brackets")
-        if ch == "," and depth == 0:
-            parts.append(cur)
-            cur = ""
-        else:
-            cur += ch
-    if depth != 0:
+    """Split on top-level commas; a usage error when the brackets do not balance."""
+    try:
+        return _split_top(text)
+    except ValueError:
         raise SystemExit("pdd-input has unbalanced brackets")
-    if cur.strip():
-        parts.append(cur)
-    return [x.strip() for x in parts]
 
 
 def norm(text):
@@ -101,10 +85,10 @@ ITEM = re.compile(r"^\s*(?:#\[|(?:pub(?:\([^)]*\))?\s+)?(?:open\s+|closed\s+)?(?
 
 
 def check_single_item(path, src):
-    """A mutant file holds exactly one item, `mutant_step`, and nothing that could hide a spec or statement name."""
+    """A mutant file holds exactly one item, `mutant_<name>`, and nothing that could hide a spec or statement name."""
     items = ITEM.findall(strip_rust(src))
     if len(items) != 1 or len(MUTANT_FN.findall(src)) != 1:
-        raise SystemExit(f"{path}: a mutant file holds exactly one item, `pub open spec fn mutant_step`; "
+        raise SystemExit(f"{path}: a mutant file holds exactly one item, `pub open spec fn mutant_<name>`; "
                          f"found {len(items)} items")
     depth = 0
     body = strip_rust(src)
@@ -115,7 +99,7 @@ def check_single_item(path, src):
             end = k
             break
     if end is None or body[end + 1:].strip():
-        raise SystemExit(f"{path}: text after the end of `mutant_step`")
+        raise SystemExit(f"{path}: text after the end of the mutant function")
 
 
 def module_text(unit, mutant_src, probe):
@@ -171,35 +155,38 @@ def judge(repo, unit, mutant_path):
         if not h.get(field):
             raise SystemExit(f"{mutant_path}: header pdd-{field} is missing")
     spec = (repo / "core" / "src" / unit / "spec.rs").read_text()
-    m = SPEC_FN.search(spec)
-    if not m:
-        raise SystemExit("spec_step not found in the spec")
-    spec_params, spec_ret = params(m.group(1)), norm(m.group(2))
     src = mutant_body(text)
-    mm = MUTANT_FN.search(src)
+    mm = rust_shapes.spec_fn(src, r"mutant_\w+")
     if not mm:
-        raise SystemExit(f"{mutant_path}: no `pub open spec fn mutant_step`")
+        raise SystemExit(f"{mutant_path}: no `pub open spec fn mutant_<name>`")
     check_single_item(mutant_path, src)
-    if [t for _, t in params(mm.group(1))] != [t for _, t in spec_params] or norm(mm.group(2)) != spec_ret:
-        raise SystemExit(f"{mutant_path}: mutant_step must have the parameter and result types of spec_step")
+    target = rust_shapes.spec_of(mm["name"])
+    m = rust_shapes.spec_fn(spec, re.escape(target)) if target in rust_shapes.spec_functions(spec) else None
+    if not m:
+        raise SystemExit(f"{mutant_path}: {mm['name']} replaces {target}, which the spec does not define")
+    spec_params = params(m["params"])
+    if [t for _, t in params(mm["params"])] != [t for _, t in spec_params] or mm["ret"] != m["ret"]:
+        raise SystemExit(f"{mutant_path}: {mm['name']} must have the parameter and result types of {target}")
     args = h["input"].strip()
     if not (args.startswith("(") and args.endswith(")")):
         raise SystemExit(f"{mutant_path}: pdd-input must be a parenthesized argument list")
     if len(split_top(args[1:-1])) != len(spec_params):
         raise SystemExit(f"{mutant_path}: pdd-input must give exactly {len(spec_params)} arguments")
-    call_m, call_s = f"mutant_step{args}", f"spec_step{args}"
+    call_m, call_s = f"{mm['name']}{args}", f"{target}{args}"
 
     statements = sorted((repo / "statements" / unit).glob("*.rs"))
     names = []
     for s in statements:
-        if re.search(STATEMENT_FN.format(name=re.escape(s.stem)), s.read_text()):
+        code = strip_rust(s.read_text())
+        if (re.search(STATEMENT_FN.format(name=re.escape(s.stem)), code)
+                and rust_shapes.holds_target(code, s.stem)[0] == target):
             names.append(s.stem)
     if not names:
-        raise SystemExit(f"no statements with a predicate in statements/{unit}/")
-    inner = args[1:-1].strip()
+        raise SystemExit(f"no statements about {target} in statements/{unit}/")
+    inner = ", ".join(split_top(args[1:-1]))  # rebuilt from its parts, so a trailing comma cannot break the call
     sep = ", " if inner else ""
 
-    result = {"mutant": h["mutant"], "input": args, "statements": names, "runs": []}
+    result = {"mutant": h["mutant"], "function": target, "input": args, "statements": names, "runs": []}
 
     def ask(question, goal):
         answer, out = evaluate(repo, unit, src, goal)
