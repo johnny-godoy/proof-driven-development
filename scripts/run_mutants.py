@@ -15,7 +15,8 @@ the mutant's output, so nothing is archived: the next run judges again.
 
 A mechanical mutant with no distinguishing input counts only if
 core/src/<unit>/complete.rs proves it equivalent: it holds a copy named
-mutant_<name> and a proof <name>_is_equivalent. The copy must match the
+mutant_<name>, where <name> is the mutant's name, and a proof
+<name>_is_equivalent. Recursive calls in the copy call mutant_<name> too. The copy must match the
 mutant that this run generates (comments and spacing aside), so a stale copy
 cannot stand in for a changed mutant.
 
@@ -34,6 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import judge_mutant  # noqa: E402
 import mutate_spec  # noqa: E402
+import rust_shapes  # noqa: E402
 
 
 def norm(code):
@@ -51,9 +53,12 @@ def proven_equivalents(repo, unit, work):
         if name not in work or not m:
             findings.append(f"complete.rs: {name} is not a mechanical mutant of this spec")
             continue
-        copy = text[m.start():].replace(f"fn mutant_{name}", "fn spec_step", 1)
-        copy = copy[:mutate_spec.step_body(copy)[1]]
-        generated = work[name][2].replace("fn mutant_step", "fn spec_step", 1)
+        target = work[name][4]
+        start, end = mutate_spec.fn_span(text, f"mutant_{name}")
+        # The copy is renamed to the generated mutant's name, so a recursive call in the copy must call the copy
+        # itself, exactly as the generated mutant calls itself.
+        copy = re.sub(rf"\bmutant_{name}\b", rust_shapes.mutant_of(target), text[start:end])
+        generated = work[name][2]
         if norm(copy) != norm(generated):
             findings.append(f"complete.rs: the copy of {name} no longer matches the generated mutant")
             continue
@@ -81,8 +86,8 @@ def main():
         return {"mutant": r["mutant"], "source": "agent", "verdict": r["verdict"], "killed_by": r.get("killed_by")}
 
     def judge_mechanical(item):
-        name, (op, desc, src, arm) = item
-        r = mutate_spec.make(repo, a.unit, out, name, op, desc, src, arm)
+        name, (op, desc, src, arm, fn) = item
+        r = mutate_spec.make(repo, a.unit, out, name, op, desc, src, arm, fn)
         r.update(source="mechanical", mutant=f"{a.unit}/{name}")
         return r
 

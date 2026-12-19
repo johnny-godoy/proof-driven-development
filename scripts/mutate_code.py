@@ -12,9 +12,22 @@ Operators, each on one site of the file:
     bound       > 0 / < 255       ->  > 1 / < 254
     count       op.blocks + 1     ->  op.blocks
 
+These table operators are for unit 1, whose spec defines OpState. Any other
+unit gets the sequence operators instead, applied only to the code of exec
+functions (not to proof blocks, specs or contracts):
+
+    negate-test   a == b / a != b in a condition -> the other comparison
+    start-index   let mut i: usize = N -> N + 1, and N - 1 when N > 0
+    step          i = i + 1         ->  i = i + 2
+    neighbour     v[i - 1]          ->  v[i]
+    early-exit    return true / return false -> the other value
+    empty-test    x.len() == 0 / x.len() != 0 -> the other comparison
+    field-dropped Struct { f: f }   ->  f: Vec::new()
+    branch-swap   if c { A } else { B } on one line -> if c { B } else { A }
+
 For each mutant the script applies the change to a copy of the repository and
 runs the pinned Verus with --no-cheating, as stage 0's mutant gate does. A
-mutant that fails a statement's postcondition `<name>(op, ev, f, r)` is written as
+mutant that fails a statement's postcondition `<name>(...)` is written as
 mutants/<unit>/code/<name>.patch (gitignored), where <name> says what changed,
 with the header lines that the gate reads. A mutant that verifies is a
 survivor: the statements allow it. It is reported, not archived, because the
@@ -80,8 +93,75 @@ def sites(text, states, routes):
         yield "count", m.start(), m.end(), "op.blocks"
 
 
+def failed_statements(log):
+    """The statements whose postcondition Verus reports as failed: a statement name called in a quoted source line."""
+    quoted = "\n".join(line for line in log.splitlines() if re.match(r"^\s*\d*\s*\|", line))
+    return sorted(n for n in STATEMENTS if re.search(rf"\b{n}\s*\(", quoted))
+
+
+def exec_ranges(text):
+    """(start, end) of the code of each exec function body, with its proof blocks cut out."""
+    ranges = []
+    for m in re.finditer(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+\w+\s*\(", text, re.M):
+        head = text[m.end():]
+        brace = m.end() + head.index("\n{") + 1
+        end = closing(text, brace)
+        cuts = [(brace + p.start(), closing(text, brace + p.end() - 1))
+                for p in re.finditer(r"\bproof\s*\{", text[brace:end])]
+        pos = brace
+        for a, b in cuts:
+            ranges.append((pos, a))
+            pos = b
+        ranges.append((pos, end))
+    return ranges
+
+
+def closing(text, i):
+    depth = 0
+    for j in range(i, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[j], 0)
+        if depth == 0:
+            return j + 1
+    raise SystemExit("unbalanced braces")
+
+
+def sequence_sites(text):
+    ranges = exec_ranges(text)
+
+    def inside(pos):
+        return any(a <= pos < b for a, b in ranges)
+    found = []
+    for m in re.finditer(r"\b(if|while) ([^{\n]*?) (==|!=) ", text):
+        other = "!=" if m.group(3) == "==" else "=="
+        start = m.start(3)
+        if not (re.search(r"\.len\(\)$", m.group(2)) and text[m.end():m.end() + 1] == "0"):
+            found.append(("negate-test", start, start + 2, other))
+    for m in re.finditer(r"let mut (\w+): usize = (\d+);", text):
+        n = int(m.group(2))
+        found.append(("start-index", m.start(2), m.end(2), str(n + 1)))
+        if n > 0:
+            found.append(("start-index", m.start(2), m.end(2), str(n - 1)))
+    for m in re.finditer(r"\b(\w+) = \1 \+ 1;", text):
+        found.append(("step", m.start(), m.end(), f"{m.group(1)} = {m.group(1)} + 2;"))
+    for m in re.finditer(r"\[(\w+) - 1\]", text):
+        found.append(("neighbour", m.start(), m.end(), f"[{m.group(1)}]"))
+    for m in re.finditer(r"\breturn (true|false);", text):
+        found.append(("early-exit", m.start(), m.end(), f"return {'false' if m.group(1) == 'true' else 'true'};"))
+    for m in re.finditer(r"\.len\(\) (==|!=) 0\b", text):
+        found.append(("empty-test", m.start(), m.end(), f".len() {'!=' if m.group(1) == '==' else '=='} 0"))
+    for m in re.finditer(r"\b(\w+): \1\b", text):
+        found.append(("field-dropped", m.start(), m.end(), f"{m.group(1)}: Vec::new()"))
+    for m in re.finditer(r"if ([^{\n]+) \{ ([^{}\n]+) \} else \{ ([^{}\n]+) \}", text):
+        found.append(("branch-swap", m.start(), m.end(), f"if {m.group(1)} {{ {m.group(3)} }} else {{ {m.group(2)} }}"))
+    for op, i, j, repl in found:
+        if inside(i):
+            yield op, i, j, repl
+
+
 def enum_variants(spec, name):
     m = re.search(rf"pub enum {name}\s*\{{(.*?)\n\}}", spec, re.S)
+    if not m:
+        return []
     body = re.sub(r"//[^\n]*", "", m.group(1))
     return re.findall(r"^\s*(\w+)\s*(?:\{[^}]*\})?\s*,", body, re.M)
 
@@ -112,7 +192,7 @@ def main():
     states, routes = enum_variants(spec, "OpState"), enum_variants(spec, "RouteTarget")
     STATEMENTS.update(p.stem for p in (repo / "statements" / a.unit).glob("*.rs"))
     muts = []
-    for op, i, j, repl in sites(text, states, routes):
+    for op, i, j, repl in (sites(text, states, routes) if states else sequence_sites(text)):
         line = text[:i].count("\n") + 1
         muts.append((op, line, text[i:j], repl, text[:i] + repl + text[j:]))
     with ThreadPoolExecutor(a.jobs) as pool:
@@ -124,7 +204,7 @@ def main():
     determined = complete.exists() and re.search(r"proof\s+fn\s+statements_determine_spec\s*\(", complete.read_text())
     summary, used = [], set()
     for (op, line, old, new, mutated), (status, log) in zip(muts, statuses):
-        failed = sorted(set(re.findall(r"\b(\w+)\(op, ev, f, r\)", log)) & STATEMENTS)
+        failed = failed_statements(log)
         entry = {"operator": op, "line": line, "from": old, "to": new, "status": status, "failed": failed}
         if status == "verify-fail" and failed:
             name = base = slug(f"{op} {old} to {new} line {line}")

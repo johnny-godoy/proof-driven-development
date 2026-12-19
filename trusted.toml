@@ -26,3 +26,10 @@ spec = 121
 red_team = 39
 code = 80
 proposal = "proposals/0003-ci-generates-mutants.md"
+
+[[mutants]]
+unit = "receipts"
+spec = 25
+red_team = 18
+code = 4
+proposal = "proposals/0005-receipt-hash-chain.md"

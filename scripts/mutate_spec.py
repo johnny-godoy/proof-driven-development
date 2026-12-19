@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Make mechanical mutants of spec_step, find a distinguishing input for each, and judge them.
+"""Make mechanical mutants of a unit's spec functions, find a distinguishing input for each, and judge them.
 
 Mutation tools for Rust (cargo-mutants) cannot see code inside `verus! { }`,
-so this script mutates the text of `spec_step` in core/src/<unit>/spec.rs
-directly. It is written for the shape of the unit 1 spec: one `match` on
-(state, event), one arm per table row, guards as `if f.<field>`. Each
+so this script mutates the text of each function under mutation (every
+`pub open spec fn spec_<name>` in core/src/<unit>/spec.rs) directly. The
+mutant of spec_<name> is mutant_<name>; a recursive call to spec_<name> in its
+body becomes a call to mutant_<name>, so the change applies at every level.
+
+The table operators are written for the shape of the unit 1 spec: one `match`
+on (state, event), one arm per table row, guards as `if f.<field>`. Each
 operator changes one site:
 
     neg-guard     if f.x {            ->  if !f.x {
@@ -24,10 +28,25 @@ operator changes one site:
     is-variant    op.state is S       ->  false
     drop-arm      delete one arm, so its cases fall to the last arm
 
+The sequence operators (SEQUENCE_OPERATORS below) are written for specs over
+sequences, such as unit 2's hash chain.
+
+When a unit has more than one function under mutation, each mutant name ends
+in `_in_<name>`, so it says which function it changes.
+
 For each mutant, the script looks for an input where the mutant and the spec
-differ. Candidates are every (state, event) pair the mutated arm's pattern
-matches, with all facts true or all false, and with the counter pairs in
-COUNTERS; if none differs, every (state, event) pair. A disjunction over the
+differ. For unit 1, candidates are every (state, event) pair the mutated
+arm's pattern matches, with all facts true or all false, and with the counter
+pairs in COUNTERS; if none differs, every (state, event) pair. For any other
+unit, candidates are the arguments of every call of spec_<name> in the golden
+cases of spec.rs (`proof fn golden_...`), plus the inputs listed for
+spec_<name> in core/src/<unit>/candidates.toml, if that file exists:
+
+    [spec_verify]
+    inputs = ["(seq![], |e: Entry| example_hash(e))"]
+
+A weak candidate list cannot hide a mutant: a mutant with no differing
+candidate fails the run until complete.rs proves it equivalent. A disjunction over the
 candidates is evaluated with Verus `by (compute)` and bisected to one input.
 A mutant with no differing candidate is reported as "equivalent on the
 candidates": the candidates may miss its input, so this is not a proof of
@@ -44,12 +63,14 @@ import itertools
 import json
 import re
 import sys
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import judge_mutant  # noqa: E402
+import rust_shapes  # noqa: E402
 
 # (retries_left, blocks) pairs: both sides of `retries_left > 0`, retries 1, and a first and a later block.
 COUNTERS = [(2, 0), (1, 0), (0, 0), (0, 1), (1, 2)]
@@ -58,25 +79,26 @@ ARM = re.compile(r"^\s*(?:\((\w+(?:::\w+)?),\s*(\w+(?:::\w+)?)\)|_)\s*=>", re.M)
 
 def enum_variants(spec, name):
     m = re.search(rf"pub enum {name}\s*\{{(.*?)\n\}}", spec, re.S)
+    if not m:
+        return []
     body = re.sub(r"//[^\n]*", "", m.group(1))
     return re.findall(r"^\s*(\w+)\s*(?:\{[^}]*\})?\s*,", body, re.M)
 
 
 def struct_fields(spec, name):
     m = re.search(rf"pub struct {name}\s*\{{(.*?)\n\}}", spec, re.S)
+    if not m:
+        return []
     body = re.sub(r"//[^\n]*", "", m.group(1))
     return re.findall(r"pub\s+(\w+)\s*:", body)
 
 
-def step_body(spec):
-    m = judge_mutant.SPEC_FN.search(spec)
-    start = m.start()
-    depth, i = 0, spec.index("{", m.end() - 1)
-    for j in range(i, len(spec)):
-        depth += {"{": 1, "}": -1}.get(spec[j], 0)
-        if depth == 0:
-            return start, j + 1
-    raise SystemExit("spec_step has no closing brace")
+def fn_span(text, name="spec_step"):
+    """(start, end) of `pub open spec fn <name>` in text, `end` just after its closing brace."""
+    f = rust_shapes.spec_fn(text, re.escape(name))
+    if not f:
+        raise SystemExit(f"{name} not found")
+    return f["start"], f["end"]
 
 
 def arms(fn):
@@ -157,15 +179,17 @@ def candidates(types, state_pat, event_pat):
     return out
 
 
-def find_input(repo, unit, src, cands):
-    """Search for one candidate where mutant_step differs from spec_step.
+def find_input(repo, unit, src, cands, fn="spec_step"):
+    """Search for one candidate where the mutant of `fn` differs from `fn`.
 
     Returns (input, None) when one is found, (None, "unknown") when Verus could not decide some part of the set, and
     (None, None) when Verus showed that no candidate differs. A large set that comes back unknown is split and both
     halves are searched; only a single candidate that stays unknown makes the result unknown.
     """
+    mutant = rust_shapes.mutant_of(fn)
+
     def any_differs(cs):
-        goal = " || ".join(f"mutant_step{c} != spec_step{c}" for c in cs)
+        goal = " || ".join(f"{mutant}{c} != {fn}{c}" for c in cs)
         return judge_mutant.evaluate(repo, unit, src, goal)[0]
 
     unknown = []
@@ -184,6 +208,27 @@ def find_input(repo, unit, src, cands):
     return found, ("unknown" if unknown and found is None else None)
 
 
+def listed_inputs(repo, unit, fn):
+    """Candidate inputs for `fn` outside unit 1: the calls in the golden cases, then candidates.toml."""
+    unit_dir = Path(repo) / "core" / "src" / unit
+    spec = (unit_dir / "spec.rs").read_text()
+    out = []
+    for g in re.finditer(r"\bproof\s+fn\s+golden_\w+\s*\(\s*\)", spec):
+        body_start = spec.index("{", g.end())
+        body = spec[body_start:rust_shapes.closing(spec, body_start)]
+        for c in re.finditer(rf"\b{re.escape(fn)}\s*\(", body):
+            call = body[c.end() - 1:rust_shapes.closing(body, c.end() - 1)]
+            call = "(" + ", ".join(" ".join(x.split()) for x in rust_shapes.split_top(call[1:-1])) + ")"
+            if call not in out:
+                out.append(call)
+    extra = unit_dir / "candidates.toml"
+    if extra.exists():
+        for call in tomllib.loads(extra.read_text()).get(fn, {}).get("inputs", []):
+            if call not in out:
+                out.append(call)
+    return out
+
+
 def slug(text):
     return re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", text.lower())).strip("_")
 
@@ -195,6 +240,8 @@ def snake(word):
 def mutant_name(op, desc, arm):
     """A name that says what the mutant changes and where, for example
     go_to_done_not_ready_on_planned_predecessor_finished."""
+    if op in SEQUENCE_OPS:
+        return slug(desc.replace("`", ""))[:60].strip("_")
     where = "any" if arm is None else "_".join(snake(x.split("::")[-1]) for x in arm[2:4] if x != "_") or "any"
     if op == "drop-arm":
         return f"drop_row_{where}"
@@ -202,12 +249,14 @@ def mutant_name(op, desc, arm):
     return f"{what}_on_{where}"
 
 
-def make(repo, unit, out_dir, ident, op, desc, src, arm):
-    types = TYPES
-    inp, doubt = find_input(repo, unit, src, candidates(types, arm[2], arm[3]) if arm else [])
-    if inp is None:
-        inp, doubt2 = find_input(repo, unit, src, candidates(types, "_", "_"))
-        doubt = doubt or doubt2
+def make(repo, unit, out_dir, ident, op, desc, src, arm, fn="spec_step"):
+    if TYPES.get("states"):
+        inp, doubt = find_input(repo, unit, src, candidates(TYPES, arm[2], arm[3]) if arm else [], fn)
+        if inp is None:
+            inp, doubt2 = find_input(repo, unit, src, candidates(TYPES, "_", "_"), fn)
+            doubt = doubt or doubt2
+    else:
+        inp, doubt = find_input(repo, unit, src, listed_inputs(repo, unit, fn), fn)
     entry = {"mutant": f"{unit}/{ident}", "operator": op, "idea": desc}
     if inp is None:
         entry["verdict"] = ("unknown: Verus could not decide some candidates" if doubt
@@ -223,23 +272,96 @@ def make(repo, unit, out_dir, ident, op, desc, src, arm):
 TYPES = {}
 
 
+SEQUENCE_OPERATORS = """
+    off-by-one     s.len() - n            ->  s.len() - (n + 1), and s.len() - (n - 1) when n > 1
+    length-test    s.len() == n           ->  s.len() == n + 1; not n == 0 in a recursive
+                                              function, where the empty sequence would reach
+                                              the recursive call and the mutant would not compile
+    first-not-last s[s.len() - 1]         ->  s[0]
+    negate-eq      a == b                 ->  a != b
+    skip-check     a line `a == b`        ->  `true`: the check is skipped
+    skip-rest      a line `&& rest`       ->  deleted: the rest of the conjunction is skipped
+    flip-base      a line `true`/`false`  ->  the other value
+    start-value    Seq::<u8>::empty()     ->  seq![0u8]
+    skip-hash      hash(x)                ->  x.prev: the entry's own link, not its hash
+    field-ignored  Struct { f: f, ...     ->  f: Seq::empty()
+    no-append      s.push(x)              ->  s: nothing is appended
+    drop-history   s.push(x)              ->  seq![x]: the earlier entries are lost
+    front-not-back s.drop_last()          ->  s.drop_first()
+"""
+SEQUENCE_OPS = {"off-by-one", "length-test", "first-not-last", "negate-eq", "skip-check", "skip-rest", "flip-base",
+                "start-value", "skip-hash", "field-ignored", "no-append", "drop-history", "front-not-back"}
+
+
+def sequence_sites(fn):
+    """Yield (operator, start, end, replacement, description) for specs over sequences. See SEQUENCE_OPERATORS."""
+    body = fn.index("{", rust_shapes.spec_fn(fn, r"\w+")["body_start"])
+    for m in re.finditer(r"(\w+)\.len\(\) - (\d+)", fn):
+        n = int(m.group(2))
+        yield "off-by-one", m.start(), m.end(), f"{m.group(1)}.len() - {n + 1}", f"index {m.group(1)}.len() - {n + 1}, not - {n}"
+        if n > 1:
+            yield "off-by-one", m.start(), m.end(), f"{m.group(1)}.len() - {n - 1}", f"index {m.group(1)}.len() - {n - 1}, not - {n}"
+    recursive = rust_shapes.CLAUSE.search(fn[:body]) is not None and "decreases" in fn[:body]
+    for m in re.finditer(r"(\w+)\.len\(\) == (\d+)", fn):
+        n = int(m.group(2))
+        if n == 0 and recursive:
+            continue  # the empty sequence would reach the recursive call, and Verus cannot prove termination
+        yield "length-test", m.start(), m.end(), f"{m.group(1)}.len() == {n + 1}", f"test length {n + 1}, not {n}"
+    for m in re.finditer(r"(\w+)\[\1\.len\(\) - 1\]", fn):
+        yield "first-not-last", m.start(), m.end(), f"{m.group(1)}[0]", "read the first entry, not the last"
+    for m in re.finditer(r" == ", fn):
+        if m.start() > body and not re.search(r"\.len\(\)$", fn[:m.start()]):
+            yield "negate-eq", m.start(), m.end(), " != ", f"negate the comparison of line {fn[:m.start()].count(chr(10)) + 1}"
+    for m in re.finditer(r"^([ \t]+)(\S[^\n]* == [^\n]*?)$", fn, re.M):
+        if m.start() > body and not m.group(2).startswith(("if ", "} else", "&&", "||")):
+            yield "skip-check", m.start(2), m.end(2), "true", f"skip the check of line {fn[:m.start()].count(chr(10)) + 1}"
+    for m in re.finditer(r"\n[ \t]+&& [^\n]*", fn):
+        what = "the check of the earlier entries" if re.search(r"\bmutant_\w+\(", m.group(0)) else f"`{m.group(0).strip()}`"
+        yield "skip-rest", m.start(), m.end(), "", f"skip {what}"
+    for m in re.finditer(r"^([ \t]+)(true|false)$", fn, re.M):
+        other = "false" if m.group(2) == "true" else "true"
+        yield "flip-base", m.start(2), m.end(2), other, f"{other} not {m.group(2)} at line {fn[:m.start()].count(chr(10)) + 1}"
+    for m in re.finditer(r"Seq::<u8>::empty\(\)", fn):
+        yield "start-value", m.start(), m.end(), "seq![0u8]", f"start value 0 not empty at line {fn[:m.start()].count(chr(10)) + 1}"
+    for m in re.finditer(r"\bhash\((\w+\[[^\]]*\])\)", fn):
+        yield "skip-hash", m.start(), m.end(), f"{m.group(1)}.prev", "link to the previous entry's own link, not its hash"
+    for m in re.finditer(r"\b(\w+): \1\b", fn):
+        yield "field-ignored", m.start(), m.end(), f"{m.group(1)}: Seq::empty()", f"ignore the field {m.group(1)} at line {fn[:m.start()].count(chr(10)) + 1}"
+    for m in re.finditer(r"\b(\w+)\.push\(", fn):
+        end = rust_shapes.closing(fn, m.end() - 1)
+        arg = fn[m.end():end - 1]
+        yield "no-append", m.start(), end, m.group(1), f"do not append at line {fn[:m.start()].count(chr(10)) + 1}"
+        yield "drop-history", m.start(), end, f"seq![{arg}]", f"keep only the new entry at line {fn[:m.start()].count(chr(10)) + 1}"
+    for m in re.finditer(r"\.drop_last\(\)", fn):
+        yield "front-not-back", m.start(), m.end(), ".drop_first()", "recurse on the chain without its first entry"
+
+
+def as_mutant(spec, name):
+    """The text of spec function `name`, renamed to its mutant, with recursive calls renamed too."""
+    s, e = fn_span(spec, name)
+    return s, re.sub(rf"\b{re.escape(name)}\b", rust_shapes.mutant_of(name), spec[s:e])
+
+
 def mechanical_mutants(spec):
-    """{name: (operator, description, mutant source, arm)} for every one-site change of spec_step."""
+    """{name: (operator, description, mutant source, arm, function)} for every one-site change of each
+    function under mutation."""
+    action = re.search(r"pub enum Action\s*\{(.*?)\n\}", spec, re.S)
     TYPES.update(states=enum_variants(spec, "OpState"), events=enum_variants(spec, "Event"),
                  routes=enum_variants(spec, "RouteTarget"), facts=struct_fields(spec, "Facts"),
-                 struct_actions=[v for v in re.findall(r"^\s*(\w+)\s*\{", re.search(
-                     r"pub enum Action\s*\{(.*?)\n\}", spec, re.S).group(1), re.M)])
-    s, e = step_body(spec)
-    fn = spec[s:e].replace("fn spec_step", "fn mutant_step", 1)
+                 struct_actions=re.findall(r"^\s*(\w+)\s*\{", action.group(1), re.M) if action else [])
+    functions = rust_shapes.spec_functions(spec)
     work = {}
-    for op, i, j, repl, desc in sites(fn, TYPES):
-        arm = arm_at(fn, i)
-        name = base = mutant_name(op, desc, arm)
-        k = 2
-        while name in work:
-            name, k = f"{base}_{k}", k + 1
-        line = spec[:s].count("\n") + fn[:i].count("\n") + 1
-        work[name] = (op, f"{desc} (spec.rs line {line})", fn[:i] + repl + fn[j:] + "\n", arm)
+    for target in functions:
+        s, fn = as_mutant(spec, target)
+        found = list(sites(fn, TYPES)) if TYPES["states"] else list(sequence_sites(fn))
+        for op, i, j, repl, desc in found:
+            arm = arm_at(fn, i)
+            name = base = mutant_name(op, desc, arm) + (f"_in_{target[5:]}" if len(functions) > 1 else "")
+            k = 2
+            while name in work:
+                name, k = f"{base}_{k}", k + 1
+            line = spec[:s].count("\n") + fn[:i].count("\n") + 1
+            work[name] = (op, f"{desc} (spec.rs line {line})", fn[:i] + repl + fn[j:] + "\n", arm, target)
     return work
 
 
@@ -256,7 +378,7 @@ def main():
     spec = (repo / "core" / "src" / a.unit / "spec.rs").read_text()
     work = mechanical_mutants(spec)
     if a.list:
-        for name, (op, desc, _, _) in work.items():
+        for name, (op, desc, *_) in work.items():
             print(f"{name}  ({desc})")
         return 0
     chosen = list(work.items())

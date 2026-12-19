@@ -1,0 +1,20 @@
+# Extra candidate inputs for the mechanical spec mutants of unit 2 (scripts/mutate_spec.py).
+# The golden cases of spec.rs give the first candidates; these add chains of one to three
+# entries, valid and broken, so that a mutant that changes only a longer chain differs on
+# one of them. A weak list cannot hide a mutant: a mutant with no differing candidate fails
+# the run until complete.rs proves it equivalent.
+
+[spec_append]
+inputs = [
+    "(|e: Entry| example_hash(e), seq![Entry { content: seq![1u8], prev: Seq::<u8>::empty() }], seq![2u8])",
+    "(|e: Entry| example_hash(e), seq![Entry { content: seq![1u8], prev: Seq::<u8>::empty() }, Entry { content: seq![2u8], prev: seq![14u8, 145u8] }, Entry { content: seq![3u8], prev: seq![243u8, 175u8] }], seq![4u8])",
+]
+
+[spec_verify]
+inputs = [
+    "(|e: Entry| example_hash(e), seq![Entry { content: seq![1u8], prev: Seq::<u8>::empty() }])",
+    "(|e: Entry| example_hash(e), seq![Entry { content: seq![1u8], prev: Seq::<u8>::empty() }, Entry { content: seq![2u8], prev: seq![14u8, 145u8] }, Entry { content: seq![3u8], prev: seq![243u8, 175u8] }])",
+    "(|e: Entry| example_hash(e), seq![Entry { content: seq![1u8], prev: seq![0u8] }, Entry { content: seq![2u8], prev: example_hash(Entry { content: seq![1u8], prev: seq![0u8] }) }])",
+    "(|e: Entry| example_hash(e), seq![Entry { content: seq![1u8], prev: Seq::<u8>::empty() }, Entry { content: seq![9u8], prev: seq![14u8, 145u8] }, Entry { content: seq![3u8], prev: example_hash(Entry { content: seq![9u8], prev: seq![14u8, 145u8] }) }])",
+    "(|e: Entry| example_hash(e), seq![Entry { content: seq![1u8], prev: Seq::<u8>::empty() }, Entry { content: seq![2u8], prev: seq![14u8, 146u8] }, Entry { content: seq![3u8], prev: example_hash(Entry { content: seq![2u8], prev: seq![14u8, 146u8] }) }])",
+]

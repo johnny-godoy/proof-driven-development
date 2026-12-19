@@ -15,7 +15,7 @@ proposal can change. Each entry of trusted.toml looks like this:
     proposal = "proposals/NNNN-title.md"
 
 A spec or red team mutant counts only if it is a file with a `pdd-mutant:`
-header naming it and a `mutant_step` function; a patch counts only if it has a
+header naming it and a `mutant_<name>` function; a patch counts only if it has a
 `pdd-mutant:` header. Each name counts once. The floor is a minimum: more
 mutants pass.
 
@@ -31,7 +31,7 @@ from pathlib import Path
 from lib import files_at, header, read
 
 EQUIVALENT = re.compile(r"proof\s+fn\s+(\w+)_is_equivalent\s*\(")
-MUTANT_FN = re.compile(r"\bfn\s+mutant_step\s*\(")
+MUTANT_FN = re.compile(r"\bfn\s+mutant_\w+\s*\(")
 FIELDS = ("spec", "red_team", "code")
 
 

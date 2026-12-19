@@ -39,6 +39,18 @@ jobs:
       - name: Generate the code mutants for the stage 0 mutant gates
         run: python3 scripts/mutate_code.py core/src/machine/step.rs
 
+      - name: "Receipts: statements are complete and wired, and append and verify ensure each one"
+        run: >-
+          python3 scripts/check_statements.py --unit receipts
+          --implementation core/src/receipts/chain.rs append
+          --implementation core/src/receipts/chain.rs verify
+
+      - name: "Receipts: judge every spec mutant (fails unless each is killed or proven equivalent)"
+        run: python3 scripts/run_mutants.py --unit receipts
+
+      - name: "Receipts: generate the code mutants for the stage 0 mutant gates"
+        run: python3 scripts/mutate_code.py core/src/receipts/chain.rs --unit receipts
+
       - name: Gates on this change
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
