@@ -55,8 +55,10 @@ def proven_equivalents(repo, unit, work):
             continue
         target = work[name][4]
         start, end = mutate_spec.fn_span(text, f"mutant_{name}")
-        copy = re.sub(rf"\bmutant_{name}\b", target, text[start:end])
-        generated = re.sub(rf"\b{rust_shapes.mutant_of(target)}\b", target, work[name][2])
+        # The copy is renamed to the generated mutant's name, so a recursive call in the copy must call the copy
+        # itself, exactly as the generated mutant calls itself.
+        copy = re.sub(rf"\bmutant_{name}\b", rust_shapes.mutant_of(target), text[start:end])
+        generated = work[name][2]
         if norm(copy) != norm(generated):
             findings.append(f"complete.rs: the copy of {name} no longer matches the generated mutant")
             continue

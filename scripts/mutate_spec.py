@@ -353,8 +353,7 @@ def mechanical_mutants(spec):
     work = {}
     for target in functions:
         s, fn = as_mutant(spec, target)
-        found = list(sites(fn, TYPES)) if TYPES["states"] else []
-        found += list(sequence_sites(fn))
+        found = list(sites(fn, TYPES)) if TYPES["states"] else list(sequence_sites(fn))
         for op, i, j, repl, desc in found:
             arm = arm_at(fn, i)
             name = base = mutant_name(op, desc, arm) + (f"_in_{target[5:]}" if len(functions) > 1 else "")

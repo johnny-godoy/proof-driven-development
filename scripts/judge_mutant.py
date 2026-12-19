@@ -127,9 +127,20 @@ def keep_one_unit(work, unit):
     lib.write_text(text)
     wiring = src / "statements.rs"
     if wiring.exists():
-        blocks = re.split(r"\n(?=#\[path)", wiring.read_text())
-        kept = [b for b in blocks if not b.startswith("#[path") or f"/statements/{unit}/" in b.splitlines()[0]]
-        wiring.write_text("\n".join(kept))
+        # Keep the wiring lines of this unit only, and every other line (the prelude and the verus! block).
+        lines = wiring.read_text().splitlines(keepends=True)
+        kept, k = [], 0
+        while k < len(lines):
+            m = re.match(r'#\[path = "\.\./\.\./statements/([^/]+)/', lines[k])
+            if m:
+                block = lines[k:k + 3]  # #[path], pub mod, pub use
+                if m.group(1) == unit:
+                    kept += block
+                k += 3
+                continue
+            kept.append(lines[k])
+            k += 1
+        wiring.write_text("".join(kept))
 
 
 def run_probe(repo, unit, mutant_src, probe):

@@ -134,7 +134,7 @@ def sequence_sites(text):
     for m in re.finditer(r"\b(if|while) ([^{\n]*?) (==|!=) ", text):
         other = "!=" if m.group(3) == "==" else "=="
         start = m.start(3)
-        if not re.search(r"\.len\(\)$", m.group(2)):
+        if not (re.search(r"\.len\(\)$", m.group(2)) and text[m.end():m.end() + 1] == "0"):
             found.append(("negate-test", start, start + 2, other))
     for m in re.finditer(r"let mut (\w+): usize = (\d+);", text):
         n = int(m.group(2))

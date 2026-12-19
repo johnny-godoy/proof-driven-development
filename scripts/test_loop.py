@@ -8,6 +8,7 @@ gives the expected answer. The judge controls run the pinned Verus, so this
 takes about a minute.
 """
 
+import re
 import shutil
 import sys
 import tempfile
@@ -206,6 +207,73 @@ def second_function_controls(tmp):
     return failures
 
 
+def two_unit_controls():
+    """Controls on the real tree, which has two units: the parts of the scripts that only a second unit reaches."""
+    import mutate_code
+    import mutate_spec
+    import rust_shapes
+    import run_mutants
+    failures = 0
+
+    def report(ok, label, got=""):
+        nonlocal failures
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'}  two units: {label}" + ("" if ok else f": {got}"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for unit in ("machine", "receipts"):
+            work = Path(tmp) / unit
+            shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns(".git", "__pycache__", "mutants"))
+            judge_mutant.keep_one_unit(work, unit)
+            wiring = (work / "core/src/statements.rs").read_text()
+            others = [u for u in ("machine", "receipts") if u != unit]
+            report(f"/statements/{unit}/" in wiring and not any(f"/statements/{o}/" in wiring for o in others)
+                   and wiring.rstrip().endswith("} // verus!"), f"keep_one_unit({unit}) keeps only its wiring", wiring[-200:])
+            status, _ = run_verus(work)
+            report(status == "pass", f"keep_one_unit({unit}) leaves a crate that verifies", status)
+    spec = (ROOT / "core/src/receipts/spec.rs").read_text()
+    inputs = mutate_spec.listed_inputs(ROOT, "receipts", "spec_verify")
+    report(len(inputs) >= 9 and all(not x.rstrip(")").rstrip().endswith(",") for x in inputs)
+           and any("example_hash(Entry" in x for x in inputs),
+           "candidate inputs come from the golden cases and candidates.toml, without trailing commas", inputs[:2])
+    work = mutate_spec.mechanical_mutants(spec)
+    report(work and all(n.endswith(("_in_append", "_in_verify")) or "_in_append_" in n or "_in_verify_" in n for n in work)
+           and all(v[0] in mutate_spec.SEQUENCE_OPS for v in work.values()),
+           "receipts gets only sequence operators, named by function", list(work)[:3])
+    machine = mutate_spec.mechanical_mutants((ROOT / "core/src/machine/spec.rs").read_text())
+    report(not any(v[0] in mutate_spec.SEQUENCE_OPS for v in machine.values()), "unit 1 gets no sequence operators")
+    proven, findings = run_mutants.proven_equivalents(ROOT, "receipts", work)
+    report("keep_only_the_new_entry_at_line_3_in_append" in proven and not findings,
+           "the proven equivalent of unit 2 matches its copy", findings)
+    with tempfile.TemporaryDirectory() as tmp:
+        complete = Path(tmp) / "core/src/receipts/complete.rs"
+        complete.parent.mkdir(parents=True)
+        text = (ROOT / "core/src/receipts/complete.rs").read_text()
+        stale = text.replace("seq![Entry { content: content, prev: Seq::<u8>::empty() }]",
+                             "seq![Entry { content: content, prev: seq![0u8] }]", 1)
+        complete.write_text(stale)
+        proven, _ = run_mutants.proven_equivalents(Path(tmp), "receipts", work)
+        report(not proven, "a stale copy of the unit 2 equivalent is refused", proven)
+        name = "skip_the_check_of_the_earlier_entries_in_verify"
+        copy = work[name][2].replace("fn mutant_verify", f"fn mutant_{name}", 1).replace(
+            "mutant_verify(hash, chain.drop_last())", "spec_verify(hash, chain.drop_last())")
+        if "spec_verify(hash" not in copy:  # this mutant drops the recursive call; use one that keeps it
+            name = "negate_the_comparison_of_line_9_in_verify"
+            copy = work[name][2].replace("fn mutant_verify", f"fn mutant_{name}", 1).replace(
+                "mutant_verify(hash, chain.drop_last())", "spec_verify(hash, chain.drop_last())")
+        complete.write_text(copy + f"proof fn {name}_is_equivalent() {{}}\n")
+        proven, _ = run_mutants.proven_equivalents(Path(tmp), "receipts", work)
+        report(name not in proven, "a copy whose recursion calls the spec, not itself, is refused", proven)
+    chain = (ROOT / "core/src/receipts/chain.rs").read_text()
+    blocks = [(m.start(), rust_shapes.closing(chain, m.end() - 1)) for m in re.finditer(r"\bproof\s*\{", chain)]
+    sites = list(mutate_code.sequence_sites(chain))
+    report(sites and not any(a <= i < b for _, i, _, _ in sites for a, b in blocks),
+           "no code mutant lands inside a proof block", len(sites))
+    report(rust_shapes.split_top("a < b, Map<K, V>, x >= 2") == ["a < b", "Map<K, V>", "x >= 2"],
+           "a comparison in an input does not break the split")
+    return failures
+
+
 def equivalence_controls():
     """run_mutants.py accepts a proven equivalent only if complete.rs holds a matching copy."""
     import mutate_spec
@@ -276,6 +344,7 @@ def main():
             failures += not ok
             print(f"{'ok  ' if ok else 'FAIL'}  judge: refuse {name}" + ("" if ok else f": {got}"))
         failures += second_function_controls(tmp)
+        failures += two_unit_controls()
         failures += equivalence_controls()
     print("all controls behave as expected" if not failures else f"{failures} controls failed")
     return 1 if failures else 0

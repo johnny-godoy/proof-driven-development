@@ -31,16 +31,24 @@ def closing(text, i):
 
 
 def split_top(text):
-    """Split on commas outside (), [], {} and <>; `->` is not a bracket. Refuse unbalanced text."""
-    parts, depth, cur = [], 0, ""
+    """Split on commas outside (), [], {} and the <> of a generic type. Refuse unbalanced text.
+
+    A `<` opens a generic only right after a name (`Seq<`, `Seq::<`); `->`, `<=`, `>=` and a comparison
+    written with spaces (`a < b`) are not brackets.
+    """
+    parts, depth, angles, cur = [], 0, 0, ""
     for k, ch in enumerate(text):
-        if ch in OPEN or ch == "<":
+        if ch in OPEN:
             depth += 1
-        elif ch in CLOSE or (ch == ">" and text[k - 1:k] != "-"):
+        elif ch in CLOSE:
             depth -= 1
             if depth < 0:
                 raise ValueError("unbalanced brackets")
-        if ch == "," and depth == 0:
+        elif ch == "<" and re.match(r"[\w:]", text[k - 1:k] or " ") and text[k + 1:k + 2] not in ("=", " ", "<"):
+            angles += 1
+        elif ch == ">" and angles > 0 and text[k - 1:k] not in ("-", " ", "=") and text[k + 1:k + 2] != "=":
+            angles -= 1
+        if ch == "," and depth == 0 and angles == 0:
             parts.append(cur)
             cur = ""
         else:
