@@ -271,6 +271,27 @@ def two_unit_controls():
            "no code mutant lands inside a proof block", len(sites))
     report(rust_shapes.split_top("a < b, Map<K, V>, x >= 2") == ["a < b", "Map<K, V>", "x >= 2"],
            "a comparison in an input does not break the split")
+    snippet = """pub open spec fn mutant_walk(xs: Seq<u8>, ys: Seq<u8>) -> Verdict
+    decreases xs.len(),
+{
+    if xs.len() == 0 {
+        Verdict::Pass
+    } else if xs[0] != ys[0] {
+        Verdict::Fail
+    } else {
+        mutant_walk(xs.drop_first(), ys.drop_first())
+    }
+}
+"""
+    found = list(mutate_spec.sequence_sites(snippet, {"Verdict": ["Pass", "Fail"]}))
+    ops = [(op, snippet[i:j], repl) for op, i, j, repl, _ in found]
+    report(("never-branch", "xs.len() == 0", "false") not in ops and ("always-branch", "xs.len() == 0", "true") in ops,
+           "a test `s.len() == 0` that guards an index is never made false", ops)
+    report(("other-variant", "Verdict::Pass", "Verdict::Fail") in ops and ("negate-ne", " != ", " == ") in ops
+           and ("never-branch", "xs[0] != ys[0]", "false") in ops,
+           "enum variants swap, inequalities negate, other branches are skipped", ops)
+    report(("no-advance", "ys.drop_first()", "ys") in ops and ("no-advance", "xs.drop_first()", "xs") not in ops,
+           "a recursive call keeps advancing its decreasing measure", ops)
     return failures
 
 
