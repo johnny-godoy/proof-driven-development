@@ -115,11 +115,29 @@ def module_text(unit, mutant_src, probe):
     )
 
 
+def keep_one_unit(work, unit):
+    """Drop the other units from a copy of the crate: a judgment is about one unit and its statements only."""
+    src = work / "core" / "src"
+    lib = src / "lib.rs"
+    text = lib.read_text()
+    for other in src.iterdir():
+        if other.is_dir() and other.name != unit:
+            shutil.rmtree(other)
+            text = re.sub(rf"^\s*pub mod {re.escape(other.name)};\n", "", text, flags=re.M)
+    lib.write_text(text)
+    wiring = src / "statements.rs"
+    if wiring.exists():
+        blocks = re.split(r"\n(?=#\[path)", wiring.read_text())
+        kept = [b for b in blocks if not b.startswith("#[path") or f"/statements/{unit}/" in b.splitlines()[0]]
+        wiring.write_text("\n".join(kept))
+
+
 def run_probe(repo, unit, mutant_src, probe):
-    """Verify the repository plus a judge module. Returns run_verus's status."""
+    """Verify the unit plus a judge module. Returns run_verus's status."""
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "tree"
-        shutil.copytree(repo, work, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        shutil.copytree(repo, work, ignore=shutil.ignore_patterns(".git", "__pycache__", "mutants"))
+        keep_one_unit(work, unit)
         mod = work / "core" / "src" / unit / "mod.rs"
         (mod.parent / "judge.rs").write_text(module_text(unit, mutant_src, probe))
         mod.write_text(mod.read_text() + "\npub mod judge;\n")
