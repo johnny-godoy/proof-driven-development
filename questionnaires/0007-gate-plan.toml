@@ -1,0 +1,144 @@
+# Questionnaire 0007: what the spec of the gate plan leaves open.
+# The source of questionnaires/0007-gate-plan.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0007-gate-plan.toml
+# House style (CLAUDE.md): each question has a plain title, an example, and "Yes" as the recommended answer.
+
+id = "0007"
+title = "Questionnaire 0007"
+subtitle = "The gate plan: the choices the method leaves open"
+method_commit = "f0cddff61fa0960351b840cf38e5a6e3c682df2e"
+source = "proposals/0007-gate-plan.md, core/src/gate_plan/spec.rs"
+intro = "Unit 3 decides which gates run for each kind of operation and in what order, turns their results into the one pass or fail that the driver reads, finds a broken gate, and looks up the retry budget of a kind. The method says what these are for, but not some of the details. The spec writer chose the simplest reading for each one and marked it as open; the kill writer added one more. Every question recommends \"Yes\". A question you do not answer takes the recommended answer. One recommended answer (an empty plan fails) differs from what the spec does now: if you accept it, the spec and the two statements about the verdict change in a follow-up."
+
+[[section]]
+id = "plan"
+title = "Which gates run, and in what order"
+
+[[section]]
+id = "verdict"
+title = "How the results become pass or fail"
+
+[[section]]
+id = "broken"
+title = "When a gate is broken"
+
+[[section]]
+id = "budget"
+title = "The retry budget"
+
+[[question]]
+id = "tie-by-name"
+section = "plan"
+title = "Two gates with the same cost rank run in the byte order of their names"
+question = "The method orders the gates of a kind by cost rank, but does not say what happens when two gates have the same cost rank. Should they run in the byte order of their names?"
+example = "The gates \"lint\" and \"format\" both have cost rank 10. \"format\" runs first, because \"f\" comes before \"l\". A name that is the start of another name comes first: \"test\" runs before \"test-slow\"."
+default = "Yes. A tie in cost rank runs in the byte order of the names."
+alternatives = ["No. A tie runs in the order the gate files are read.", "No. Two gates of one kind must not have the same cost rank; the driver stops."]
+
+[[question]]
+id = "same-name-stops"
+section = "plan"
+title = "Two gates of a kind with the same name stop the driver"
+question = "Should the verified core give no plan when two gates of the kind have the same name, so that the driver stops before any agent starts, as it does for a gate file that fails its schema?"
+example = "Two gate files are both named \"axiom-audit\" and both run for proofs. The core gives no plan for proofs, and the driver stops. Without this rule, the statements could not tell the two apart: a wrong plan that ran one of them twice and the other not at all met every statement. A gate named \"axiom-audit\" for proofs and another named \"axiom-audit\" only for code give a plan, because each kind has one."
+default = "Yes. Two gates of a kind with the same name give no plan, and the driver stops."
+alternatives = ["No. The schema check of the gate files rejects two files with the same name, and the core assumes that it did."]
+
+[[question]]
+id = "kind-named-twice-once"
+section = "plan"
+title = "A gate that names a kind twice is in its plan once"
+question = "Should a gate whose kinds list names the same kind twice be in that kind's plan once?"
+example = "A gate file says kinds = [\"proof\", \"proof\"]. The plan for proofs holds it once, so it runs once."
+default = "Yes. It is in the plan once."
+alternatives = ["No. The schema check rejects a kinds list with a repeated kind."]
+
+[[question]]
+id = "when-later"
+section = "plan"
+title = "The `when` field of a gate does not filter the plan in this unit"
+question = "A gate file has a `when` field, for example every-commit. Should this unit leave it out, so that the plan of a kind holds every gate of that kind, and a later unit decide what `when` filters?"
+example = "A slow gate says when = \"nightly\". In this unit it is in the plan for its kind like any other gate. The unit that schedules runs decides later whether it runs on every commit."
+default = "Yes. This unit ignores `when`; a later unit decides."
+alternatives = ["No. Add `when` to this unit now."]
+
+[[question]]
+id = "plan-lists-every-gate"
+section = "plan"
+title = "The plan lists every gate of the kind; one fail already gives fail"
+question = "Should the plan list every gate of the kind, and leave to the driver whether it runs the later gates after a fail? The verdict is the same either way, because one fail already gives fail."
+example = "The plan for code is format, build, tests. The build fails. The verdict is fail whether or not the driver still runs the tests; running them only adds their failures to the report."
+default = "Yes. The plan lists every gate, and the verdict does not depend on whether the later gates ran."
+alternatives = ["No. The plan stops at the first fail, and the later gates must not run."]
+
+[[question]]
+id = "empty-plan-fails"
+section = "verdict"
+title = "A kind with no gate fails"
+question = "If no gate runs for a kind, nothing checks the work. Should the verdict for an empty plan be fail? The spec now gives pass, because every gate of an empty plan passed. Yes changes the spec and the two statements about the verdict."
+example = "pdd.toml names a kind \"docs\", but no gate file lists \"docs\" in its kinds. With Yes, every docs operation fails at its gates until a gate for docs exists. With the spec as it is now, every docs operation passes unchecked."
+default = "Yes. An empty plan gives fail."
+alternatives = ["No. An empty plan gives pass, and the schema check of pdd.toml requires at least one gate for each kind."]
+
+[[question]]
+id = "unknown-fails"
+section = "verdict"
+title = "An unknown result gives fail"
+question = "A verifier can answer pass, fail or unknown, but the driver reads only pass or fail. Should an unknown result give fail?"
+example = "The prover runs out of time on one proof and answers unknown. The verdict is fail, and the retry budget pays for the next try."
+default = "Yes. Unknown gives fail."
+alternatives = ["No. Unknown makes the driver ask the human."]
+
+[[question]]
+id = "missing-run-fails"
+section = "verdict"
+title = "A gate with no result, or with the result of another gate in its place, gives fail"
+question = "The driver hands the core one run for each gate of the plan, in plan order. Should a missing run, or a run at a gate's place that names another gate, give fail, and runs after the last gate of the plan be ignored?"
+example = "The plan is format, build. The driver hands over only the run of format: the verdict is fail. It hands over build, format in the wrong order: the verdict is fail. It hands over format, build, tests: tests is not in the plan, so its run is ignored."
+default = "Yes. A missing or misplaced result fails; extra runs are ignored."
+alternatives = ["No. Extra runs also give fail."]
+
+[[question]]
+id = "controls-travel-with-the-run"
+section = "verdict"
+title = "The self-test results of a gate come with its run"
+question = "A broken gate makes the verdict fail, so the verdict needs the results of each gate's negative controls. Should the driver hand them over with the gate's run, one result per control, in the order of the gate file's negative_controls list?"
+example = "The gate axiom-audit has the controls uses-sorry and custom-axiom. Its run carries its own result and the two control results, in that order."
+default = "Yes. Each run carries its control results, in the order of the gate file."
+alternatives = ["No. The driver runs the self-test separately, and the verdict reads its result from elsewhere."]
+
+[[question]]
+id = "unknown-control-means-broken"
+section = "broken"
+title = "A negative control that gives unknown leaves the gate broken"
+question = "A gate must reject each of its negative controls. Should a control that gives unknown, not fail, count as not rejected, so that the gate is broken?"
+example = "The control custom-axiom makes the axiom audit time out, so the gate answers unknown. The gate has not shown that it rejects the control, so it is broken, and every verdict it is part of fails."
+default = "Yes. Only fail is a rejection; unknown leaves the gate broken."
+alternatives = ["No. Unknown counts as a rejection."]
+
+[[question]]
+id = "missing-control-means-broken"
+section = "broken"
+title = "A negative control with no result leaves the gate broken"
+question = "Should a gate be broken when the number of control results differs from the number of its controls?"
+example = "The gate has two controls, but the driver hands over one result. The second control was not shown to be rejected, so the gate is broken."
+default = "Yes. A missing or extra control result leaves the gate broken."
+alternatives = ["No. Only the results that are there are read."]
+
+[[question]]
+id = "unnamed-kind-stops"
+section = "budget"
+title = "A kind that the retry table does not name has no budget, and the driver stops"
+question = "Should a kind that [budgets.retries] does not name have no budget, so that the driver stops before any agent starts, as for a file that fails its schema?"
+example = "pdd.toml names budgets for code and proof, and an operation of kind docs comes in. The core gives no budget for docs, and the driver stops before it starts an agent."
+default = "Yes. No budget; the driver stops."
+alternatives = ["No. A kind with no line gets a default budget that I will give."]
+
+[[question]]
+id = "first-line-counts"
+section = "budget"
+title = "If the retry table names a kind twice, the first line counts"
+question = "TOML rejects a repeated key, so the parser never hands the core a table that names a kind twice. Should the core still take the first line, if it ever gets one?"
+example = "A bug in the reader hands over proof = 5, then proof = 2. The budget for proofs is 5."
+default = "Yes. The first line counts."
+alternatives = ["No. The core rejects such a table."]
