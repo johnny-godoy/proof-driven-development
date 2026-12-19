@@ -1,8 +1,9 @@
-// pdd-status: reopened
+// pdd-status: frozen
+// pdd-sha256: 26de8839207150a70a50a1a534130f16fc25c9c34a1c604718c88eada7f11d99
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: source/proposal-0005-excerpt.md: "The check accepts a chain exactly when every entry names the hash of the entry before it, and the first names the fixed start value"
-// pdd-claim: The check accepts a non-empty chain whose first entry names the start value and whose every later entry names the hash of the entry just before it (depends on the open choice: the start value is the empty sequence).
+// pdd-source: docs/method.md, "Receipts and reproducibility": "Append each receipt to `events.jsonl` with the hash of the previous entry, so a rewrite of history breaks the chain."; proposals/0005-receipt-hash-chain.md, "What is proved": "The check accepts a chain exactly when every entry names the hash of the entry before it, and the first names the fixed start value"; decisions/0006-receipt-chain.md: "The first entry names an empty value as its previous hash"
+// pdd-claim: The check accepts a non-empty chain whose first entry names the start value, the empty sequence (decision 0006), and whose every later entry names the hash of the entry just before it.
 use vstd::prelude::*;
 use crate::receipts::spec::*;
 

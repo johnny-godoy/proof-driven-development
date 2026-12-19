@@ -1,7 +1,8 @@
-// pdd-status: reopened
+// pdd-status: frozen
+// pdd-sha256: 992c2d62cc01eb20d48d6929ee4150d32b2e78c32c009d9fd459ace2124d6a57
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: source/method-excerpt.md, line 578: "Append each receipt to `events.jsonl` with the hash of the previous entry, so a rewrite of history breaks the chain."
+// pdd-source: docs/method.md, "Receipts and reproducibility": "Append each receipt to `events.jsonl` with the hash of the previous entry, so a rewrite of history breaks the chain."
 // pdd-claim: When the check accepts a chain, every entry after the first names the hash of the entry just before it.
 use vstd::prelude::*;
 use crate::receipts::spec::*;

@@ -1,7 +1,8 @@
-// pdd-status: reopened
+// pdd-status: frozen
+// pdd-sha256: cf927f630e1f56225bd3abd6bd96dca254d2c10f0d67a342249d674b269191f6
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: source/proposal-0005-excerpt.md: "Appending an entry gives a chain that verifies, and changes nothing but the new last entry"
+// pdd-source: docs/method.md, "Receipts and reproducibility": "Append each receipt to `events.jsonl` with the hash of the previous entry, so a rewrite of history breaks the chain."; proposals/0005-receipt-hash-chain.md, "What is proved": "changes nothing but the new last entry"
 // pdd-claim: After an append, every entry of the old chain is unchanged at the same position.
 use vstd::prelude::*;
 use crate::receipts::spec::*;

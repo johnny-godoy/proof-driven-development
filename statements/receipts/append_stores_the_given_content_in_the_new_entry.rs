@@ -1,7 +1,8 @@
-// pdd-status: reopened
+// pdd-status: frozen
+// pdd-sha256: 3f759f85e5c945261b94ae140e88f547e4b3170f0cf136d45d575bbf5f9890fe
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: source/method-excerpt.md, line 578: "Append each receipt to `events.jsonl` with the hash of the previous entry, so a rewrite of history breaks the chain."
+// pdd-source: docs/method.md, "Receipts and reproducibility": "Append each receipt to `events.jsonl`"; decisions/0006-receipt-chain.md: "Appending takes only the new content, and computes the link itself"
 // pdd-claim: The last entry of the chain after an append holds exactly the content that was appended.
 use vstd::prelude::*;
 use crate::receipts::spec::*;
