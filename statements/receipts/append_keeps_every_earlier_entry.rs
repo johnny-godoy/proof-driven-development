@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: ee84ed349e0b84f9a9e54a954f88da18af19dbeb218f79b23d7cc307d5308411
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: source/proposal-0005-excerpt.md: "Appending an entry gives a chain that verifies, and changes nothing but the new last entry"

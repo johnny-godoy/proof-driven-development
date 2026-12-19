@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: bd604a4f220541b313658853ba5192d9c2e78f17afe753a8035648362e3160cd
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: source/proposal-0005-excerpt.md: "The check accepts a chain exactly when every entry names the hash of the entry before it, and the first names the fixed start value"
