@@ -14,7 +14,7 @@ Operators, each on one site of the file:
 
 For each mutant the script applies the change to a copy of the repository and
 runs the pinned Verus with --no-cheating, as stage 0's mutant gate does. A
-mutant that fails a statement's postcondition `<name>(op, ev, f, r)` is written as
+mutant that fails a statement's postcondition `<name>(...)` is written as
 mutants/<unit>/code/<name>.patch (gitignored), where <name> says what changed,
 with the header lines that the gate reads. A mutant that verifies is a
 survivor: the statements allow it. It is reported, not archived, because the
@@ -80,8 +80,16 @@ def sites(text, states, routes):
         yield "count", m.start(), m.end(), "op.blocks"
 
 
+def failed_statements(log):
+    """The statements whose postcondition Verus reports as failed: a statement name called in a quoted source line."""
+    quoted = "\n".join(line for line in log.splitlines() if re.match(r"^\s*\d*\s*\|", line))
+    return sorted(n for n in STATEMENTS if re.search(rf"\b{n}\s*\(", quoted))
+
+
 def enum_variants(spec, name):
     m = re.search(rf"pub enum {name}\s*\{{(.*?)\n\}}", spec, re.S)
+    if not m:
+        return []
     body = re.sub(r"//[^\n]*", "", m.group(1))
     return re.findall(r"^\s*(\w+)\s*(?:\{[^}]*\})?\s*,", body, re.M)
 
@@ -124,7 +132,7 @@ def main():
     determined = complete.exists() and re.search(r"proof\s+fn\s+statements_determine_spec\s*\(", complete.read_text())
     summary, used = [], set()
     for (op, line, old, new, mutated), (status, log) in zip(muts, statuses):
-        failed = sorted(set(re.findall(r"\b(\w+)\(op, ev, f, r\)", log)) & STATEMENTS)
+        failed = failed_statements(log)
         entry = {"operator": op, "line": line, "from": old, "to": new, "status": status, "failed": failed}
         if status == "verify-fail" and failed:
             name = base = slug(f"{op} {old} to {new} line {line}")
