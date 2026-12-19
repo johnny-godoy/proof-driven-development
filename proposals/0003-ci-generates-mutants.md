@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-18), as orchestrator |
 | Method | `docs/method.md` at `7836f0ca3d4d955d48b8042a19309c182eb93c96` |
@@ -46,6 +46,15 @@ file in `stage0/` changes. Raise `timeout-minutes` from 30 to 45. Measured on 4 
 judging the 135 spec mutants took about 14 minutes, generating the 82 code mutants (71 written as patches) under a minute, and all stage 0 gates
 with the mutant gate about 2 minutes.
 
+### The safeguard: a floor of mutants in `trusted.toml`
+
+The owner chose the first mitigation of "Security Implications" (2026-12-19). `trusted.toml` records, for each unit,
+the least number of spec, red team and code mutants a run must produce, and a new stage 0 gate,
+`stage0/gate_mutant_count.py` ("mutant-count"), fails when a run produces fewer. The first floor is the run of
+2026-12-18 on the state machine: 121 spec mutants (119 generated and 2 proven equivalent), 39 red team mutants and 80
+code patches. Ten controls in `stage0/controls/mutant-count/` show that the gate rejects too few mutants, an empty or
+duplicate mutant file and an incomplete entry, and accepts enough or more.
+
 ## Rationale
 
 - A judgment that says "killed" is itself a Verus proof that a statement rejects the mutant's output. Judging again
@@ -72,8 +81,10 @@ produce fewer mutants, and the gates would still pass. Stored files did not prev
 
 ## Open Issues
 
-1. Which mitigation of "Security Implications" to adopt, if any.
+1. Resolved: the owner chose a floor of mutants in `trusted.toml` (first mitigation).
 
 ## Change History
 
 - 2026-12-18: Draft.
+- 2026-12-19: Accepted by the owner in chat ("approve 0003 with the mutant count"), with the first mitigation.
+  Implemented by the agent.

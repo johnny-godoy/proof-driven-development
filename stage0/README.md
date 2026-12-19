@@ -3,7 +3,8 @@
 Stage 0 is the set of hand-written checks that gate this repository until the first release of pdd exists. It does not
 use pdd. The owner reviews all of it, so it is kept small: Python standard library only, one file per gate.
 
-Only the human changes this directory. An agent proposes a change in `proposals/` and stops.
+An agent changes this directory only after the owner accepts a proposal for the change, and the owner's merge of
+the pull request lands it (`CLAUDE.md`, trust boundaries).
 
 ## The gates
 
@@ -17,6 +18,7 @@ counts as a failure.
 | axioms | `gate_axioms.py` | In `core/` and `statements/`: `assume`, `admit`, `axiom fn`, `assume_specification`, `uninterp`, `unsafe`, `cfg`, `include!`, `macro_rules!`, every `verifier` attribute outside a short safe list (so `external_body`, `external`, `truncate` and `rlimit` too), and any code outside the one `verus! { }` block of a file. `trusted.toml` can allow one item at one place |
 | diff | `gate_diff.py` | Against the base revision, in `core/`: a removed fn, struct or enum; a changed fn signature or modifier; a changed `requires`, `recommends` or `decreases`; a removed or changed `ensures` clause; a changed spec fn body; a changed struct or enum. New `ensures` clauses and new items are allowed |
 | verify | `gate_verify.py` | A Verus version other than the pin. A `core/src/lib.rs` that does not verify with `--no-cheating`. A statement file that the core crate does not include |
+| mutant-count | `gate_mutant_count.py` | A unit with fewer spec, red team or code mutants than its `[[mutants]]` entry in `trusted.toml`. CI generates the mutants before the gates run (proposal 0003), so a weakened generator shows as fewer mutants |
 | mutants | `gate_mutants.py` | An archived mutant (`mutants/**/*.patch`) that verifies (a survivor), does not apply, fails to compile, changes files outside `core/`, or lacks its header |
 
 `selftest.py` runs every control in `controls/<gate>/<case>/` through its gate. A negative control (`reject`) must fail
@@ -42,7 +44,7 @@ CI (`.github/workflows/stage0.yml`) runs the self-test first, then the gates aga
 ## What stage 0 does not check
 
 - Who made a change. Stage 0 cannot tell a commit by the owner from a commit by an agent. Promotion to `frozen`, new
-  lines in `trusted.toml`, changes to `stage0/` and a deliberate contract change all need the owner. Branch protection
+  lines in `trusted.toml`, changes to `stage0/` and a deliberate contract change all need the owner's approval. Branch protection
   and CODEOWNERS on GitHub must enforce that. They are settings outside this repository.
 - That a rejected mutant was refuted. The mutant gate shows that no archived mutant verifies. A verification failure can
   come from a hard proof, not from a refutation at the distinguishing input.

@@ -1,5 +1,5 @@
 # pdd-method-commit: 7836f0ca3d4d955d48b8042a19309c182eb93c96
-# pdd-stale: false
+# pdd-stale: true
 # Context manifest of extraction B, as the agent reported it (self-reported, not checked).
 file read: /tmp/pdd-extract/B/method.md (Read tool, lines 1-1314, in four parts)
 command: wc -l /tmp/pdd-extract/B/method.md; grep -n '^#' /tmp/pdd-extract/B/method.md
