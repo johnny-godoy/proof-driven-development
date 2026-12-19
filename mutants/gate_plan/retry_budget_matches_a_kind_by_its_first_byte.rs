@@ -5,8 +5,10 @@
 pub open spec fn mutant_retry_budget(budgets: Seq<RetryBudget>, kind: Seq<u8>) -> Option<u32>
     decreases budgets.len(),
 {
-    if budgets.len() == 0 {
+    if two_lines_name_the_same_kind(budgets) {
         None
+    } else if budgets.len() == 0 {
+        Some(0)
     } else if budgets[0].kind.len() > 0 && kind.len() > 0 && budgets[0].kind[0] == kind[0] {
         Some(budgets[0].retries)
     } else {

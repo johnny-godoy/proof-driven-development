@@ -1,9 +1,9 @@
-// pdd-status: reopened
-// pdd-sha256: abc8d3dd5cca0c138d6b216b62a1205b18fc0f5ddd25b60353c9fce9a68ebbea
+// pdd-status: frozen
+// pdd-sha256: 23e134a723dc0fc9a22349fedbb1ee084ff4fbdfbf2af0959d6f08c175447d9e
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: proposals/0007-gate-plan.md, "The plan for a kind holds exactly the gates whose `kinds` name it, each once, ordered by `cost_rank`"
-// pdd-claim: When there is a plan, each gate of the input whose kinds name the kind is in it.
+// pdd-source: proposals/0007-gate-plan.md, "The plan for a kind holds exactly the gates whose `kinds` name it, each once, ordered by `cost_rank`" and decisions/0007-gate-plan.md, "The `when` field of a gate does not filter the plan in this unit: Yes. A later unit decides."
+// pdd-claim: When there is a plan, each gate of the input whose kinds name the kind is in it (decision 0007: the `when` field of a gate does not filter the plan in this unit).
 use vstd::prelude::*;
 use crate::gate_plan::spec::*;
 

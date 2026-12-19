@@ -1,9 +1,9 @@
-// pdd-status: reopened
-// pdd-sha256: a60042728eefaa229cb9f6b9dd082b9122f448ef9d430f2ba2e1eaa10670525c
+// pdd-status: frozen
+// pdd-sha256: c440ee1f04dbc2783a763c2f17c30ee8ccbb3dbd9c2428a86ec7233db795510e
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: proposals/0007-gate-plan.md, "The plan for a kind holds exactly the gates whose `kinds` name it, each once, ordered by `cost_rank`"
-// pdd-claim: When there is a plan, it has exactly as many gates as the input has gates whose kinds name the kind (depends on the open choice: a gate whose kinds name the kind twice counts once).
+// pdd-source: proposals/0007-gate-plan.md, "The plan for a kind holds exactly the gates whose `kinds` name it, each once, ordered by `cost_rank`" and decisions/0007-gate-plan.md, "A gate that names a kind twice is in its plan once: Yes."
+// pdd-claim: When there is a plan, it has exactly as many gates as the input has gates whose kinds name the kind (decision 0007: a gate whose kinds name the kind twice counts once).
 use vstd::prelude::*;
 use crate::gate_plan::spec::*;
 

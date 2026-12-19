@@ -12,16 +12,65 @@ verus! {
 
 // ---------------------------------------------------------------- The retry budget
 
-pub proof fn retry_budget_statements_determine_spec(budgets: Seq<RetryBudget>, kind: Seq<u8>, out: Option<u32>)
+/// The none statement holds of `out` exactly when `out` is none just when two lines name the same kind.
+proof fn none_statement_means_none_exactly_when_two_lines_name_the_same_kind(
+    budgets: Seq<RetryBudget>,
+    kind: Seq<u8>,
+    out: Option<u32>,
+)
+    ensures
+        retry_budget_is_none_exactly_when_two_lines_name_the_same_kind(budgets, kind, out) == ((out is None)
+            == two_lines_name_the_same_kind(budgets)),
+    decreases budgets.len(),
+{
+    if budgets.len() >= 2 && budgets[0].kind != budgets[1].kind {
+        none_statement_means_none_exactly_when_two_lines_name_the_same_kind(budgets.remove(1), kind, out);
+        none_statement_means_none_exactly_when_two_lines_name_the_same_kind(budgets.drop_first(), kind, out);
+    }
+}
+
+/// A table with no repeated kind: the first-line statement fixes a `Some` output to the spec.
+proof fn first_line_statement_gives_the_spec_of_a_table_with_distinct_kinds(
+    budgets: Seq<RetryBudget>,
+    kind: Seq<u8>,
+    out: Option<u32>,
+)
     requires
-        retry_budget_is_the_number_of_the_first_line_that_names_the_kind(budgets, kind, out),
-        retry_budget_is_none_for_a_kind_that_no_line_names(budgets, kind, out),
+        !two_lines_name_the_same_kind(budgets),
+        out is Some,
+        retry_budget_is_the_number_of_the_first_line_that_names_the_kind_or_zero(budgets, kind, out),
     ensures
         out == spec_retry_budget(budgets, kind),
     decreases budgets.len(),
 {
     if budgets.len() > 0 && budgets[0].kind != kind {
-        retry_budget_statements_determine_spec(budgets.drop_first(), kind, out);
+        assert(!two_lines_name_the_same_kind(budgets.drop_first()));
+        first_line_statement_gives_the_spec_of_a_table_with_distinct_kinds(budgets.drop_first(), kind, out);
+    }
+}
+
+/// The spec is none exactly when two lines name the same kind.
+proof fn spec_retry_budget_is_none_exactly_when_two_lines_name_the_same_kind(budgets: Seq<RetryBudget>, kind: Seq<u8>)
+    ensures
+        (spec_retry_budget(budgets, kind) is None) == two_lines_name_the_same_kind(budgets),
+    decreases budgets.len(),
+{
+    if budgets.len() > 0 {
+        spec_retry_budget_is_none_exactly_when_two_lines_name_the_same_kind(budgets.drop_first(), kind);
+    }
+}
+
+pub proof fn retry_budget_statements_determine_spec(budgets: Seq<RetryBudget>, kind: Seq<u8>, out: Option<u32>)
+    requires
+        retry_budget_is_none_exactly_when_two_lines_name_the_same_kind(budgets, kind, out),
+        retry_budget_is_the_number_of_the_first_line_that_names_the_kind_or_zero(budgets, kind, out),
+    ensures
+        out == spec_retry_budget(budgets, kind),
+{
+    none_statement_means_none_exactly_when_two_lines_name_the_same_kind(budgets, kind, out);
+    spec_retry_budget_is_none_exactly_when_two_lines_name_the_same_kind(budgets, kind);
+    if out is Some {
+        first_line_statement_gives_the_spec_of_a_table_with_distinct_kinds(budgets, kind, out);
     }
 }
 
@@ -49,8 +98,8 @@ pub proof fn gate_broken_statements_determine_spec(gate: Gate, control_results: 
 
 pub proof fn verdict_statements_determine_spec(plan: Seq<Gate>, runs: Seq<GateRun>, out: Verdict)
     requires
-        verdict_passes_when_every_gate_of_the_plan_passed_and_is_not_broken(plan, runs, out),
-        verdict_fails_when_a_gate_of_the_plan_did_not_pass_or_is_broken(plan, runs, out),
+        verdict_passes_when_the_plan_has_gates_that_all_passed_and_are_not_broken(plan, runs, out),
+        verdict_fails_when_the_plan_is_empty_or_a_gate_did_not_pass_or_is_broken(plan, runs, out),
     ensures
         out == spec_verdict(plan, runs),
     decreases plan.len(), if runs.len() > 0 { runs[0].control_results.len() } else { 0 },
@@ -60,7 +109,9 @@ pub proof fn verdict_statements_determine_spec(plan: Seq<Gate>, runs: Seq<GateRu
         || runs[0].control_results.len() != plan[0].negative_controls.len()
         || runs[0].control_results[0] != GateResult::Fail {
     } else if runs[0].control_results.len() == 1 {
-        verdict_statements_determine_spec(plan.drop_first(), runs.drop_first(), out);
+        if plan.len() > 1 {
+            verdict_statements_determine_spec(plan.drop_first(), runs.drop_first(), out);
+        }
     } else {
         let g = Gate { negative_controls: plan[0].negative_controls.drop_first(), ..plan[0] };
         let r = GateRun { control_results: runs[0].control_results.drop_first(), ..runs[0] };
@@ -76,7 +127,7 @@ pub proof fn verdict_statements_determine_spec(plan: Seq<Gate>, runs: Seq<GateRu
 
 // ---------------------------------------------------------------- The plan
 
-/// No two gates that name the kind have the same name. It follows when `two_gates_of_the_kind_share_a_name` is false.
+/// No two gates that name the kind have the same name. It follows when `two_gates_share_a_name` is false.
 spec fn gates_of_the_kind_have_distinct_names(gates: Seq<Gate>, kind: Seq<u8>) -> bool {
     forall|i: int, j: int| 0 <= i < j < gates.len() && names_kind(gates[i].kinds, kind)
         && names_kind(gates[j].kinds, kind) ==> gates[i].name != gates[j].name
@@ -99,7 +150,7 @@ spec fn strictly_in_plan_order(s: Seq<Gate>) -> bool {
     forall|i: int, j: int| 0 <= i < j < s.len() ==> runs_before(#[trigger] s[i], #[trigger] s[j])
 }
 
-/// The plan as `spec_plan` builds it when no two gates of the kind share a name.
+/// The plan as `spec_plan` builds it when no two gates share a name.
 spec fn plan_of_the_kind(gates: Seq<Gate>, kind: Seq<u8>) -> Seq<Gate>
     decreases gates.len(),
 {
@@ -745,10 +796,9 @@ proof fn plan_puts_each_neighbour_in_order_or_tied(gates: Seq<Gate>, kind: Seq<u
 
 // ---- When the plan is none (copied from the proofs in the statement file of the none statement)
 
-proof fn dropping_the_last_gate_never_makes_a_shared_name(gates: Seq<Gate>, kind: Seq<u8>)
+proof fn dropping_the_last_gate_never_makes_a_shared_name(gates: Seq<Gate>)
     ensures
-        gates.len() > 0 && two_gates_of_the_kind_share_a_name(gates.drop_last(), kind)
-            ==> two_gates_of_the_kind_share_a_name(gates, kind),
+        gates.len() > 0 && two_gates_share_a_name(gates.drop_last()) ==> two_gates_share_a_name(gates),
     decreases gates.len(),
 {
     if gates.len() >= 3 {
@@ -757,55 +807,8 @@ proof fn dropping_the_last_gate_never_makes_a_shared_name(gates: Seq<Gate>, kind
         assert(d[1] == gates[1]);
         assert(d.drop_first() =~= gates.drop_first().drop_last());
         assert(d.remove(1) =~= gates.remove(1).drop_last());
-        dropping_the_last_gate_never_makes_a_shared_name(gates.drop_first(), kind);
-        dropping_the_last_gate_never_makes_a_shared_name(gates.remove(1), kind);
-    }
-}
-
-proof fn inputs_alike_in_names_and_kind_share_a_name_alike(s: Seq<Gate>, t: Seq<Gate>, kind: Seq<u8>)
-    requires
-        s.len() == t.len(),
-        forall|i: int|
-            0 <= i < s.len() ==> #[trigger] s[i].name == t[i].name && names_kind(s[i].kinds, kind) == names_kind(
-                t[i].kinds,
-                kind,
-            ),
-    ensures
-        two_gates_of_the_kind_share_a_name(s, kind) == two_gates_of_the_kind_share_a_name(t, kind),
-    decreases s.len(),
-{
-    if s.len() >= 2 {
-        assert(s[0].name == t[0].name && names_kind(s[0].kinds, kind) == names_kind(t[0].kinds, kind));
-        assert(s[1].name == t[1].name && names_kind(s[1].kinds, kind) == names_kind(t[1].kinds, kind));
-        let s1 = s.drop_first();
-        let t1 = t.drop_first();
-        assert forall|i: int| 0 <= i < s1.len() implies #[trigger] s1[i].name == t1[i].name && names_kind(
-            s1[i].kinds,
-            kind,
-        ) == names_kind(t1[i].kinds, kind) by {
-            assert(s1[i] == s[i + 1]);
-            assert(t1[i] == t[i + 1]);
-            assert(s[i + 1].name == t[i + 1].name);
-        }
-        inputs_alike_in_names_and_kind_share_a_name_alike(s1, t1, kind);
-        let s2 = s.remove(1);
-        let t2 = t.remove(1);
-        assert(s2.len() == t2.len());
-        assert forall|i: int| 0 <= i < s2.len() implies #[trigger] s2[i].name == t2[i].name && names_kind(
-            s2[i].kinds,
-            kind,
-        ) == names_kind(t2[i].kinds, kind) by {
-            if i == 0 {
-                assert(s2[0] == s[0]);
-                assert(t2[0] == t[0]);
-            } else {
-                assert(s2[i] == s[i + 1]);
-                assert(t2[i] == t[i + 1]);
-                assert(s[i + 1].name == t[i + 1].name);
-                assert(names_kind(s[i + 1].kinds, kind) == names_kind(t[i + 1].kinds, kind));
-            }
-        }
-        inputs_alike_in_names_and_kind_share_a_name_alike(s2, t2, kind);
+        dropping_the_last_gate_never_makes_a_shared_name(gates.drop_first());
+        dropping_the_last_gate_never_makes_a_shared_name(gates.remove(1));
     }
 }
 
@@ -815,94 +818,42 @@ proof fn none_statement_means_none_exactly_when_two_gates_share_a_name(
     out: Option<Seq<Gate>>,
 )
     ensures
-        plan_is_none_exactly_when_two_gates_of_the_kind_have_the_same_name(gates, kind, out) == ((out is None)
-            == two_gates_of_the_kind_share_a_name(gates, kind)),
-    decreases
-        gates.len(),
-        if gates.len() > 0 { gates[0].kinds.len() } else { 0 },
-        if gates.len() > 1 { gates[1].kinds.len() } else { 0 },
+        plan_is_none_exactly_when_two_gates_have_the_same_name(gates, kind, out) == ((out is None)
+            == two_gates_share_a_name(gates)),
+    decreases gates.len(),
 {
-    if gates.len() < 2 {
-    } else if gates[0].kinds.len() == 0 {
-        assert(!names_kind(gates[0].kinds, kind));
+    if gates.len() >= 2 && gates[0].name != gates[1].name {
+        none_statement_means_none_exactly_when_two_gates_share_a_name(gates.remove(1), kind, out);
         none_statement_means_none_exactly_when_two_gates_share_a_name(gates.drop_first(), kind, out);
-    } else if gates[0].kinds[0] != kind {
-        let h = Gate { kinds: gates[0].kinds.drop_first(), ..gates[0] };
-        let g2 = gates.update(0, h);
-        assert(names_kind(h.kinds, kind) == names_kind(gates[0].kinds, kind));
-        assert forall|i: int| 0 <= i < g2.len() implies #[trigger] g2[i].name == gates[i].name && names_kind(
-            g2[i].kinds,
-            kind,
-        ) == names_kind(gates[i].kinds, kind) by {
-            if i == 0 {
-                assert(g2[0] == h);
-            } else {
-                assert(g2[i] == gates[i]);
-            }
-        }
-        inputs_alike_in_names_and_kind_share_a_name_alike(g2, gates, kind);
-        none_statement_means_none_exactly_when_two_gates_share_a_name(g2, kind, out);
-    } else {
-        assert(names_kind(gates[0].kinds, kind));
-        if gates[1].name == gates[0].name && gates[1].kinds.len() > 0 && gates[1].kinds[0] == kind {
-            assert(names_kind(gates[1].kinds, kind));
-        } else if gates[1].name == gates[0].name && gates[1].kinds.len() > 0 {
-            let h = Gate { kinds: gates[1].kinds.drop_first(), ..gates[1] };
-            let g2 = gates.update(1, h);
-            assert(names_kind(h.kinds, kind) == names_kind(gates[1].kinds, kind));
-            assert forall|i: int| 0 <= i < g2.len() implies #[trigger] g2[i].name == gates[i].name && names_kind(
-                g2[i].kinds,
-                kind,
-            ) == names_kind(gates[i].kinds, kind) by {
-                if i == 1 {
-                    assert(g2[1] == h);
-                } else {
-                    assert(g2[i] == gates[i]);
-                }
-            }
-            inputs_alike_in_names_and_kind_share_a_name_alike(g2, gates, kind);
-            none_statement_means_none_exactly_when_two_gates_share_a_name(g2, kind, out);
-        } else {
-            if gates[1].kinds.len() == 0 {
-                assert(!names_kind(gates[1].kinds, kind));
-            }
-            none_statement_means_none_exactly_when_two_gates_share_a_name(gates.remove(1), kind, out);
-            none_statement_means_none_exactly_when_two_gates_share_a_name(gates.drop_first(), kind, out);
-        }
     }
 }
 
 // ---- The spec's plan without a shared name
 
-proof fn two_gates_of_the_kind_with_one_name_share_a_name(gates: Seq<Gate>, kind: Seq<u8>, i: int, j: int)
+proof fn two_gates_with_one_name_share_a_name(gates: Seq<Gate>, i: int, j: int)
     requires
         0 <= i < j < gates.len(),
-        names_kind(gates[i].kinds, kind),
-        names_kind(gates[j].kinds, kind),
         gates[i].name == gates[j].name,
     ensures
-        two_gates_of_the_kind_share_a_name(gates, kind),
+        two_gates_share_a_name(gates),
     decreases gates.len(),
 {
-    let t = gates.drop_first();
     if i > 0 {
+        let t = gates.drop_first();
         assert(t[i - 1] == gates[i]);
         assert(t[j - 1] == gates[j]);
-        two_gates_of_the_kind_with_one_name_share_a_name(t, kind, i - 1, j - 1);
-        if names_kind(gates[0].kinds, kind) && !(names_kind(gates[1].kinds, kind) && gates[0].name == gates[1].name) {
-            assert(two_gates_of_the_kind_share_a_name(t, kind));
-        }
+        two_gates_with_one_name_share_a_name(t, i - 1, j - 1);
     } else if j > 1 {
         let r = gates.remove(1);
         assert(r[0] == gates[0]);
         assert(r[j - 1] == gates[j]);
-        two_gates_of_the_kind_with_one_name_share_a_name(r, kind, 0, j - 1);
+        two_gates_with_one_name_share_a_name(r, 0, j - 1);
     }
 }
 
 proof fn no_shared_name_gives_distinct_names(gates: Seq<Gate>, kind: Seq<u8>)
     requires
-        !two_gates_of_the_kind_share_a_name(gates, kind),
+        !two_gates_share_a_name(gates),
     ensures
         gates_of_the_kind_have_distinct_names(gates, kind),
 {
@@ -912,7 +863,7 @@ proof fn no_shared_name_gives_distinct_names(gates: Seq<Gate>, kind: Seq<u8>)
             kind,
         ) implies gates[i].name != gates[j].name by {
         if gates[i].name == gates[j].name {
-            two_gates_of_the_kind_with_one_name_share_a_name(gates, kind, i, j);
+            two_gates_with_one_name_share_a_name(gates, i, j);
         }
     }
 }
@@ -922,15 +873,13 @@ proof fn spec_plan_is_none_exactly_when_two_gates_share_a_name_and_else_the_plan
     kind: Seq<u8>,
 )
     ensures
-        (spec_plan(gates, kind) is None) == two_gates_of_the_kind_share_a_name(gates, kind),
-        !two_gates_of_the_kind_share_a_name(gates, kind) ==> spec_plan(gates, kind) == Some(
-            plan_of_the_kind(gates, kind),
-        ),
+        (spec_plan(gates, kind) is None) == two_gates_share_a_name(gates),
+        !two_gates_share_a_name(gates) ==> spec_plan(gates, kind) == Some(plan_of_the_kind(gates, kind)),
     decreases gates.len(),
 {
     if gates.len() > 0 {
         spec_plan_is_none_exactly_when_two_gates_share_a_name_and_else_the_plan_of_the_kind(gates.drop_last(), kind);
-        dropping_the_last_gate_never_makes_a_shared_name(gates, kind);
+        dropping_the_last_gate_never_makes_a_shared_name(gates);
     }
 }
 
@@ -965,7 +914,7 @@ proof fn plan_statements_determine_the_plan_under_distinct_names(gates: Seq<Gate
 
 pub proof fn plan_statements_determine_spec(gates: Seq<Gate>, kind: Seq<u8>, out: Option<Seq<Gate>>)
     requires
-        plan_is_none_exactly_when_two_gates_of_the_kind_have_the_same_name(gates, kind, out),
+        plan_is_none_exactly_when_two_gates_have_the_same_name(gates, kind, out),
         plan_has_one_place_for_each_gate_that_names_the_kind(gates, kind, out),
         plan_holds_every_gate_that_names_the_kind(gates, kind, out),
         plan_orders_gates_by_cost_rank_then_by_name(gates, kind, out),
@@ -1000,16 +949,16 @@ pub proof fn statements_determine_spec(
     budget_out: Option<u32>,
 )
     requires
-        plan_is_none_exactly_when_two_gates_of_the_kind_have_the_same_name(gates, kind, plan_out),
+        plan_is_none_exactly_when_two_gates_have_the_same_name(gates, kind, plan_out),
         plan_has_one_place_for_each_gate_that_names_the_kind(gates, kind, plan_out),
         plan_holds_every_gate_that_names_the_kind(gates, kind, plan_out),
         plan_orders_gates_by_cost_rank_then_by_name(gates, kind, plan_out),
-        verdict_passes_when_every_gate_of_the_plan_passed_and_is_not_broken(plan, runs, verdict_out),
-        verdict_fails_when_a_gate_of_the_plan_did_not_pass_or_is_broken(plan, runs, verdict_out),
+        verdict_passes_when_the_plan_has_gates_that_all_passed_and_are_not_broken(plan, runs, verdict_out),
+        verdict_fails_when_the_plan_is_empty_or_a_gate_did_not_pass_or_is_broken(plan, runs, verdict_out),
         gate_is_broken_unless_every_negative_control_failed_it(gate, control_results, broken_out),
         gate_is_not_broken_when_every_negative_control_failed_it(gate, control_results, broken_out),
-        retry_budget_is_the_number_of_the_first_line_that_names_the_kind(budgets, budget_kind, budget_out),
-        retry_budget_is_none_for_a_kind_that_no_line_names(budgets, budget_kind, budget_out),
+        retry_budget_is_none_exactly_when_two_lines_name_the_same_kind(budgets, budget_kind, budget_out),
+        retry_budget_is_the_number_of_the_first_line_that_names_the_kind_or_zero(budgets, budget_kind, budget_out),
     ensures
         plan_out == spec_plan(gates, kind),
         verdict_out == spec_verdict(plan, runs),

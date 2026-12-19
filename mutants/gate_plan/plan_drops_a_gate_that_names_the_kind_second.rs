@@ -5,7 +5,7 @@
 pub open spec fn mutant_plan(gates: Seq<Gate>, kind: Seq<u8>) -> Option<Seq<Gate>>
     decreases gates.len(),
 {
-    if two_gates_of_the_kind_share_a_name(gates, kind) {
+    if two_gates_share_a_name(gates) {
         None
     } else if gates.len() == 0 {
         Some(Seq::empty())
