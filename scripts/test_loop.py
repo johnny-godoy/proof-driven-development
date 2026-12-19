@@ -292,6 +292,16 @@ def two_unit_controls():
            "enum variants swap, inequalities negate, other branches are skipped", ops)
     report(("no-advance", "ys.drop_first()", "ys") in ops and ("no-advance", "xs.drop_first()", "xs") not in ops,
            "a recursive call keeps advancing its decreasing measure", ops)
+    matched = """pub open spec fn mutant_pick(xs: Seq<u8>) -> Option<u8>
+{
+    match first(xs) {
+        None => None,
+        Some(x) => Some(x),
+    }
+}
+"""
+    found = [(op, matched[i:j]) for op, i, j, _, _ in mutate_spec.sequence_sites(matched, {})]
+    report(found.count(("no-result", "Some(x)")) == 1, "no-result changes a result, not a match pattern", found)
     return failures
 
 

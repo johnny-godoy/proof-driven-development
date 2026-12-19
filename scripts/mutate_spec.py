@@ -386,6 +386,8 @@ def sequence_sites(fn, enums=None):
         yield "always-branch", m.start(1), m.end(1), "true", f"always take the branch of line {line(m.start())}"
     for m in re.finditer(r"\bSome\(", fn):
         end = rust_shapes.closing(fn, m.end() - 1)
+        if re.match(r"\s*=>", fn[end:]):
+            continue  # a match pattern, not a result
         yield "no-result", m.start(), end, "None", f"no result at line {line(m.start())}"
     for m in re.finditer(r"\binsert_by_cost_rank\(", fn):
         end = rust_shapes.closing(fn, m.end() - 1)
