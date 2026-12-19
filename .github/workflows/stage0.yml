@@ -90,7 +90,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  gates:
+  # The branch rule requires the check named stage0. This job runs only
+  # after every other job passed, so its result stands for the whole run.
+  stage0:
     needs: [selftest, unit]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
