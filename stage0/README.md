@@ -18,6 +18,7 @@ counts as a failure.
 | axioms | `gate_axioms.py` | In `core/` and `statements/`: `assume`, `admit`, `axiom fn`, `assume_specification`, `uninterp`, `unsafe`, `cfg`, `include!`, `macro_rules!`, every `verifier` attribute outside a short safe list (so `external_body`, `external`, `truncate` and `rlimit` too), and any code outside the one `verus! { }` block of a file. `trusted.toml` can allow one item at one place |
 | diff | `gate_diff.py` | Against the base revision, in `core/`: a removed fn, struct or enum; a changed fn signature or modifier; a changed `requires`, `recommends` or `decreases`; a removed or changed `ensures` clause; a changed spec fn body; a changed struct or enum. New `ensures` clauses and new items are allowed |
 | verify | `gate_verify.py` | A Verus version other than the pin. A `core/src/lib.rs` that does not verify with `--no-cheating`. A statement file that the core crate does not include |
+| mutant-count | `gate_mutant_count.py` | A unit with fewer spec, red team or code mutants than its `[[mutants]]` entry in `trusted.toml`. CI generates the mutants before the gates run (proposal 0003), so a weakened generator shows as fewer mutants |
 | mutants | `gate_mutants.py` | An archived mutant (`mutants/**/*.patch`) that verifies (a survivor), does not apply, fails to compile, changes files outside `core/`, or lacks its header |
 
 `selftest.py` runs every control in `controls/<gate>/<case>/` through its gate. A negative control (`reject`) must fail

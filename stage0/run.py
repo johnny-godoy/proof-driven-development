@@ -17,6 +17,7 @@ import gate_axioms  # noqa: E402
 import gate_diff  # noqa: E402
 import gate_frozen  # noqa: E402
 import gate_method_commit  # noqa: E402
+import gate_mutant_count  # noqa: E402
 import gate_mutants  # noqa: E402
 import gate_verify  # noqa: E402
 
@@ -27,6 +28,7 @@ GATES = {
     "axioms": gate_axioms,
     "diff": gate_diff,
     "verify": gate_verify,
+    "mutant-count": gate_mutant_count,
     "mutants": gate_mutants,
 }
 

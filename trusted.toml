@@ -16,3 +16,13 @@
 # library, the Z3 solver shipped with it, and the Rust toolchain it requires.
 
 allow = []
+
+# The floor of mutants per unit (stage0/gate_mutant_count.py). CI generates the mutants before the gates run, so a
+# weakened generator would show as fewer mutants. Raise a floor when a unit gains mutants; lower one only through a
+# proposal that the owner accepts.
+[[mutants]]
+unit = "machine"
+spec = 121
+red_team = 39
+code = 80
+proposal = "proposals/0003-ci-generates-mutants.md"

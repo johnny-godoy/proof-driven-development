@@ -1,0 +1,5 @@
+[[mutants]]
+unit = "u"
+spec = 3
+red_team = 1
+proposal = "proposals/0003-ci-generates-mutants.md"
