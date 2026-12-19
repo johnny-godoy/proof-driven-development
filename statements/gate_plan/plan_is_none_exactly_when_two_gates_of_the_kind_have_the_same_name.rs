@@ -1,9 +1,9 @@
 // pdd-status: provisional
-// pdd-sha256: 55c51a58a36db6ac642c69700e5d38faa5343819b46505dab75e23ff19c7e7ff
+// pdd-sha256: 5cddae8bf209dbaf9ea29eb0f225bfa2caa184daf97f3e370b737a7659a52e02
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0007-gate-plan.md, "The plan for a kind holds exactly the gates whose `kinds` name it, each once, ordered by `cost_rank`"
-// pdd-claim: There is no plan exactly when two gates of the input whose kinds name the kind have the same name (depends on the open choice: two gate files of the kind with one name stop the driver, as a gate file that fails its schema does).
+// pdd-claim: There is no plan exactly when two gates of the input whose kinds name the kind have the same name (depends on the open choice: two gates of the kind with one name give no plan).
 use vstd::prelude::*;
 use crate::gate_plan::spec::*;
 

@@ -8,7 +8,7 @@ title = "Questionnaire 0007"
 subtitle = "The gate plan: the choices the method leaves open"
 method_commit = "f0cddff61fa0960351b840cf38e5a6e3c682df2e"
 source = "proposals/0007-gate-plan.md, core/src/gate_plan/spec.rs"
-intro = "Unit 3 decides which gates run for each kind of operation and in what order, turns their results into the one pass or fail that the driver reads, finds a broken gate, and looks up the retry budget of a kind. The method says what these are for, but not some of the details. The spec writer chose the simplest reading for each one and marked it as open; the kill writer added one more. Every question recommends \"Yes\". A question you do not answer takes the recommended answer. One recommended answer (an empty plan fails) differs from what the spec does now: if you accept it, the spec and the two statements about the verdict change in a follow-up."
+intro = "Unit 3 decides which gates run for each kind of operation and in what order, turns their results into the one pass or fail that the driver reads, finds a broken gate, and looks up the retry budget of a kind. The method says what these are for, but not some of the details. The spec writer chose the simplest reading for each one and marked it as open; the kill writer and the reviewer added more. Every question recommends \"Yes\". A question you do not answer takes the recommended answer. Two recommended answers differ from what the spec does now: an empty plan fails, and gate names are unique across all kinds. Please answer before the pull request of unit 3 merges: the changes then go into the same pull request, while the spec is still new, so no gate has to be overridden."
 
 [[section]]
 id = "plan"
@@ -36,13 +36,22 @@ default = "Yes. A tie in cost rank runs in the byte order of the names."
 alternatives = ["No. A tie runs in the order the gate files are read.", "No. Two gates of one kind must not have the same cost rank; the driver stops."]
 
 [[question]]
-id = "same-name-stops"
+id = "same-name-gives-no-plan"
 section = "plan"
-title = "Two gates of a kind with the same name stop the driver"
-question = "Should the verified core give no plan when two gates of the kind have the same name, so that the driver stops before any agent starts, as it does for a gate file that fails its schema?"
-example = "Two gate files are both named \"axiom-audit\" and both run for proofs. The core gives no plan for proofs, and the driver stops. Without this rule, the statements could not tell the two apart: a wrong plan that ran one of them twice and the other not at all met every statement. A gate named \"axiom-audit\" for proofs and another named \"axiom-audit\" only for code give a plan, because each kind has one."
-default = "Yes. Two gates of a kind with the same name give no plan, and the driver stops."
+title = "Two gates of a kind with the same name give no plan, and the driver checks every kind when it starts"
+question = "Should the verified core give no plan for a kind when two of its gates have the same name, and should the driver ask for the plan of every kind in pdd.toml when it starts, so that it stops before any agent starts, as for a file that fails its schema?"
+example = "Two gate files are both named \"axiom-audit\" and both run for proofs. The core gives no plan for proofs. Because the driver asks for every kind's plan at start, it stops at once, not hours later when the first proof reaches its gates. Without this rule the statements could not tell the two gates apart: a wrong plan that ran one of them twice and the other not at all met every statement."
+default = "Yes. Two gates of a kind with one name give no plan, and the driver checks every kind at start."
 alternatives = ["No. The schema check of the gate files rejects two files with the same name, and the core assumes that it did."]
+
+[[question]]
+id = "names-unique-across-kinds"
+section = "plan"
+title = "Gate names are unique across all kinds"
+question = "A plan lists gates by their fields, not by their file. To run a gate, the driver finds its gate file by name. Should two gate files never share a name, even when they run for different kinds, so that the core gives no plan for any kind if two gates share a name? Yes changes the spec, one statement and the code in this pull request."
+example = "One gate file named \"axiom-audit\" runs for proofs, and another named \"axiom-audit\" runs only for code. Today the plan for code holds the second one, but a driver that looks up \"axiom-audit\" can find the first file and run the proof gate's command on code. With Yes, the core gives no plan, and the driver stops at start."
+default = "Yes. Names are unique across all gate files."
+alternatives = ["No. Names are unique only within a kind, and the plan returns the position of each gate in the input, so the driver needs no lookup by name."]
 
 [[question]]
 id = "kind-named-twice-once"
@@ -93,10 +102,19 @@ alternatives = ["No. Unknown makes the driver ask the human."]
 id = "missing-run-fails"
 section = "verdict"
 title = "A gate with no result, or with the result of another gate in its place, gives fail"
-question = "The driver hands the core one run for each gate of the plan, in plan order. Should a missing run, or a run at a gate's place that names another gate, give fail, and runs after the last gate of the plan be ignored?"
-example = "The plan is format, build. The driver hands over only the run of format: the verdict is fail. It hands over build, format in the wrong order: the verdict is fail. It hands over format, build, tests: tests is not in the plan, so its run is ignored."
-default = "Yes. A missing or misplaced result fails; extra runs are ignored."
-alternatives = ["No. Extra runs also give fail."]
+question = "The driver hands the core one run for each gate of the plan, in plan order. Should a missing run, or a run at a gate's place that names another gate, give fail?"
+example = "The plan is format, build. The driver hands over only the run of format: the verdict is fail. It hands over build, format in the wrong order: the verdict is fail."
+default = "Yes. A missing or misplaced result gives fail."
+alternatives = ["No. A misplaced result is matched to its gate by name, and only a missing one gives fail."]
+
+[[question]]
+id = "extra-runs-ignored"
+section = "verdict"
+title = "Runs after the last gate of the plan are ignored"
+question = "Should runs after the last gate of the plan be ignored, not counted as a fail?"
+example = "The plan is format, build. The driver hands over format, build, tests. Tests is not in the plan, so its run is ignored, and the verdict is the verdict of format and build."
+default = "Yes. Extra runs are ignored."
+alternatives = ["No. Extra runs give fail, because they show a driver bug."]
 
 [[question]]
 id = "controls-travel-with-the-run"
@@ -106,6 +124,15 @@ question = "A broken gate makes the verdict fail, so the verdict needs the resul
 example = "The gate axiom-audit has the controls uses-sorry and custom-axiom. Its run carries its own result and the two control results, in that order."
 default = "Yes. Each run carries its control results, in the order of the gate file."
 alternatives = ["No. The driver runs the self-test separately, and the verdict reads its result from elsewhere."]
+
+[[question]]
+id = "control-results-are-fresh"
+section = "broken"
+title = "Control results come from the current version of the gate"
+question = "The core matches control results to controls by position and cannot see how old a result is. Should the driver run the controls through the current version of the gate on every change of the gates, as the method says, and never hand over a result kept from an older version?"
+example = "Someone weakens the axiom audit so that it accepts a new axiom. If the driver handed over the control results from before the change, the gate would look sound. With Yes, the driver reruns the controls after the change, the control custom-axiom passes the gate, and the gate is broken."
+default = "Yes. The driver reruns the controls on every change of a gate and hands over only fresh results."
+alternatives = ["No. The driver may reuse control results while the gate file's hash is unchanged."]
 
 [[question]]
 id = "unknown-control-means-broken"

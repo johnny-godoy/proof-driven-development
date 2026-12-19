@@ -1,7 +1,7 @@
 // The spec of the gate plan (unit 3).
 //
-// Source: `docs/method.md` at commit f0cddff, decision 0002, and accepted proposal 0007, as quoted in
-// `source/method-excerpt.md` and `source/proposal-0007-excerpt.md`.
+// Source: `docs/method.md` at commit f0cddff61fa0960351b840cf38e5a6e3c682df2e, decision 0002, and the accepted proposal
+// `proposals/0007-gate-plan.md`.
 //
 // Four functions are under mutation: `spec_plan`, `spec_verdict`, `spec_gate_broken` and `spec_retry_budget`.
 // Four small helpers are not under mutation, because the plan needs them and a `spec_` function cannot hold them
@@ -23,6 +23,11 @@ verus! {
 /// "whether the `when` field (for example `every-commit`) filters the plan in this unit or in a later one." The
 /// simplest reading is that the plan of a kind holds every gate whose `kinds` name it (proposal 0007: "The plan for a
 /// kind holds exactly the gates whose `kinds` name it"), and that `when` is for a later unit.
+///
+/// OPEN: names and kinds match only on exact bytes, so a gate with kinds ["Proof"] is in no plan for "proof"; a gate
+/// with no kinds is in no plan and never runs; a cost rank is a `u32`, so a gate file cannot give a negative rank; and a
+/// control name listed twice counts as two controls. The source says none of these; the schema check of the gate files
+/// is the place to reject the cases that are mistakes.
 pub struct Gate {
     /// The gate name, as bytes. Example: "axiom-audit".
     pub name: Seq<u8>,
@@ -53,6 +58,10 @@ pub enum GateResult {
 /// Source: "A gate with no negative control, or with a control that it accepted, is broken, and a broken gate makes
 /// the verdict fail" (proposal 0007). The source does not say how the verdict gets the self-test results; carrying
 /// them in the run is the simplest form.
+///
+/// Driver duty: the control results come from a run of the controls through the current version of the gate. The
+/// method says "Run them through the gates on every change of the gates"; the core matches results to controls by
+/// position only, and cannot see a stale result.
 pub struct GateRun {
     pub name: Seq<u8>,
     pub result: GateResult,
@@ -158,12 +167,17 @@ pub open spec fn two_gates_of_the_kind_share_a_name(gates: Seq<Gate>, kind: Seq<
 ///
 /// OPEN: a gate whose `kinds` names the kind twice is in the plan once.
 ///
-/// OPEN: two gates whose `kinds` name the kind and that have the same name give no plan (`None`), and the driver stops
-/// before any agent starts, as for a gate file that fails its schema. Source: proposal 0007, "The plan for a kind
-/// holds exactly the gates whose `kinds` name it, each once", and "A gate file or `pdd.toml` that fails its schema
-/// stops the driver before any agent starts". With two gate files of one name, "each once" cannot hold for both, so
-/// the core rejects the input itself instead of resting on the schema check outside it. Two gates with the same name
-/// where only one names the kind give a plan, because only that one is in it.
+/// OPEN: two gates whose `kinds` name the kind and that have the same name give no plan (`None`). Source: proposal 0007,
+/// "The plan for a kind holds exactly the gates whose `kinds` name it, each once". Two such gates may differ in cost
+/// rank or controls, so a plan could hold both; the reason for `None` is that statements without a helper cannot count
+/// copies of a gate, and with two gates of one name a wrong plan (one of them twice, the other not at all) met every
+/// statement. `None` keeps the plan fixed by the statements. Two gates with the same name where only one names the
+/// kind give a plan, because only that one is in it.
+///
+/// The `None` appears only when the plan of that kind is asked for. Driver duty: ask for the plan of every kind in
+/// `pdd.toml` when it starts, and stop before any agent starts if one is `None`, as for a file that fails its schema.
+/// Whether names must also be unique across all kinds, so that the driver can find the gate file of a plan entry by
+/// its name, is a question for the owner (questionnaire 0007).
 pub open spec fn spec_plan(gates: Seq<Gate>, kind: Seq<u8>) -> Option<Seq<Gate>>
     decreases gates.len(),
 {
