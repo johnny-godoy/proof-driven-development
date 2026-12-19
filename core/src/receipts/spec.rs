@@ -15,11 +15,12 @@ pub type Hash = Seq<u8>;
 
 /// One entry of the log `events.jsonl`: the content the driver wrote, plus the hash of the previous entry.
 ///
-/// OPEN: the content is the bytes of the entry as the driver encoded them, whatever their kind (a receipt or any other
-/// record). The source says "Append each receipt to `events.jsonl` with the hash of the previous entry" and does not
-/// say how an entry becomes bytes. The spec assumes only that the hash function is applied to the whole `Entry`
-/// (content and previous hash together); the driver fixes the byte encoding (for example the JSON line with the
-/// previous hash as a field) and hands the core each entry with its hash.
+/// Decision 0006, "the hash of an entry covers its whole line": the content is the bytes of the entry as the driver
+/// encoded them, whatever their kind (a receipt or any other record). The source says "Append each receipt to
+/// `events.jsonl` with the hash of the previous entry" and does not say how an entry becomes bytes. The spec assumes
+/// only that the hash function is applied to the whole `Entry` (content and previous hash together); the driver fixes
+/// the byte encoding (for example the JSON line with the previous hash as a field) and hands the core each entry with
+/// its hash.
 pub struct Entry {
     pub content: Seq<u8>,
     pub prev: Hash,
@@ -31,9 +32,9 @@ pub struct Entry {
 /// Source, line 578: "Every gate writes a receipt: the gate, the input hashes, the tool versions, the result and the
 /// time." Source, line 410: "Record the model in the receipt".
 ///
-/// OPEN: the source names the fields but not their types. The simplest reading: the gate, the result and the model are
-/// text (UTF-8 bytes); the input hashes are a list of hashes; the tool versions are a list of text lines (for example
-/// "verus 0.2026.12.13"); the time is a count of seconds since the Unix epoch in a `u64`.
+/// Decision 0006, "the types of the receipt fields": the source names the fields but not their types; the gate, the
+/// result and the model are text (UTF-8 bytes); the input hashes are a list of hashes; the tool versions are a list of
+/// text lines (for example "verus 0.2026.12.13"); the time is a count of seconds since the Unix epoch in a `u64`.
 pub struct Receipt {
     pub gate: Seq<u8>,
     pub input_hashes: Seq<Hash>,
@@ -48,8 +49,9 @@ pub struct Receipt {
 ///
 /// Source, line 578: "Append each receipt to `events.jsonl` with the hash of the previous entry".
 ///
-/// OPEN: the start value that the first entry names is the empty byte sequence. The source does not name one. The
-/// empty sequence needs no constant, and no SHA-256 digest equals it, because a digest always has 32 bytes.
+/// Decision 0006, "the first entry names an empty value": the start value is the empty byte sequence. The source does
+/// not name one. The empty sequence needs no constant, and no SHA-256 digest equals it, because a digest always has 32
+/// bytes.
 pub open spec fn spec_append(hash: spec_fn(Entry) -> Hash, chain: Seq<Entry>, content: Seq<u8>) -> Seq<Entry> {
     if chain.len() == 0 {
         chain.push(Entry { content: content, prev: Seq::<u8>::empty() })
@@ -63,11 +65,12 @@ pub open spec fn spec_append(hash: spec_fn(Entry) -> Hash, chain: Seq<Entry>, co
 /// Source, line 578: "Append each receipt to `events.jsonl` with the hash of the previous entry, so a rewrite of
 /// history breaks the chain."
 ///
-/// OPEN: the empty chain verifies. The source says nothing about an empty log; it has no entry that names a wrong
-/// hash, and appending to it must give a chain that verifies.
-/// OPEN: the start value is the empty byte sequence (see `spec_append`).
-/// OPEN: the check does not reject a time that goes backwards. The source asks only for the hash of the previous
-/// entry, and the chain covers entries of every kind, so the check does not read the content.
+/// Decision 0006, "an empty log passes the check": the empty chain verifies. The source says nothing about an empty
+/// log; it has no entry that names a wrong hash, and appending to it must give a chain that verifies.
+/// Decision 0006: the start value is the empty byte sequence (see `spec_append`).
+/// Decision 0006, "the chain check does not look at the time": the check does not reject a time that goes backwards.
+/// The source asks only for the hash of the previous entry, and the chain covers entries of every kind, so the check
+/// does not read the content.
 pub open spec fn spec_verify(hash: spec_fn(Entry) -> Hash, chain: Seq<Entry>) -> bool
     decreases chain.len(),
 {
@@ -106,13 +109,13 @@ pub open spec fn example_hash(e: Entry) -> Hash {
 // example_hash({content [2], prev [14, 145]}) == [243, 175].
 
 /// Source, line 578: "Append each receipt to `events.jsonl` with the hash of the previous entry". An empty log has no
-/// entry that breaks the chain (OPEN: the empty chain verifies).
+/// entry that breaks the chain (decision 0006: the empty chain verifies).
 proof fn golden_empty_chain_verifies() {
     assert(spec_verify(|e: Entry| example_hash(e), Seq::<Entry>::empty())) by (compute);
 }
 
 /// Source, line 578: "Append each receipt to `events.jsonl` with the hash of the previous entry". The first entry has
-/// no previous entry, so it names the start value (OPEN: the empty byte sequence).
+/// no previous entry, so it names the start value (decision 0006: the empty byte sequence).
 proof fn golden_append_to_empty_names_start_value() {
     assert(spec_append(|e: Entry| example_hash(e), Seq::<Entry>::empty(), seq![1u8])
         =~= seq![Entry { content: seq![1u8], prev: Seq::<u8>::empty() }]) by (compute);
@@ -171,7 +174,7 @@ proof fn golden_changed_first_content_fails() {
 }
 
 /// Source, line 578: "Append each receipt to `events.jsonl` with the hash of the previous entry". The first entry
-/// names a value other than the start value (OPEN: the empty byte sequence), so the chain does not verify.
+/// names a value other than the start value (decision 0006: the empty byte sequence), so the chain does not verify.
 proof fn golden_first_entry_with_wrong_start_value_fails() {
     assert(!spec_verify(
         |e: Entry| example_hash(e),
