@@ -1,0 +1,82 @@
+# Questionnaire 0006: what the spec of the receipt chain leaves open.
+# The source of questionnaires/0006-receipt-chain.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0006-receipt-chain.toml
+# House style (CLAUDE.md): each question has a plain title, an example, and "Yes" as the recommended answer.
+
+id = "0006"
+title = "Questionnaire 0006"
+subtitle = "The hash chain of receipts: the choices the method leaves open"
+method_commit = "f0cddff61fa0960351b840cf38e5a6e3c682df2e"
+source = "proposals/0005-receipt-hash-chain.md, core/src/receipts/spec.rs"
+intro = "Unit 2 builds the chain that links every entry of events.jsonl to the one before it, so that a rewrite of history breaks the chain. The method says what the chain is for, but not some of the details. The spec writer chose the simplest reading for each one and marked it as open. Every question recommends \"Yes\". A question you do not answer takes the recommended answer."
+
+[[section]]
+id = "chain"
+title = "How the chain starts and what it checks"
+
+[[section]]
+id = "receipt"
+title = "What an entry and a receipt hold"
+
+[[question]]
+id = "start-value-is-empty"
+section = "chain"
+title = "The first entry names an empty value as its previous hash"
+question = "The first entry of the log has no entry before it. Should it name the empty value (no bytes) where the other entries name the hash of the previous entry?"
+example = "The log is empty, and the driver writes the first receipt. Its previous-hash field is empty. A SHA-256 hash always has 32 bytes, so no real hash can be mistaken for the start."
+default = "Yes. The first entry names the empty value."
+alternatives = ["No. The first entry names a fixed value that I will give, such as the hash of the project name."]
+
+[[question]]
+id = "empty-log-verifies"
+section = "chain"
+title = "An empty log passes the check"
+question = "Should the check accept an empty log, with no entries?"
+example = "A new project has run no gate yet, so events.jsonl is empty. The check passes. The first receipt appended to it gives a log that also passes."
+default = "Yes. An empty log passes the check."
+alternatives = ["No. The check fails on an empty log."]
+
+[[question]]
+id = "time-going-backwards-not-checked"
+section = "chain"
+title = "The chain check does not look at the time in a receipt"
+question = "The chain links every entry, whatever its kind, and the check reads only the links. Should a receipt whose time is earlier than the one before it still pass the chain check, and leave the check of times to another part, if one is needed?"
+example = "Two gates run on two machines whose clocks differ by a minute. The second receipt has an earlier time than the first. The chain check passes, because each entry names the right previous hash."
+default = "Yes. The chain check reads only the links, not the times."
+alternatives = ["No. The chain check also fails when a receipt's time goes backwards."]
+
+[[question]]
+id = "cut-off-end-caught-elsewhere"
+section = "chain"
+title = "The chain alone cannot see that its last entries were cut off"
+question = "If someone deletes the last entries of the log, the entries that are left still link correctly, so the chain check passes. Proposal 0005 already says that the CI signature and the protected branch stop someone who rewrites the log. Should the chain unit accept this limit, and the later proposal for the signature and the protected branch cover it?"
+example = "The log has ten receipts. Someone deletes the last two. The eight that are left pass the chain check. The protected branch still holds all ten, so the comparison with it shows the cut."
+default = "Yes. The chain accepts this limit; the signature and the protected branch cover it."
+alternatives = ["No. Add a check now that compares the last hash with one kept outside the log."]
+
+[[question]]
+id = "append-takes-the-content"
+section = "chain"
+title = "Appending takes only the new content, and computes the link itself"
+question = "Proposal 0005 wrote \"append(chain, entry)\". The spec writer made append take only the new content and fill in the previous hash itself, so a caller cannot hand it a wrong link. Do you accept this change?"
+example = "The driver appends a receipt. It gives the chain and the receipt's bytes. Append puts the hash of the last entry in the new entry; the driver cannot put another value there."
+default = "Yes. Append takes the content and computes the link."
+alternatives = ["No. Keep append(chain, entry) as the proposal wrote it, and check the given link."]
+
+[[question]]
+id = "hash-covers-the-whole-line"
+section = "receipt"
+title = "The hash of an entry covers its whole line, the previous hash included"
+question = "Should the hash of an entry be the SHA-256 of its whole line in events.jsonl, with the previous hash as one of its fields, so that a change to the content or to the link changes the hash?"
+example = "An entry is the line {\"prev\": \"9f2c...\", \"gate\": \"verify\", ...}. The driver computes SHA-256 of the bytes of this line, and the next entry names that value. The exact byte encoding is fixed in the driver, which is a later unit."
+default = "Yes. The hash covers the whole line, the previous hash included."
+alternatives = ["No. The hash covers only the content, and the link is checked on its own."]
+
+[[question]]
+id = "receipt-field-types"
+section = "receipt"
+title = "The types of the receipt fields"
+question = "The method names the fields of a receipt (the gate, the input hashes, the tool versions, the result, the time and the model) but not their types. Should the gate, the result and the model be text, the input hashes a list of hashes, the tool versions a list of text lines, and the time a count of seconds since 1970 (Unix time)?"
+example = "A receipt: gate \"verify\", input hashes [the hash of core/src/lib.rs, ...], tool versions [\"verus 0.2026.12.13.c2ee748\", \"z3 4.16.0\"], result \"pass\", time 1797638400, model the name of the model of the position."
+default = "Yes. These types."
+alternatives = ["No. I will give other types."]
