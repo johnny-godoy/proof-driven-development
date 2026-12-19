@@ -66,11 +66,20 @@ alternatives = ["No. Keep append(chain, entry) as the proposal wrote it, and che
 [[question]]
 id = "hash-covers-the-whole-line"
 section = "receipt"
-title = "The hash of an entry covers its whole line, the previous hash included"
-question = "Should the hash of an entry be the SHA-256 of its whole line in events.jsonl, with the previous hash as one of its fields, so that a change to the content or to the link changes the hash?"
-example = "An entry is the line {\"prev\": \"9f2c...\", \"gate\": \"verify\", ...}. The driver computes SHA-256 of the bytes of this line, and the next entry names that value. The exact byte encoding is fixed in the driver, which is a later unit."
-default = "Yes. The hash covers the whole line, the previous hash included."
+title = "The hash of an entry covers its whole line, in an encoding where two different entries never give the same bytes"
+question = "Should the hash of an entry be the SHA-256 of its whole line in events.jsonl, with the previous hash as one of its fields, and should the driver encode entries so that two different entries never give the same line (for example canonical JSON, where the content and the link are separate fields), and test it by reading each line back?"
+example = "The proof shows that a forged chain gives two different entries with the same hash. That is a SHA-256 collision only if two different entries always give two different lines. If the driver just glued the content and the link together, the content X followed by the link h would give the same bytes as a content Xh with no link, and someone could rewrite history with no collision. Canonical JSON with separate fields rules this out."
+default = "Yes. The hash covers the whole line, and the encoding never gives two entries the same line."
 alternatives = ["No. The hash covers only the content, and the link is checked on its own."]
+
+[[question]]
+id = "driver-hashes-tested"
+section = "receipt"
+title = "The driver is tested to hand the core the hash of each line"
+question = "The verified check trusts the hashes that the driver hands it: the hash at position i must be the SHA-256 of line i. Should the driver unit test exactly that (on real logs, including a log with a changed line), in addition to testing SHA-256 against its published test vectors?"
+example = "A driver bug hands the core the link that line i+1 names, not the hash it computes from line i. Every check in the core still passes, and a rewritten log passes too. A test that changes one line of a log and expects the check to fail catches the bug."
+default = "Yes. The driver unit tests that it hashes each line and hands over the result at the right position."
+alternatives = ["No. Testing SHA-256 against its test vectors is enough."]
 
 [[question]]
 id = "receipt-field-types"
@@ -80,3 +89,13 @@ question = "The method names the fields of a receipt (the gate, the input hashes
 example = "A receipt: gate \"verify\", input hashes [the hash of core/src/lib.rs, ...], tool versions [\"verus 0.2026.12.13.c2ee748\", \"z3 4.16.0\"], result \"pass\", time 1797638400, model the name of the model of the position."
 default = "Yes. These types."
 alternatives = ["No. I will give other types."]
+
+[[question]]
+id = "receipt-fields-checked-by-the-driver"
+section = "receipt"
+title = "The check that every receipt holds its fields moves to the driver unit"
+question = "The chain does not read the content of an entry, so nothing in this unit checks that a receipt holds the gate, the input hashes, the tool versions, the result, the time and the model. Should that check move to the driver unit, which writes receipts against a schema, and the claim be reported as missing until then?"
+example = "Today you could delete the model field from the receipt type and every check would still pass. In the driver unit, a schema of the receipt would reject a receipt with no model, and a test would show it."
+default = "Yes. The driver unit checks the fields; this unit reports the claim as missing."
+alternatives = ["No. Add statements about the receipt type to this unit now."]
+
