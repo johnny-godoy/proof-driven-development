@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-18), as orchestrator |
 | Method | `docs/method.md` at `7836f0ca3d4d955d48b8042a19309c182eb93c96` |
@@ -257,3 +257,5 @@ do not touch the trust root may learn from use (A7).
 ## Change History
 
 - 2026-12-18: Draft.
+- 2026-12-19: Accepted by the owner (merge of the pull request that added it, and the instruction in chat that the
+  agent makes every commit). Applied to `docs/method.md` by the agent, with the statements and extractions marked stale.

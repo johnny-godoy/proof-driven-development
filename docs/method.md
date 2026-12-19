@@ -105,7 +105,7 @@ Work moves through six steps per unit (a function, a form, a module), and implem
 3. **Write the statements (red).** Theorem statements about a stub with the final signature (`opaque f : Input → Output` or `def f := sorry`). Red means the statements elaborate and every proof is still `sorry`. Prove each statement against the spec layer too: that shows the set is consistent, so some implementation can satisfy it. In an auto-active verifier, red is the contract on a stub whose body is trusted (`#[verifier::external_body]` in Verus, a body-less method in Dafny), so every caller already verifies against it.
 4. **Attack with mutants.** Adversaries write wrong implementations that try to satisfy every current statement. Each mutant carries an input where it differs from the spec, checked by #eval or decide; a candidate with no such input does not count as a mutant, and the report lists it as unresolved. Each statement and each mutant is in one of the states below.
 5. **Kill survivors.** For each survivor, add the most general statement that excludes it, citing the source. Return to step 4. Exit when a full round, mechanical mutants included, leaves no survivors and the unknowns are within budget.
-6. **Freeze, then implement (green).** The statement freezes provisionally: a hash locks it, and the implementer cannot change it. When the unit's batch of statements is complete, the auditor approves the batch in one sitting, and the freeze becomes final. The implementer writes the real code and proofs. Green means every gate and every oracle passes.
+6. **Freeze, then implement (green).** The statement freezes: a hash locks it, and the implementer cannot change it. The freeze is final at once, unless the statement is marked provisional. A provisional freeze becomes final when the auditor reviews the unit's batch in one sitting and approves that statement; the auditor records approve or reject for each statement. The implementer writes the real code and proofs. Green means every gate and every oracle passes.
 
 A change in the source reopens step 2 for the affected units only.
 
@@ -129,7 +129,7 @@ The loop is the inner cycle: one statement at a time. A unit or feature also pas
 
 1. **Establish provenance.** Freeze the authoritative sources, their revisions and citations, and the scope.
 2. **Build the spec.** Write the reference model and the source-coverage matrix.
-3. **Write and check the properties.** Write the statements, check them before the freeze, and freeze each one provisionally, and freeze them finally as a batch after the auditor's approval.
+3. **Write and check the properties.** Write the statements, check them before the freeze, and freeze each one: at once if no audit is needed, or provisionally until the auditor approves the batch.
 4. **Attack the spec and the statements.** Run implementation mutants, omission mutants, higher-order mutants and the red team.
 5. **Measure what they fail to distinguish.** Run theorem ablation, classify the survivors, and record the strength of the search.
 6. **Implement and prove.** Run the loop, check every boundary by the ladder of evidence, and pass every gate.
@@ -140,11 +140,11 @@ The loop is the inner cycle: one statement at a time. A unit or feature also pas
 The six steps describe a unit, but work moves in much smaller increments, as in TDD. Steps 1 and 2 run once per unit; steps 3 to 6 run once per statement:
 
 1. Add one statement. Check that it elaborates and that the spec layer satisfies it (red).
-2. Run the mutant round against the whole set. The new statement must kill a mutant the others let through; one that kills nothing is redundant or too weak.
-3. Freeze it provisionally, then implement only enough code to prove it, with every earlier proof still green.
+2. Run the mutant round against the whole set. The new statement must kill a mutant the others let through; one that kills nothing is redundant or too weak: its freeze is blocked, and the report lists it.
+3. Freeze it (provisionally, if it waits for the auditor), then implement only enough code to prove it, with every earlier proof still green.
 4. Refactor with all proofs green, then commit.
 
-Each turn of this loop is one commit. A turn that cannot finish in one sitting means the statement is too big: split it. The auditor approves batches, not single statements, because each approval waits for working hours. When a unit's statements are complete (about ten, the limit of a loop unit), the reporter sends them as one audit, and the approval makes the freeze final. A rejected statement reopens, with every turn that built on it; small units keep that rework small. A unit merges to the main branch only after its batch is approved, so the main branch never carries a claim on a provisional statement.
+Each turn of this loop is one commit. A turn that spends its retry budget in `pdd.toml` means the statement is too big: the driver asks for a split. The auditor approves batches, not single statements, because each approval waits for working hours. When a unit's statements are complete (at most ten, the limit of a loop unit), the reporter sends them as one audit. The auditor approves or rejects each statement, and an approval makes a provisional freeze final. A rejected statement reopens, with every turn that built on it; small units keep that rework small. A unit merges to the main branch as soon as its gates pass. Until its batch is approved, its provisional statements stay marked as provisional on the main branch, and every report shows each claim that rests on one.
 
 ### Keep every unit small
 
@@ -153,10 +153,10 @@ Small units keep proofs automatic, mutants targeted, audits short and merge conf
 | Unit | Limit | Why |
 | --- | --- | --- |
 | Statement | One property, one source citation | The auditor checks it in a minute; one mutant round tests it |
-| Loop unit | About ten statements, read in one sitting | Audit, freeze and the scheduling model stay tractable |
+| Loop unit | At most ten statements, read in one sitting; the value is in `pdd.toml` | Audit, freeze and the scheduling model stay tractable |
 | Function | 100 lines or fewer | The solver and the property tester stay fast; mutants stay local |
 | File | 800 lines or fewer | One owner per file avoids parallel edit conflicts |
-| Commit | One purpose, about 400 changed lines, passes every gate | `git bisect` and `git revert` work; a reviewer reads it in one pass |
+| Commit | One purpose, at most 400 changed lines unless a `Large-Commit:` trailer gives the reason, passes every gate | `git bisect` and `git revert` work; a reviewer reads it in one pass |
 | Pull request | One topic | Review and rollback stay cheap; follow-ups go in stacked PRs |
 
 ### Two other ways in
@@ -357,7 +357,7 @@ Dashed boxes stand outside the chain of command: the orchestrator cannot overrul
 | Reporter | Turns evidence into reports, recordings and questionnaires | Orchestrator | Artifacts for humans | Auditor minutes per decision |
 | Gatekeeper (CI) | Runs every gate on every change | Nobody; nobody can override it | Pass or fail | Gate runtime |
 
-Three rules follow from the chart. Workers report only to the orchestrator, so no two workers talk to each other. Only the orchestrator writes the plan and talks to humans. The gatekeeper and the auditor stand outside the chain of command, so no position can overrule them.
+Three rules follow from the chart. Workers report only to the orchestrator, so no two workers talk to each other. Only the orchestrator writes repairs to the plan and talks to humans. The driver, as code, appends events and applies validated repairs. The gatekeeper and the auditor stand outside the chain of command, so no position can overrule them.
 
 **When one person is both owner and auditor.** Early in a project, one person often holds both roles. The auditor is then not independent of the reading of the source, and seeded review is impossible, because the reviewer knows the faults. Each report says so. The reviewer position, in a fresh context, then reads each statement against its source before the human does; its findings are evidence, never a decision.
 
@@ -503,7 +503,7 @@ The orchestrator is the only writer of the plan. Every other agent reports what 
 | The auditor rejects a statement of a batch | Reopen the statement and every node that built on it, in the unit and in its callers; the rest of the batch stays approved |
 | The source is ambiguous, or a fact is missing | Block the affected nodes, ask the owner (Questions for the owner), keep the rest running |
 | A new unit is found | Add its nodes and edges |
-| A unit is no longer needed | Cancel its nodes; keep finished work in history |
+| A unit is no longer needed | Cancel its nodes, removing no gate, statement or holdout; keep finished work in history |
 
 Rules for a repair:
 
@@ -512,7 +512,7 @@ Rules for a repair:
 - Record each repair as an event with its cause, so a reviewer can replay how the plan changed.
 - Keep the orchestrator out of the work: it reads events, results and the plan, never the code, and it does no worker's job, so no output skips its gates.
 
-**Hand back in a fixed form.** Every worker ends with a result file that the driver checks against a schema: the result, notes, concerns, deviations from the brief, findings, and open questions. Cognition found that child agents did not write back unless told to. Cursor's field for deviations is the signal for a repair: a deviation starts the orchestrator, and an empty field lets the driver go on.
+**Hand back in a fixed form.** Every worker ends with a result file that the driver checks against a schema: the status, outputs and events, notes, concerns, deviations from the brief, findings, and open questions: the same schema as the brief's result. Cognition found that child agents did not write back unless told to. Cursor's field for deviations is the signal for a repair: a deviation starts the orchestrator, and an empty field lets the driver go on.
 
 ### Checking the orchestrator
 
@@ -540,29 +540,40 @@ Run the method with a driver program that starts Claude Code sessions, not insid
 | Gatekeeper | CI on each pushed branch, then a merge queue | Runs every gate; the driver reads only pass or fail |
 | Human channel | Artifacts: reports and questionnaires | The driver waits for the answer, then records it as an event |
 
-Each worker session gets a brief: the operation, its inputs by path, the schema of its result and its budget. It ends by writing a result file in that schema (status, outputs, events); a `Stop` hook refuses to end a session without a valid one. The driver never parses prose.
+Each worker session gets a brief: the operation, its inputs by path, the schema of its result and its budget. It ends by writing a result file in that schema (status, outputs, events, notes, concerns, deviations, findings and open questions); a `Stop` hook refuses to end a session without a valid one. The driver never parses prose.
 
 The driver loops on events: it appends each event to `events.jsonl`, starts the orchestrator when the event needs judgment (a need for information, retries spent, a survivor, a contradicting result), validates the repair, re-solves and dispatches. Each operation follows this state machine:
 
 *Diagram: An operation reaches Done only through the gates (operation state machine · 6 states, Cancelled omitted)*
 
-Every failure path leads back to Ready through a retry, an answer or a repair; any state can also end in Cancelled when a repair removes the node.
+Every failure path leads back to Ready through a retry, an answer or a repair; any state except Cancelled can also end in Cancelled when a repair removes the node. Cancelled is final: no event leaves it.
 
 | From | Event | Guard | To | Driver action |
 | --- | --- | --- | --- | --- |
 | Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set |
 | Ready | The schedule assigns a slot | The position has free capacity | Running | Create the worktree, start a session with the brief |
 | Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer |
-| Running | Need-info event | None | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second |
+| Running | Need-info event | None | Blocked | Route the event (see "Where a block goes" below) |
 | Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for inspection, and route the event as above |
 | Gating | All gates pass | Every review finding has a disposition | Done | Merge, release successors, re-solve |
 | Gating | A gate fails | Retries left | Ready | Attach the failure log to the next brief, with holdouts as a count only |
-| Gating | A gate fails | No retries left | Blocked | Route the event: to the orchestrator on the first block of this operation, to a human on the second |
-| Blocked | Answer or repair applied | Repair valid | Ready | Re-solve |
-| Done | An upstream statement reopens | None | Planned | Mark the work for redo |
-| Any state | A repair removes the node | None | Cancelled | Stop the session, delete the worktree |
+| Gating | A gate fails | No retries left | Blocked | Route the event as above, and name a split as the first option |
+| Blocked | Answer or repair applied | Repair valid | Ready | Set the block count to zero, re-solve |
+| Done | An upstream statement reopens | None | Planned | Set the block count to zero, mark the work for redo |
+| Any state except Cancelled | A repair removes the node | None | Cancelled | Stop the session, delete the worktree |
 
-**Escalate after a fixed budget.** `pdd.toml` sets the number of retries for each kind of operation, for example two CI rounds for code (as Stripe does) and five attempts for a proof (as generate-verified does). Each retry starts a fresh session with the failure log, not the same context. When the budget is spent, the operation goes to Blocked and the orchestrator decides: split the unit, change the plan, or ask a human. If the same operation is blocked a second time, the driver asks a human directly.
+**Where a block goes.** The driver counts the blocks of each operation since its last repair or redo. The first block goes to the orchestrator. A later block goes into the next questionnaire, marked as a second block, and the orchestrator sends it, so only the orchestrator talks to humans. A repair or a redo sets the count back to zero, so the next block goes to the orchestrator again. Retries are not refilled: a repair that wants more retries must change the plan.
+
+**Events that no row expects.** The table is closed: every pair of state and event has one outcome.
+
+- When a predecessor finishes and not every predecessor is Done, the operation stays Planned and the driver does nothing. This is the normal case for an operation with several predecessors.
+- A failed guard in any other row is an error: the operation goes to Blocked and the event routes like a need-info event.
+- A Planned, Done or Cancelled operation ignores every event that its rows do not list. Ignored means the operation stays exactly as it is and the driver does nothing.
+- On Ready, Running, Gating and Blocked, an event is late or repeated, and is ignored, when a row could have applied it earlier in the same attempt and the operation could have moved from that state to where it is now. An attempt ends at a redo. For example, a second "a gate fails" from the same CI run, after the operation went back to Ready, is ignored. A timeout on a Blocked operation is ignored for the same reason.
+- "An upstream statement reopens" on Ready, Running, Gating or Blocked is an error, because no earlier step explains it: the operation goes to Blocked, and the event routes like any other block.
+- The machine cannot tell a late copy of an event from a new one where its row applies. So the driver tags each event with the session or CI run it comes from, and drops an event from an older session or CI run before it reaches the state machine.
+
+**Escalate after a fixed budget.** `pdd.toml` sets the number of retries for each kind of operation, for example two CI rounds for code (as Stripe does) and five attempts for a proof (as generate-verified does). Each retry starts a fresh session with the failure log, not the same context. When the budget is spent, the operation goes to Blocked, and the driver routes the event and names a split as the first option; the orchestrator may still change the plan or ask a human. A second block goes to a human through the next questionnaire, as "Where a block goes" says.
 
 **Receipts and reproducibility.** Every gate writes a receipt: the gate, the input hashes, the tool versions, the result and the time. Append each receipt to `events.jsonl` with the hash of the previous entry, so a rewrite of history breaks the chain. An agent with git access could still rewrite the log and compute the chain again, so CI signs each receipt and keeps the chain on a protected branch that no agent can push to. Pin every verifier, solver, compiler and its resource limits in the repository, so a proof that passes on one machine passes on every machine. Record each decision as an architecture decision record; a later record supersedes an earlier one, and nobody edits an accepted record.
 
@@ -655,7 +666,7 @@ Each extension point has a file form and a check that the new file must pass:
 | A report form | A template for the reporter | A rendered sample, checked by the owner once |
 | An event source | A mapping from the outside events (review comments, CI, issues) to the event schema | The schema check |
 
-Every one of these files is on the gate surface: hashed, checked against its schema in CI, and changed only through a proposal. A file that fails its schema stops the driver before any agent starts.
+Every one of these files is on the gate surface: hashed, and checked against its schema in CI. Changing or removing a file needs a proposal; a repair may add a new gate file, because a new gate only makes checks stricter. A file that fails its schema stops the driver before any agent starts.
 
 ## Packaging
 
@@ -713,7 +724,7 @@ No plugin combines spec checks, mutants against the statements, guarantee levels
 | Branch coverage as the merge evidence | sdd-superpowers (90%) | Coverage shows that code ran, not that a check would fail on wrong code | Mutants and guarantee levels; coverage stays as a cheap floor | A codebase with no proofs and no mutation testing yet |
 | A review agent as the final check | Superpowers, sdd-superpowers, cc-sdd | A model's review is evidence, not a decision (see Rejected ideas) | Review agents send findings; gates decide | Qualities that no program can check |
 | Many agents in swarms with consensus | Ruflo | More agents add more surface and more messages; consensus among models does not make a claim true | A few positions with fixed paths and metrics; a solver schedules the work | Exploration without frozen statements |
-| Routing and memory that learn from use | Ruflo | Behavior that changes by itself cannot be reproduced or audited | Prompts change only through a proposal, tested on recorded tasks | Never for the agents that touch the trust root |
+| Routing and memory that learn from use | Ruflo | Behavior that changes by itself cannot be reproduced or audited | Prompts change only through a proposal, tested on recorded tasks | For agents that do not touch the trust root, with each change it learns recorded as an event. Never for the agents that touch the trust root |
 | One install that holds everything, the scheduler included | Ruflo, most workflow plugins | The plan and the gates must run without the agent host, in CI and at night | Plugin, driver, configuration and template, versioned apart | A single developer's prototype |
 | Write the prover skills again | — | The Lean packs and the Verus skill of skills-sdlc already hold the craft, and they are tested | Depend on a skills pack for the verifier; add the method on top | When no pack fits, as for Dafny today: its packs check a model or write one implementation, and none bans proof shortcuts |
 
@@ -787,7 +798,7 @@ Four more rules keep questions cheap and safe:
 
 ### Estimates and blockers
 
-Every report to a human starts with the blockers, then gives the finish dates. A blocked node costs time that nobody sees unless a report names it.
+A report that asks for one decision starts with that decision. A status report starts with the blockers, then gives the finish dates. A blocked node costs time that nobody sees unless a report names it.
 
 Report each blocker in one row:
 
@@ -819,7 +830,7 @@ Allow messages back up the pipeline, routed through the orchestrator, but only o
 | Statements T1 and T2 contradict | A proof of `False` from both | Building the proof |
 | Statement T is false of the spec layer | Counterexample against the spec | Running it against the spec |
 | Restate T as T′ | A proof that T′ implies T (or T′ ↔ T) | Building the proof; the implementer then proves T′, and T stays frozen |
-| Source is ambiguous at section S | Two readings and an input where they differ | Human auditor decides; the decision is recorded with a citation |
+| Source is ambiguous at section S | Two readings and an input where they differ | The product owner decides; the decision is recorded with a citation |
 
 Everything else ("T is too strict", "T is hard to prove", "T should allow rounding differences") is rejected without reading. A statement that is hard to prove stays; the implementer asks for proof help, or restates it as an equal or stronger form with a proof, never as a weaker goal.
 
@@ -920,7 +931,7 @@ Mix cheap mechanical mutants with AI mutants, and judge kill statements by gener
 
 | Class | Meaning | Action |
 | --- | --- | --- |
-| Killed by types | The mutant does not compile | Counts as killed; the type system is the evidence |
+| Killed by types | The mutant does not compile | Listed apart as rejected by types, and left out of the kill rate; the type system is the evidence |
 | Proven equivalent | A machine-checked proof that it behaves as the spec does | Not a mutant; archive the proof |
 | Bounded equivalent | An exhaustive check finds no difference up to a stated bound | Not counted as a mutant; the report states the bound |
 | Unresolved | No distinguishing input and no proof of equivalence within the budget | Left out of the kill rate, but counted in the report with the search effort spent. A distinguishing input found later makes it a mutant |
@@ -1026,7 +1037,7 @@ Every mistake that gets past the guards becomes a new guard, the earliest one th
 - Track each guard's run time, its true finds and its false alarms. A guard with many false alarms gets a fix or a removal, not an exception.
 - Give each exception to a guard an expiry date. A gate fails when an expired exception stays.
 
-**Ablate the method itself.** "Every component in a harness encodes an assumption about what the model can't do on its own" (Anthropic). Record that assumption next to each part of the method: each position, each check, each retry limit. When a new model arrives, remove one part at a time on a pilot project and compare the escaped defects. Drop a part that is no longer load-bearing. Never drop a gate that guards a guarantee level only because a model looks better.
+**Ablate the method itself.** "Every component in a harness encodes an assumption about what the model can't do on its own" (Anthropic). Record that assumption next to each part of the method: each position, each check, each retry limit. When a new model arrives, remove one part at a time on a pilot project and compare the escaped defects. Propose to drop a part that is no longer load-bearing; the owner decides. Nothing drops a part on its own. Never drop a gate that guards a guarantee level only because a model looks better.
 
 ## What lives outside the verified core
 
@@ -1142,7 +1153,7 @@ Other methods made choices that this one does not make. Each row gives the idea,
 | --- | --- | --- | --- | --- |
 | An LLM judge closes a gate | Spec Kit's AI-read checklists; StrongDM's satisfaction score; Aristo's neural mode | A judge can be wrong or persuaded, and nothing checks the judge. Its verdict is evidence, never a decision | A model may draft a check; a checker program runs it and decides | Qualities that no program can check, such as tone or usability, as one input to a human decision |
 | No human review at all | StrongDM's dark factory | Some parts have no checker: the spec's meaning, the trusted base, irreversible steps. Removing the human removes the only check on them | Humans review the spec, the trusted base and a short report, never the code line by line | A domain whose behavior a full set of executable scenarios and service clones covers, where errors are cheap and reversible |
-| A human reviews every code change | Light factories such as Stripe Minions | Review load grows with agent output, and an overloaded reviewer approves without reading | Proofs and gates review the code; humans review what no gate covers, and the review itself is measured | Code with no specification and no proofs, such as a quick prototype |
+| A human reviews every code change | Light factories such as Stripe Minions | Review load grows with agent output, and an overloaded reviewer approves without reading | Proofs and gates review the code; humans review what no gate covers, and the review itself is measured | Code with no specification and no proofs, such as a quick prototype; and every change of a project before its first release, while the hand-written checks of stage 0 are the only gate |
 | Drop stored tests; check only with scenarios | StrongDM | We accept the diagnosis that agents rewrite tests to match code, but scenarios judged by a model are weaker evidence than a proof | Frozen hashes, holdouts and mutants protect stored checks; scenarios stay as holdouts | End-to-end behavior that no spec formalizes yet |
 | The spec is the source; code is regenerated | Tessl | Regeneration from the same spec gave different code, so each regeneration needs its proofs again, and a reviewer cannot diff intent | The spec and its statements are frozen checks; the code is a normal artifact that must pass them | A small, pure module whose spec is complete and whose proofs run fast |
 | Natural-language specs only | Kiro (GIVEN/WHEN/THEN), Spec Kit | Plain-language criteria are ambiguous, and an agent reads them as it likes | The core spec is formal; plain language is the echo back to the owner | Behavior at the edges, such as the UI and messages, where no formal spec pays for itself |
@@ -1185,7 +1196,7 @@ The sections follow [PEP 1](https://peps.python.org/pep-0001/), mapped to this m
 
 ### Statuses, roles and records
 
-- **Statuses.** Use the PEP statuses as the proposal states: Draft, Accepted, Provisional, Final, Deferred, Rejected, Withdrawn, Superseded, and Active for standing process documents. Final means frozen.
+- **Statuses.** Use the PEP statuses as the proposal states: Draft, Accepted, Provisional, Final, Deferred, Rejected, Withdrawn, Superseded, and Active for standing process documents. Final means frozen, and records that the implementation and its proof exist.
 - **No edits after Final.** PEPs are "no longer substantially modified" once Accepted, Final, Rejected or Superseded. A frozen statement changes only through a new proposal that carries a Replaces header; the old one carries Superseded-By.
 - **One key proposal each.** PEP 1 recommends "a single key proposal or new idea" per PEP, and its editors may reject a proposal that is too broad. This matches the rule to keep every unit small.
 - **Editors are not deciders.** PEP editors check form and "don't pass judgment on PEPs"; the Steering Council or a named PEP-Delegate decides. Here the orchestrator acts as editor, and the owner, or a delegate the owner names per area, decides. The proposal names its decider in a header.
