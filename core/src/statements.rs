@@ -40,5 +40,41 @@ pub use running_moves_to_gating_when_result_valid::*;
 pub mod unlisted_events_ignored_except_reopen_on_active_states;
 pub use unlisted_events_ignored_except_reopen_on_active_states::*;
 
+#[path = "../../statements/receipts/append_adds_exactly_one_entry.rs"]
+pub mod append_adds_exactly_one_entry;
+pub use append_adds_exactly_one_entry::*;
+
+#[path = "../../statements/receipts/append_keeps_every_earlier_entry.rs"]
+pub mod append_keeps_every_earlier_entry;
+pub use append_keeps_every_earlier_entry::*;
+
+#[path = "../../statements/receipts/append_names_the_hash_of_the_last_entry.rs"]
+pub mod append_names_the_hash_of_the_last_entry;
+pub use append_names_the_hash_of_the_last_entry::*;
+
+#[path = "../../statements/receipts/append_stores_the_given_content_in_the_new_entry.rs"]
+pub mod append_stores_the_given_content_in_the_new_entry;
+pub use append_stores_the_given_content_in_the_new_entry::*;
+
+#[path = "../../statements/receipts/append_to_empty_chain_names_the_start_value.rs"]
+pub mod append_to_empty_chain_names_the_start_value;
+pub use append_to_empty_chain_names_the_start_value::*;
+
+#[path = "../../statements/receipts/verify_accepts_a_chain_where_every_entry_names_the_hash_before_it.rs"]
+pub mod verify_accepts_a_chain_where_every_entry_names_the_hash_before_it;
+pub use verify_accepts_a_chain_where_every_entry_names_the_hash_before_it::*;
+
+#[path = "../../statements/receipts/verify_accepts_the_empty_chain.rs"]
+pub mod verify_accepts_the_empty_chain;
+pub use verify_accepts_the_empty_chain::*;
+
+#[path = "../../statements/receipts/verify_rejects_a_first_entry_that_does_not_name_the_start_value.rs"]
+pub mod verify_rejects_a_first_entry_that_does_not_name_the_start_value;
+pub use verify_rejects_a_first_entry_that_does_not_name_the_start_value::*;
+
+#[path = "../../statements/receipts/verify_rejects_an_entry_that_does_not_name_the_hash_before_it.rs"]
+pub mod verify_rejects_an_entry_that_does_not_name_the_hash_before_it;
+pub use verify_rejects_an_entry_that_does_not_name_the_hash_before_it::*;
+
 verus! {
 } // verus!
