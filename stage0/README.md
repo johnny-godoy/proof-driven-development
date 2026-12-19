@@ -3,7 +3,8 @@
 Stage 0 is the set of hand-written checks that gate this repository until the first release of pdd exists. It does not
 use pdd. The owner reviews all of it, so it is kept small: Python standard library only, one file per gate.
 
-Only the human changes this directory. An agent proposes a change in `proposals/` and stops.
+An agent changes this directory only after the owner accepts a proposal for the change, and the owner's merge of
+the pull request lands it (`CLAUDE.md`, trust boundaries).
 
 ## The gates
 
@@ -42,7 +43,7 @@ CI (`.github/workflows/stage0.yml`) runs the self-test first, then the gates aga
 ## What stage 0 does not check
 
 - Who made a change. Stage 0 cannot tell a commit by the owner from a commit by an agent. Promotion to `frozen`, new
-  lines in `trusted.toml`, changes to `stage0/` and a deliberate contract change all need the owner. Branch protection
+  lines in `trusted.toml`, changes to `stage0/` and a deliberate contract change all need the owner's approval. Branch protection
   and CODEOWNERS on GitHub must enforce that. They are settings outside this repository.
 - That a rejected mutant was refuted. The mutant gate shows that no archived mutant verifies. A verification failure can
   come from a hard proof, not from a refutation at the distinguishing input.

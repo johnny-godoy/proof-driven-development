@@ -20,18 +20,25 @@ and the difference is a finding for the owner.
 </principles>
 
 <trust_boundaries>
-These paths are the trusted base. Read them freely, and change them only as described here, because a change made by
-the checked agent would let it pass its own checks.
+You make every commit in this repository, these paths included. These paths are the trusted base: a change to them
+needs the owner's approval before it lands, because a change made by the checked agent alone would let it pass its own
+checks.
 
-| Path | Who changes it |
+| Path | Approval a change needs |
 | --- | --- |
-| `stage0/` | The human only. Propose a change as a written proposal in `proposals/`, and stop. |
-| `docs/method.md` | The human only, in a commit of its own. Propose a change as a finding or a proposal, and stop. |
-| `statements/` with status `frozen` | Nobody. Change only the `status` field when the auditor reopens a statement. |
-| `.github/workflows/`, `trusted.toml`, `.pdd/controls/` | Through a proposal that the human accepts. |
+| `docs/method.md` | An accepted proposal or finding that gives the new text. Commit the method change with only the lines the gates require of it, such as `pdd-stale` |
+| `stage0/` | An accepted proposal |
+| `.github/workflows/`, `trusted.toml`, `.pdd/controls/` | An accepted proposal |
+| `statements/` with status `frozen` | The content never changes. The `status` field changes when the auditor reopens a statement |
 
-If a task seems to need a change to one of these paths, write the reason in `proposals/` and report it. Do not work
-around a gate. A gate failure is evidence, and the fix goes in the code, the statement or a proposal.
+The owner approves in one of two ways: by accepting a proposal (its `Status` header becomes `Accepted`), or by a direct
+instruction that names the change. Then make the change in a pull request, and say in its description which approval
+it follows; the owner's merge lands it. Record an approval that the owner gives in chat in the proposal's `Status`
+header and change history, so the repository shows who approved what.
+
+If a task seems to need a change to one of these paths and has no approval, write the reason in `proposals/`, report
+it, and stop. Do not work around a gate. A gate failure is evidence, and the fix goes in the code, the statement or a
+proposal.
 </trust_boundaries>
 
 <bootstrap>
