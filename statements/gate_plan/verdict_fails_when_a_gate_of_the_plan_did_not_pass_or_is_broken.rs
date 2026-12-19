@@ -1,7 +1,8 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: 6ae0a6c45cc3a1a6f12d6b8a315604823787af1bddfa2a509c6ff2f2b321803f
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: source/proposal-0007-excerpt.md, "The verdict is pass only when every gate of the plan passed; a fail or a missing result gives fail"
+// pdd-source: proposals/0007-gate-plan.md, "The verdict is pass only when every gate of the plan passed; a fail or a missing result gives fail"
 // pdd-claim: When a gate of the plan has no run at its place with its name, or its run did not pass, or it is broken, the verdict is fail (depends on the open choices: an unknown result gives fail, and a run that names another gate counts as a missing result, and a gate is broken also when a control result is unknown or missing).
 use vstd::prelude::*;
 use crate::gate_plan::spec::*;

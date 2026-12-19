@@ -1,7 +1,8 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: e8073aac45795ff8f2bc5199474d318f20b341bcf5cdfef97d1bdbe997c3fa38
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: source/proposal-0007-excerpt.md, "A gate with no negative control, or with a control that it accepted, is broken"
+// pdd-source: proposals/0007-gate-plan.md, "A gate with no negative control, or with a control that it accepted, is broken"
 // pdd-claim: A gate is broken when it has no negative control, when a control has no result, or when a control did not fail it (depends on the open choices: an unknown control result, and a missing or extra control result, make the gate broken).
 use vstd::prelude::*;
 use crate::gate_plan::spec::*;

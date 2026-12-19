@@ -4,8 +4,9 @@
 // `source/method-excerpt.md` and `source/proposal-0007-excerpt.md`.
 //
 // Four functions are under mutation: `spec_plan`, `spec_verdict`, `spec_gate_broken` and `spec_retry_budget`.
-// Three small helpers are not under mutation, because the plan needs them and a `spec_` function cannot hold them
-// without changing its output: `names_kind`, `name_before` and `insert_by_cost_rank`.
+// Four small helpers are not under mutation, because the plan needs them and a `spec_` function cannot hold them
+// without changing its output: `names_kind`, `name_before`, `insert_by_cost_rank` and
+// `two_gates_of_the_kind_share_a_name`.
 use vstd::prelude::*;
 
 verus! {
@@ -123,8 +124,28 @@ pub open spec fn insert_by_cost_rank(sorted: Seq<Gate>, g: Gate) -> Seq<Gate>
     }
 }
 
+/// Helper, not under mutation: whether two gates of `gates` whose `kinds` name `kind` have the same name.
+/// A gate that is in `gates` twice counts as two gates with the same name.
+pub open spec fn two_gates_of_the_kind_share_a_name(gates: Seq<Gate>, kind: Seq<u8>) -> bool
+    decreases gates.len(),
+{
+    if gates.len() < 2 {
+        false
+    } else if !names_kind(gates[0].kinds, kind) {
+        two_gates_of_the_kind_share_a_name(gates.drop_first(), kind)
+    } else if names_kind(gates[1].kinds, kind) && gates[0].name == gates[1].name {
+        true
+    } else {
+        two_gates_of_the_kind_share_a_name(gates.remove(1), kind) || two_gates_of_the_kind_share_a_name(
+            gates.drop_first(),
+            kind,
+        )
+    }
+}
+
 /// The gates that run for operation kind `kind`, in the order they run: every gate whose `kinds` name `kind`, each
-/// once, ordered by `cost_rank` and then by name. A gate of another kind is left out.
+/// once, ordered by `cost_rank` and then by name. A gate of another kind is left out. `None` when two gates whose
+/// `kinds` name `kind` have the same name.
 ///
 /// Source: "The driver orders the gates of each kind by `cost_rank`" (R-0475); "Run the cheap gates first." (R-0633);
 /// proposal 0007: "The plan for a kind holds exactly the gates whose `kinds` name it, each once, ordered by
@@ -135,17 +156,30 @@ pub open spec fn insert_by_cost_rank(sorted: Seq<Gate>, g: Gate) -> Seq<Gate>
 /// gatekeeper row: "Runs every gate". The plan is the list of gates; whether the driver runs the later gates after a
 /// fail does not change the verdict, because one fail already gives fail (see `spec_verdict`).
 ///
-/// OPEN: a gate whose `kinds` names the kind twice is in the plan once. Two gate files with the same name are both in
-/// the plan; the schema check of the gate files is the place to reject that.
-pub open spec fn spec_plan(gates: Seq<Gate>, kind: Seq<u8>) -> Seq<Gate>
+/// OPEN: a gate whose `kinds` names the kind twice is in the plan once.
+///
+/// OPEN: two gates whose `kinds` name the kind and that have the same name give no plan (`None`), and the driver stops
+/// before any agent starts, as for a gate file that fails its schema. Source: proposal 0007, "The plan for a kind
+/// holds exactly the gates whose `kinds` name it, each once", and "A gate file or `pdd.toml` that fails its schema
+/// stops the driver before any agent starts". With two gate files of one name, "each once" cannot hold for both, so
+/// the core rejects the input itself instead of resting on the schema check outside it. Two gates with the same name
+/// where only one names the kind give a plan, because only that one is in it.
+pub open spec fn spec_plan(gates: Seq<Gate>, kind: Seq<u8>) -> Option<Seq<Gate>>
     decreases gates.len(),
 {
-    if gates.len() == 0 {
-        Seq::empty()
-    } else if names_kind(gates.last().kinds, kind) {
-        insert_by_cost_rank(spec_plan(gates.drop_last(), kind), gates.last())
+    if two_gates_of_the_kind_share_a_name(gates, kind) {
+        None
+    } else if gates.len() == 0 {
+        Some(Seq::empty())
     } else {
-        spec_plan(gates.drop_last(), kind)
+        match spec_plan(gates.drop_last(), kind) {
+            None => None,
+            Some(p) => if names_kind(gates.last().kinds, kind) {
+                Some(insert_by_cost_rank(p, gates.last()))
+            } else {
+                Some(p)
+            },
+        }
     }
 }
 
@@ -260,10 +294,10 @@ proof fn golden_plan_orders_two_gates_of_one_kind_by_cost_rank() {
             Gate { name: seq![b'a'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x']] },
         ],
         seq![b'p'],
-    ) == seq![
+    ) == Some(seq![
         Gate { name: seq![b'a'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x']] },
         Gate { name: seq![b'b'], kinds: seq![seq![b'p']], cost_rank: 30, negative_controls: seq![seq![b'x']] },
-    ]) by (compute);
+    ])) by (compute);
 }
 
 // "The plan for a kind holds exactly the gates whose `kinds` name it": a gate of kind code is left out of the plan of
@@ -275,9 +309,9 @@ proof fn golden_plan_leaves_out_a_gate_of_another_kind() {
             Gate { name: seq![b'b'], kinds: seq![seq![b'p']], cost_rank: 20, negative_controls: seq![seq![b'x']] },
         ],
         seq![b'p'],
-    ) == seq![
+    ) == Some(seq![
         Gate { name: seq![b'b'], kinds: seq![seq![b'p']], cost_rank: 20, negative_controls: seq![seq![b'x']] },
-    ]) by (compute);
+    ])) by (compute);
 }
 
 // "The plan for a kind holds exactly the gates whose `kinds` name it": a gate whose kinds are [code, proof] is in the
@@ -293,14 +327,14 @@ proof fn golden_plan_keeps_a_gate_that_names_the_kind_second() {
             },
         ],
         seq![b'p'],
-    ) == seq![
+    ) == Some(seq![
         Gate {
             name: seq![b'a'],
             kinds: seq![seq![b'c'], seq![b'p']],
             cost_rank: 10,
             negative_controls: seq![seq![b'x']],
         },
-    ]) by (compute);
+    ])) by (compute);
 }
 
 // OPEN tie: "The driver orders the gates of each kind by `cost_rank`" does not order a tie; by name is the default.
@@ -312,10 +346,41 @@ proof fn golden_plan_orders_a_tie_in_cost_rank_by_name() {
             Gate { name: seq![b'a'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x']] },
         ],
         seq![b'p'],
-    ) == seq![
+    ) == Some(seq![
         Gate { name: seq![b'a'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x']] },
         Gate { name: seq![b'z'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x']] },
-    ]) by (compute);
+    ])) by (compute);
+}
+
+// OPEN same name: "each once": two gates of kind proof with the same name "a" give no plan.
+proof fn golden_plan_none_when_two_gates_of_the_kind_have_the_same_name() {
+    assert(spec_plan(
+        seq![
+            Gate { name: seq![b'a'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x']] },
+            Gate { name: seq![b'b'], kinds: seq![seq![b'p']], cost_rank: 20, negative_controls: seq![seq![b'x']] },
+            Gate {
+                name: seq![b'a'],
+                kinds: seq![seq![b'c'], seq![b'p']],
+                cost_rank: 30,
+                negative_controls: seq![seq![b'y']],
+            },
+        ],
+        seq![b'p'],
+    ) == None::<Seq<Gate>>) by (compute);
+}
+
+// OPEN same name: two gates with the same name "a", of which only the first names kind proof: the plan of kind proof
+// holds that one.
+proof fn golden_plan_some_when_only_one_of_two_gates_with_the_same_name_names_the_kind() {
+    assert(spec_plan(
+        seq![
+            Gate { name: seq![b'a'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x']] },
+            Gate { name: seq![b'a'], kinds: seq![seq![b'c']], cost_rank: 20, negative_controls: seq![seq![b'y']] },
+        ],
+        seq![b'p'],
+    ) == Some(seq![
+        Gate { name: seq![b'a'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x']] },
+    ])) by (compute);
 }
 
 // "The verdict is pass only when every gate of the plan passed": two gates that pass, each with a control that failed

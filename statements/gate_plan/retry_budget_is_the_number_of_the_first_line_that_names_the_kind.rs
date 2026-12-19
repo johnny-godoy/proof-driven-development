@@ -1,7 +1,8 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: 83fc2024199b0ef799146cd9eb8e9b6fe8a858034bfac8863903a85e8694f2b5
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: source/method-excerpt.md, "R-0435: pdd.toml sets the number of retries for each kind of operation, in a [budgets.retries] table."
+// pdd-source: docs/method.md, "Running it on Claude Code": "`pdd.toml` sets the number of retries for each kind of operation"
 // pdd-claim: When a line of the retry table names the kind, the retry budget is the number of the first such line (depends on the open choice: a kind named twice takes its first line).
 use vstd::prelude::*;
 use crate::gate_plan::spec::*;

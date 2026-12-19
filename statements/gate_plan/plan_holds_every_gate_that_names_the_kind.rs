@@ -1,46 +1,65 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: abc8d3dd5cca0c138d6b216b62a1205b18fc0f5ddd25b60353c9fce9a68ebbea
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: source/proposal-0007-excerpt.md, "The plan for a kind holds exactly the gates whose `kinds` name it, each once, ordered by `cost_rank`"
-// pdd-claim: Each gate of the input whose kinds name the kind is in the plan.
+// pdd-source: proposals/0007-gate-plan.md, "The plan for a kind holds exactly the gates whose `kinds` name it, each once, ordered by `cost_rank`"
+// pdd-claim: When there is a plan, each gate of the input whose kinds name the kind is in it.
 use vstd::prelude::*;
 use crate::gate_plan::spec::*;
 
 verus! {
 
-pub open spec fn plan_holds_every_gate_that_names_the_kind(gates: Seq<Gate>, kind: Seq<u8>, out: Seq<Gate>) -> bool
-    decreases gates.len(), out.len(), if gates.len() > 0 { gates[0].kinds.len() } else { 0 },
+pub open spec fn plan_holds_every_gate_that_names_the_kind(
+    gates: Seq<Gate>,
+    kind: Seq<u8>,
+    out: Option<Seq<Gate>>,
+) -> bool
+    decreases
+        gates.len(),
+        match out {
+            Some(p) => p.len(),
+            None => 0,
+        },
+        if gates.len() > 0 { gates[0].kinds.len() } else { 0 },
 {
-    if gates.len() == 0 {
-        true
-    } else if gates.len() > 1 {
-        plan_holds_every_gate_that_names_the_kind(seq![gates[0]], kind, out)
-            && plan_holds_every_gate_that_names_the_kind(gates.drop_first(), kind, out)
-    } else if out.len() > 0 {
-        out[0] == gates[0] || plan_holds_every_gate_that_names_the_kind(gates, kind, out.drop_first())
-    } else if gates[0].kinds.len() == 0 {
-        true
-    } else if gates[0].kinds[0] == kind {
-        false
-    } else {
-        plan_holds_every_gate_that_names_the_kind(
-            seq![Gate { kinds: gates[0].kinds.drop_first(), ..gates[0] }],
-            kind,
-            out,
-        )
+    match out {
+        None => true,
+        Some(p) => if gates.len() == 0 {
+            true
+        } else if gates.len() > 1 {
+            plan_holds_every_gate_that_names_the_kind(seq![gates[0]], kind, out)
+                && plan_holds_every_gate_that_names_the_kind(gates.drop_first(), kind, out)
+        } else if p.len() > 0 {
+            p[0] == gates[0] || plan_holds_every_gate_that_names_the_kind(gates, kind, Some(p.drop_first()))
+        } else if gates[0].kinds.len() == 0 {
+            true
+        } else if gates[0].kinds[0] == kind {
+            false
+        } else {
+            plan_holds_every_gate_that_names_the_kind(
+                seq![Gate { kinds: gates[0].kinds.drop_first(), ..gates[0] }],
+                kind,
+                out,
+            )
+        },
     }
 }
 
 proof fn plan_holds_every_gate_that_names_the_kind_holds(gates: Seq<Gate>, kind: Seq<u8>)
     ensures plan_holds_every_gate_that_names_the_kind(gates, kind, spec_plan(gates, kind)),
 {
-    plan_holds_every_gate_that_names_the_kind_plan_contains(gates, kind);
-    plan_holds_every_gate_that_names_the_kind_all(gates, kind, spec_plan(gates, kind));
+    match spec_plan(gates, kind) {
+        None => {},
+        Some(p) => {
+            plan_holds_every_gate_that_names_the_kind_plan_contains(gates, kind, p);
+            plan_holds_every_gate_that_names_the_kind_all(gates, kind, p);
+        },
+    }
 }
 
 proof fn plan_holds_every_gate_that_names_the_kind_single(g: Gate, kind: Seq<u8>, out: Seq<Gate>)
     ensures
-        plan_holds_every_gate_that_names_the_kind(seq![g], kind, out) == (out.contains(g) || !names_kind(
+        plan_holds_every_gate_that_names_the_kind(seq![g], kind, Some(out)) == (out.contains(g) || !names_kind(
             g.kinds,
             kind,
         )),
@@ -74,7 +93,7 @@ proof fn plan_holds_every_gate_that_names_the_kind_single(g: Gate, kind: Seq<u8>
 
 proof fn plan_holds_every_gate_that_names_the_kind_all(gates: Seq<Gate>, kind: Seq<u8>, out: Seq<Gate>)
     requires forall|i: int| 0 <= i < gates.len() && names_kind(gates[i].kinds, kind) ==> out.contains(#[trigger] gates[i]),
-    ensures plan_holds_every_gate_that_names_the_kind(gates, kind, out),
+    ensures plan_holds_every_gate_that_names_the_kind(gates, kind, Some(out)),
     decreases gates.len(),
 {
     if gates.len() == 1 {
@@ -125,33 +144,36 @@ proof fn plan_holds_every_gate_that_names_the_kind_insert(s: Seq<Gate>, g: Gate)
     }
 }
 
-proof fn plan_holds_every_gate_that_names_the_kind_plan_contains(gates: Seq<Gate>, kind: Seq<u8>)
-    ensures
-        forall|i: int|
-            0 <= i < gates.len() && names_kind(gates[i].kinds, kind) ==> spec_plan(gates, kind).contains(
-                #[trigger] gates[i],
-            ),
+proof fn plan_holds_every_gate_that_names_the_kind_plan_contains(gates: Seq<Gate>, kind: Seq<u8>, p: Seq<Gate>)
+    requires spec_plan(gates, kind) == Some(p),
+    ensures forall|i: int| 0 <= i < gates.len() && names_kind(gates[i].kinds, kind) ==> p.contains(#[trigger] gates[i]),
     decreases gates.len(),
 {
     if gates.len() > 0 {
         let d = gates.drop_last();
-        plan_holds_every_gate_that_names_the_kind_plan_contains(d, kind);
-        let p = spec_plan(d, kind);
-        if names_kind(gates.last().kinds, kind) {
-            plan_holds_every_gate_that_names_the_kind_insert(p, gates.last());
-        }
-        assert forall|i: int| 0 <= i < gates.len() && names_kind(gates[i].kinds, kind) implies spec_plan(
-            gates,
-            kind,
-        ).contains(#[trigger] gates[i]) by {
-            if i < gates.len() - 1 {
-                assert(d[i] == gates[i]);
-                assert(p.contains(d[i]));
+        match spec_plan(d, kind) {
+            None => {},
+            Some(q) => {
+                plan_holds_every_gate_that_names_the_kind_plan_contains(d, kind, q);
                 if names_kind(gates.last().kinds, kind) {
-                    let m = choose|m: int| 0 <= m < p.len() && p[m] == d[i];
-                    assert(insert_by_cost_rank(p, gates.last()).contains(p[m]));
+                    plan_holds_every_gate_that_names_the_kind_insert(q, gates.last());
+                    assert(p == insert_by_cost_rank(q, gates.last()));
+                } else {
+                    assert(p == q);
                 }
-            }
+                assert forall|i: int| 0 <= i < gates.len() && names_kind(gates[i].kinds, kind) implies p.contains(
+                    #[trigger] gates[i],
+                ) by {
+                    if i < gates.len() - 1 {
+                        assert(d[i] == gates[i]);
+                        assert(q.contains(d[i]));
+                        if names_kind(gates.last().kinds, kind) {
+                            let m = choose|m: int| 0 <= m < q.len() && q[m] == d[i];
+                            assert(insert_by_cost_rank(q, gates.last()).contains(q[m]));
+                        }
+                    }
+                }
+            },
         }
     }
 }

@@ -1,7 +1,8 @@
-// pdd-status: red
+// pdd-status: provisional
+// pdd-sha256: 71b15bc74a876adc1b615c7b1313ee2f3a623c6bd252fcf5b45c05227c39073e
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: source/method-excerpt.md, "| A gate | A gate file and at least one negative control | The gate self-test: the control must fail the gate |"
+// pdd-source: docs/method.md, "The deterministic parts": "| A gate | A gate file and at least one negative control | The gate self-test: the control must fail the gate |"
 // pdd-claim: A gate with at least one negative control, one result for each control, and every result a fail, is not broken.
 use vstd::prelude::*;
 use crate::gate_plan::spec::*;

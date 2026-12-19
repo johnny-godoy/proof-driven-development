@@ -16,13 +16,13 @@ pub use plan_has_one_place_for_each_gate_that_names_the_kind::*;
 pub mod plan_holds_every_gate_that_names_the_kind;
 pub use plan_holds_every_gate_that_names_the_kind::*;
 
-#[path = "../../statements/gate_plan/plan_orders_gates_of_equal_cost_rank_by_name.rs"]
-pub mod plan_orders_gates_of_equal_cost_rank_by_name;
-pub use plan_orders_gates_of_equal_cost_rank_by_name::*;
+#[path = "../../statements/gate_plan/plan_is_none_exactly_when_two_gates_of_the_kind_have_the_same_name.rs"]
+pub mod plan_is_none_exactly_when_two_gates_of_the_kind_have_the_same_name;
+pub use plan_is_none_exactly_when_two_gates_of_the_kind_have_the_same_name::*;
 
-#[path = "../../statements/gate_plan/plan_runs_cheaper_gates_first.rs"]
-pub mod plan_runs_cheaper_gates_first;
-pub use plan_runs_cheaper_gates_first::*;
+#[path = "../../statements/gate_plan/plan_orders_gates_by_cost_rank_then_by_name.rs"]
+pub mod plan_orders_gates_by_cost_rank_then_by_name;
+pub use plan_orders_gates_by_cost_rank_then_by_name::*;
 
 #[path = "../../statements/gate_plan/retry_budget_is_none_for_a_kind_that_no_line_names.rs"]
 pub mod retry_budget_is_none_for_a_kind_that_no_line_names;
