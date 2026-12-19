@@ -288,7 +288,8 @@ SEQUENCE_OPERATORS = """
     no-append      s.push(x)              ->  s: nothing is appended
     drop-history   s.push(x)              ->  seq![x]: the earlier entries are lost
     front-not-back s.drop_last()          ->  s.drop_first()
-    negate-ne      a != b                 ->  a == b
+    negate-ne      a != b                 ->  a == b; not in a length test of the measure of a
+                                              recursive function (see never-branch)
     other-variant  E::A                   ->  E::B, for each other variant B of a field-less enum E
     never-branch   if c {                 ->  if false {: the branch is never taken; not for a
                                               test `s.len() == 0`, which guards an index into s
@@ -357,8 +358,16 @@ def sequence_sites(fn, enums=None):
 
     def line(pos):
         return fn[:pos].count(chr(10)) + 1
+    measure = re.search(r"decreases\s+(\w+)\.len\(\)", fn[:body])
+
+    def guards_call(cond):
+        """A length test of the measure of a recursive function: changing it can let the recursive call run on an
+        empty sequence, so the mutant fails its termination check and no input decides it."""
+        return bool(recursive and measure and cond.startswith(measure.group(1) + ".")
+                    and re.fullmatch(r"\w+\.len\(\) (?:==|!=) \w+(?:\.\w+)*(?:\.len\(\))?", cond))
     for m in re.finditer(r" != ", fn):
-        if m.start() > body:
+        cond = re.search(r"\bif (.+?) \{\n", fn[fn.rindex(chr(10), 0, m.start()):])
+        if m.start() > body and not (cond and guards_call(cond.group(1))):
             yield "negate-ne", m.start(), m.end(), " == ", f"negate the inequality of line {line(m.start())}"
     for enum, variants in enums.items():
         for m in re.finditer(rf"\b{enum}::(\w+)\b(?!\s*[{{(])", fn):
@@ -367,15 +376,12 @@ def sequence_sites(fn, enums=None):
                     if v != m.group(1):
                         yield ("other-variant", m.start(), m.end(), f"{enum}::{v}",
                                f"{snake(v)} not {snake(m.group(1))} at line {line(m.start())}")
-    measure = re.search(r"decreases\s+(\w+)\.len\(\)", fn[:body])
     for m in re.finditer(r"\bif (.+?) \{\n", fn):
         if m.start() < body:
             continue
         cond = m.group(1)
         guards_index = re.fullmatch(r"[\w.]+\.len\(\) == 0", cond)
-        guards_call = (recursive and measure and cond.startswith(measure.group(1) + ".")
-                       and re.fullmatch(r"\w+\.len\(\) (?:==|!=) \w+(?:\.\w+)*(?:\.len\(\))?", cond))
-        if not (guards_index or guards_call):
+        if not (guards_index or guards_call(cond)):
             yield "never-branch", m.start(1), m.end(1), "false", f"never take the branch of line {line(m.start())}"
         yield "always-branch", m.start(1), m.end(1), "true", f"always take the branch of line {line(m.start())}"
     for m in re.finditer(r"\bSome\(", fn):
