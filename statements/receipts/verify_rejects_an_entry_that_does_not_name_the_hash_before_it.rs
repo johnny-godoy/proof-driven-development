@@ -1,5 +1,4 @@
-// pdd-status: provisional
-// pdd-sha256: 183ea5f805d5b185a3fb23fcded24d52b852a494da07d22732c4a2ef20b64549
+// pdd-status: reopened
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: source/method-excerpt.md, line 578: "Append each receipt to `events.jsonl` with the hash of the previous entry, so a rewrite of history breaks the chain."
