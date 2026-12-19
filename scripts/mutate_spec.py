@@ -292,11 +292,14 @@ SEQUENCE_OPERATORS = """
                                               recursive function (see never-branch)
     other-variant  E::A                   ->  E::B, for each other variant B of a field-less enum E
     never-branch   if c {                 ->  if false {: the branch is never taken; not for a
-                                              test `s.len() == 0`, which guards an index into s
-                                              (its value on the empty sequence is unspecified, so
-                                              no input decides the mutant), nor for a length test
-                                              of the measure of a recursive function, which guards
-                                              the recursive call
+                                              test `x.len() == 0`, because the branches below it
+                                              may index an empty sequence (an unspecified value,
+                                              so no input decides the mutant) or recurse on it (the
+                                              mutant fails its termination check); nor for a length
+                                              test of the measure of a recursive function, for the
+                                              same reason. The skip is by syntax, so it may also
+                                              skip a mutant that could be judged, such as one whose
+                                              earlier branches already show the length is not 0
     always-branch  if c {                 ->  if true {: the branch is always taken
     no-result      Some(x)                ->  None
     no-sort        insert_by_cost_rank(s, g) -> s.push(g): the gate is added unsorted
@@ -361,8 +364,9 @@ def sequence_sites(fn, enums=None):
     measure = re.search(r"decreases\s+(\w+)\.len\(\)", fn[:body])
 
     def guards_call(cond):
-        """A length test of the measure of a recursive function: changing it can let the recursive call run on an
-        empty sequence, so the mutant fails its termination check and no input decides it."""
+        """A length test of the measure of a recursive function: changing it may let the recursive call run on an
+        empty sequence, so the mutant fails its termination check and no input decides it. The test is by syntax:
+        where earlier branches already show the length is not 0, a judgeable mutant is skipped too."""
         return bool(recursive and measure and cond.startswith(measure.group(1) + ".")
                     and re.fullmatch(r"\w+\.len\(\) (?:==|!=) \w+(?:\.\w+)*(?:\.len\(\))?", cond))
     for m in re.finditer(r" != ", fn):
