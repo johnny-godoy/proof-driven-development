@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-20), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e` |
@@ -137,3 +137,4 @@ Each one stays near 400 lines and one topic:
 
 - 2026-12-20: Draft.
 - 2026-12-20: The reason for the `claude` command is the subscription, not the API (the owner, in chat).
+- 2026-12-20: Accepted by the owner in chat ("Accept proposal 0009").
