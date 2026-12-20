@@ -6,11 +6,13 @@ pub open spec fn mutant_verdict(plan: Seq<Gate>, runs: Seq<GateRun>) -> Verdict
     decreases plan.len(),
 {
     if plan.len() == 0 {
-        Verdict::Pass
+        Verdict::Fail
     } else if runs.len() == 0 || runs[0].name != plan[0].name || runs[0].result != GateResult::Pass {
         Verdict::Fail
     } else if plan.len() == 1 && spec_gate_broken(plan[0], runs[0].control_results) {
         Verdict::Fail
+    } else if plan.len() == 1 {
+        Verdict::Pass
     } else {
         mutant_verdict(plan.drop_first(), runs.drop_first())
     }

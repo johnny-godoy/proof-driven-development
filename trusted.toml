@@ -36,7 +36,7 @@ proposal = "proposals/0005-receipt-hash-chain.md"
 
 [[mutants]]
 unit = "gate_plan"
-spec = 45
-red_team = 15
-code = 8
+spec = 51
+red_team = 18
+code = 10
 proposal = "proposals/0007-gate-plan.md"

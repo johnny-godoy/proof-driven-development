@@ -1,9 +1,9 @@
-// pdd-status: reopened
-// pdd-sha256: bea882a3d3229b58d957196cfee8fc7b91c261832817bb9f9f4596c2e96e3e85
+// pdd-status: frozen
+// pdd-sha256: 86762f26b284d8601d2ff562c06a4cb68522e1d91283d0397115685868774d1c
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: docs/method.md, "Mechanical gates": "**Run the cheap gates first.** Order the gates of each kind by cost: format, parse, build, the fast tests, then proofs and mutants." and proposals/0007-gate-plan.md, "the order of two gates with the same `cost_rank` (by name is the expected default)"
-// pdd-claim: When there is a plan, of two neighbouring gates in it, the first has a lower cost rank than the second, or the same cost rank and a name that comes no later in byte order, so the cheap gates run first (depends on the open choice: a tie in cost rank runs in the byte order of the names).
+// pdd-source: docs/method.md, "Mechanical gates": "**Run the cheap gates first.** Order the gates of each kind by cost: format, parse, build, the fast tests, then proofs and mutants." and proposals/0007-gate-plan.md, "the order of two gates with the same `cost_rank` (by name is the expected default)" and decisions/0007-gate-plan.md, "Two gates with the same cost rank run in the byte order of their names: Yes."
+// pdd-claim: When there is a plan, of two neighbouring gates in it, the first has a lower cost rank than the second, or the same cost rank and a name that comes no later in byte order, so the cheap gates run first (decision 0007: a tie in cost rank runs in the byte order of the names).
 use vstd::prelude::*;
 use crate::gate_plan::spec::*;
 

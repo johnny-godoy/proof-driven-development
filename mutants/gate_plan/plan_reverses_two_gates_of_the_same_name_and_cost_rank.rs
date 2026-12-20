@@ -1,7 +1,7 @@
 // pdd-mutant: gate_plan/plan_reverses_two_gates_of_the_same_name_and_cost_rank
 // pdd-input: (seq![Gate { name: seq![b'a'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x']] }, Gate { name: seq![b'a'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x'], seq![b'y']] }], seq![b'p'])
 // pdd-idea: Two different gate files with the same name and cost rank run in the reverse of their input order.
-// pdd-why-wrong: OPEN: the order of a tie in cost rank ("by name is the expected default"); and "each once": two gates of the kind with the same name give no plan (OPEN choice).
+// pdd-why-wrong: decision 0007: a tie in cost rank runs in the byte order of the names; and decision 0007: two gates with the same name give no plan.
 pub open spec fn mutant_plan(gates: Seq<Gate>, kind: Seq<u8>) -> Option<Seq<Gate>> {
     // The plan of two gates of the kind, ordered by cost rank and then by name, without the check of repeated names.
     let p = if gates.len() == 2 && names_kind(gates[0].kinds, kind) && names_kind(gates[1].kinds, kind) {
