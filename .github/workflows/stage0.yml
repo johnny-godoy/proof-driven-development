@@ -1,6 +1,9 @@
 # Stage 0: the hand-written gates. They do not use pdd.
-# First the self-test runs every control through its gate; then the gates run
-# on the change. A change to this file goes through a proposal (CLAUDE.md).
+# The self-test runs every control through its gate. Each unit judges its spec
+# mutants and generates its code mutants in a job of its own, so the units run
+# in parallel. The last job takes the generated mutants of every unit and runs
+# the gates on the change. A change to this file goes through a proposal or a
+# direct approval of the owner (CLAUDE.md).
 name: stage0
 
 on:
@@ -12,9 +15,9 @@ permissions:
   contents: read
 
 jobs:
-  stage0:
+  selftest:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -30,40 +33,86 @@ jobs:
       - name: Controls of the loop scripts
         run: python3 scripts/test_loop.py
 
-      - name: Statements are complete and wired, and step ensures each one
-        run: python3 scripts/check_statements.py --unit machine --implementation core/src/machine/step.rs step
+  unit:
+    name: "unit ${{ matrix.unit }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - unit: machine
+            code: core/src/machine/step.rs
+            implementations: >-
+              --implementation core/src/machine/step.rs step
+          - unit: receipts
+            code: core/src/receipts/chain.rs
+            implementations: >-
+              --implementation core/src/receipts/chain.rs append
+              --implementation core/src/receipts/chain.rs verify
+          - unit: gate_plan
+            code: core/src/gate_plan/plan.rs
+            implementations: >-
+              --implementation core/src/gate_plan/plan.rs plan
+              --implementation core/src/gate_plan/plan.rs verdict
+              --implementation core/src/gate_plan/plan.rs gate_broken
+              --implementation core/src/gate_plan/plan.rs retry_budget
+    env:
+      UNIT: ${{ matrix.unit }}
+      CODE: ${{ matrix.code }}
+      IMPLEMENTATIONS: ${{ matrix.implementations }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Verus
+        run: echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
+
+      - name: Statements are complete and wired, and the implementation ensures each one
+        # IMPLEMENTATIONS is split into words on purpose.
+        run: python3 scripts/check_statements.py --unit "$UNIT" $IMPLEMENTATIONS
 
       - name: Judge every spec mutant (fails unless each is killed or proven equivalent)
-        run: python3 scripts/run_mutants.py --unit machine
+        run: python3 scripts/run_mutants.py --unit "$UNIT"
 
       - name: Generate the code mutants for the stage 0 mutant gates
-        run: python3 scripts/mutate_code.py core/src/machine/step.rs
+        run: python3 scripts/mutate_code.py "$CODE" --unit "$UNIT"
 
-      - name: "Receipts: statements are complete and wired, and append and verify ensure each one"
-        run: >-
-          python3 scripts/check_statements.py --unit receipts
-          --implementation core/src/receipts/chain.rs append
-          --implementation core/src/receipts/chain.rs verify
+      - name: Pack the generated mutants for the gates job
+        run: tar -cf "mutants-$UNIT.tar" "mutants/$UNIT/generated" "mutants/$UNIT/code"
 
-      - name: "Receipts: judge every spec mutant (fails unless each is killed or proven equivalent)"
-        run: python3 scripts/run_mutants.py --unit receipts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-${{ matrix.unit }}
+          path: mutants-${{ matrix.unit }}.tar
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: "Receipts: generate the code mutants for the stage 0 mutant gates"
-        run: python3 scripts/mutate_code.py core/src/receipts/chain.rs --unit receipts
+  # The branch rule requires the check named stage0. This job runs only
+  # after every other job passed, so its result stands for the whole run.
+  stage0:
+    needs: [selftest, unit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: "Gate plan: statements are complete and wired, and the four functions ensure each one"
-        run: >-
-          python3 scripts/check_statements.py --unit gate_plan
-          --implementation core/src/gate_plan/plan.rs plan
-          --implementation core/src/gate_plan/plan.rs verdict
-          --implementation core/src/gate_plan/plan.rs gate_broken
-          --implementation core/src/gate_plan/plan.rs retry_budget
+      - name: Install the pinned Verus
+        run: echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
 
-      - name: "Gate plan: judge every spec mutant (fails unless each is killed or proven equivalent)"
-        run: python3 scripts/run_mutants.py --unit gate_plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-*
+          path: ${{ runner.temp }}/mutants
+          merge-multiple: true
 
-      - name: "Gate plan: generate the code mutants for the stage 0 mutant gates"
-        run: python3 scripts/mutate_code.py core/src/gate_plan/plan.rs --unit gate_plan
+      - name: Unpack the generated mutants of every unit
+        run: for f in "$RUNNER_TEMP"/mutants/mutants-*.tar; do tar -xf "$f"; done
 
       - name: Gates on this change
         env:
