@@ -23,13 +23,37 @@ use vstd::prelude::Ghost;
 /// The receipt schema, as committed.
 const RECEIPT_SCHEMA: &str = include_str!("../../.pdd/schemas/receipt.schema.json");
 
-/// The result of one gate run.
+/// The result of one gate run, in the form a receipt writes it. It is the JSON form of the core's
+/// `pdd_core::gate_plan::spec::GateResult`, which has no serde derives. The two conversions below match every
+/// variant, so a new variant in the core stops the driver from compiling until this form follows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GateResult {
     Pass,
     Fail,
     Unknown,
+}
+
+impl From<&pdd_core::gate_plan::spec::GateResult> for GateResult {
+    fn from(r: &pdd_core::gate_plan::spec::GateResult) -> Self {
+        use pdd_core::gate_plan::spec::GateResult as Core;
+        match r {
+            Core::Pass => GateResult::Pass,
+            Core::Fail => GateResult::Fail,
+            Core::Unknown => GateResult::Unknown,
+        }
+    }
+}
+
+impl From<GateResult> for pdd_core::gate_plan::spec::GateResult {
+    fn from(r: GateResult) -> Self {
+        use pdd_core::gate_plan::spec::GateResult as Core;
+        match r {
+            GateResult::Pass => Core::Pass,
+            GateResult::Fail => Core::Fail,
+            GateResult::Unknown => Core::Unknown,
+        }
+    }
 }
 
 /// One gate run, with the fields the method names (decision 0006 gives their types).
