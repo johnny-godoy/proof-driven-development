@@ -1,0 +1,7 @@
+name = "no-such-program"
+kinds = ["mapping"]
+when = "every-commit"
+cost_rank = 1
+command = ["pdd-test-no-such-program"]
+inputs = []
+negative_controls = ["anything"]
