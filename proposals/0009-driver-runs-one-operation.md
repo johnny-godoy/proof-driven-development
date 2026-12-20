@@ -63,7 +63,8 @@ One operation, one unit, no scheduler, no orchestrator yet. The driver:
    names included, and asks the core for the plan and the retry budget of every kind. When a file fails its schema, a
    kind has no plan, or the retry table is rejected, it stops before any agent starts (decision 0007).
 2. **Runs a worker.** Creates a worktree for the operation, writes the brief, and starts
-   `claude -p --output-format json` with the position's agent file. It reads only the result file, checked against its
+   `claude -p --output-format json` with the position's agent file. The driver uses the `claude` command, not the
+   Agent SDK, so that sessions run on the owner's Claude Code subscription within its terms, not at API prices. It reads only the result file, checked against its
    schema. A session that ends without a valid result file is a failed attempt.
 3. **Runs the gates.** In the order of the plan. The verifier adapter maps each command's result to pass, fail or
    unknown: in this slice, exit code 0 is pass, any other code is fail, and a timeout or a crash is unknown. When a gate
@@ -118,7 +119,7 @@ Each one stays near 400 lines and one topic:
 | Idea | Why not |
 | --- | --- |
 | The driver in Python, calling a small Rust program that wraps the core (JSON on stdin and stdout) | The method allows it, and Python is quick to write. But every type is then written twice, once in Rust and once in Python, and the JSON layer between them is a boundary that can only be sampled. With Rust, the call is direct and the boundary does not exist |
-| The driver on the Claude Agent SDK | Its Python and TypeScript SDKs bring the same two-language boundary. `claude -p` is the method's second option. It gives the result as JSON, and with `--output-format stream-json` every tool call too |
+| The driver on the Claude Agent SDK | The SDK bills each session to an API key. `claude -p` runs on the owner's Claude Code subscription, within its terms, and long coding sessions cost much less that way than at API prices. `claude -p` is the method's second option, and it gives the result as JSON, and every tool call with `--output-format stream-json` |
 | Rewrite the decisions in the driver and test them against the core | Two copies drift. A test can only sample what the proof covers |
 | Start the orchestrator on a block in this slice | It needs repairs, which need the plan store and the repair proofs (proposal 0002, part 4). A block that stops the driver and waits for the owner is safe, and it is what a second block does anyway |
 | One pull request for the whole driver | It would be several thousand lines, too large for one review |
@@ -127,8 +128,12 @@ Each one stays near 400 lines and one topic:
 
 1. The orchestrator, repairs and the plan store with several operations: the next proposal.
 2. The CI signature of each receipt and the protected branch (R-0441, R-0445), still open from proposal 0005.
-3. The context manifest (R-0230): `claude -p --output-format stream-json` gives every tool call of a session. Recording them is a later pull request.
+3. A finding for the method: "Running it on Claude Code" offers "Python on the Claude Agent SDK, or a loop over
+   `claude -p --output-format json`" (R-0407) as equal options and does not give the cost. A later method proposal can
+   say that the `claude` command runs on a Claude Code subscription and the SDK on API billing.
+4. The context manifest (R-0230): `claude -p --output-format stream-json` gives every tool call of a session. Recording them is a later pull request.
 
 ## Change History
 
 - 2026-12-20: Draft.
+- 2026-12-20: The reason for the `claude` command is the subscription, not the API (the owner, in chat).
