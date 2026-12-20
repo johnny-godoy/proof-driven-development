@@ -237,3 +237,48 @@ fn records_of_any_kind_share_the_chain() {
     write_receipt(&path, &receipt("verify", GateResult::Pass, 2)).unwrap();
     assert_eq!(verify_log(&path), Ok(true));
 }
+
+fn receipt_controls() -> Vec<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.pdd/controls/receipts");
+    let mut cases: Vec<PathBuf> = fs::read_dir(&dir)
+        .expect("the controls directory exists")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_dir())
+        .collect();
+    cases.sort();
+    cases
+}
+
+/// A control is a directory with `receipt.json` and `expect`. Line 1 of `expect` is `accept` or `reject`; for
+/// `reject`, line 2 is text that a problem must contain. An accept control is also written to a log, which must
+/// verify, so a check that refuses everything fails here.
+#[test]
+fn every_receipt_control_behaves_as_expected() {
+    let cases = receipt_controls();
+    let names: Vec<String> = cases.iter().map(|c| c.file_name().unwrap().to_str().unwrap().to_string()).collect();
+    assert!(names.iter().any(|n| n.starts_with("accept")), "no positive control");
+    for field in ["gate", "input-hashes", "tool-versions", "result", "time", "model"] {
+        assert!(names.contains(&format!("reject-missing-{field}")), "no control for a receipt without '{field}'");
+    }
+    let log = fresh_log("controls");
+    let mut failed = Vec::new();
+    for case in &cases {
+        let expect = fs::read_to_string(case.join("expect")).unwrap();
+        let mut expect_lines = expect.lines();
+        let verdict = expect_lines.next().unwrap().trim();
+        let reason = expect_lines.next().unwrap_or("").trim();
+        let source = case.join("receipt.json");
+        let value: Value = serde_json::from_str(&fs::read_to_string(&source).unwrap()).unwrap();
+        let result = check_receipt(&value, &source);
+        let ok = match (verdict, &result) {
+            ("accept", Ok(r)) => write_receipt(&log, r).is_ok(),
+            ("reject", Err(problems)) => problems.iter().any(|p| p.reason.contains(reason)),
+            _ => false,
+        };
+        if !ok {
+            failed.push(format!("{}: expected {verdict} '{reason}', got {result:?}", case.display()));
+        }
+    }
+    assert!(failed.is_empty(), "controls failed:\n{}", failed.join("\n"));
+    assert_eq!(verify_log(&log), Ok(true));
+}
