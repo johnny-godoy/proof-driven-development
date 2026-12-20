@@ -12,7 +12,7 @@ use crate::statements::*;
 
 verus! {
 
-proof fn statements_determine_spec(op: Op, ev: Event, f: Facts, out: StepResult)
+pub proof fn statements_determine_spec(op: Op, ev: Event, f: Facts, out: StepResult)
     requires
         planned_becomes_ready_when_predecessors_done(op, ev, f, out) &&
         ready_starts_running_when_capacity_free(op, ev, f, out) &&
