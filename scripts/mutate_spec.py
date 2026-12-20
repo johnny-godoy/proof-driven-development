@@ -338,7 +338,14 @@ def sequence_sites(fn, enums=None):
             yield "negate-eq", m.start(), m.end(), " != ", f"negate the comparison of line {fn[:m.start()].count(chr(10)) + 1}"
     for m in re.finditer(r"^([ \t]+)(\S[^\n]* == [^\n]*?)$", fn, re.M):
         if m.start() > body and not m.group(2).startswith(("if ", "} else", "&&", "||")):
-            yield "skip-check", m.start(2), m.end(2), "true", f"skip the check of line {fn[:m.start()].count(chr(10)) + 1}"
+            line = fn[:m.start()].count(chr(10)) + 1
+            arm = re.match(r"[^\n]*?=> (.*?),?$", m.group(2))
+            if arm:
+                # A match arm: skip only the check after `=>`, so the mutant stays valid Rust.
+                yield "skip-check", m.start(2) + arm.start(1), m.start(2) + arm.end(1), "true", f"skip the check of line {line}"
+            elif not re.match(r"\w+: ", m.group(2)):
+                # A struct field (`name: if a == b ...`) is not a check; negate-eq mutates its comparison.
+                yield "skip-check", m.start(2), m.end(2), "true", f"skip the check of line {line}"
     for m in re.finditer(r"\n[ \t]+&& [^\n]*", fn):
         what = "the check of the earlier entries" if re.search(r"\bmutant_\w+\(", m.group(0)) else f"`{m.group(0).strip()}`"
         yield "skip-rest", m.start(), m.end(), "", f"skip {what}"
