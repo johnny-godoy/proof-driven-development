@@ -1,7 +1,7 @@
 """Gate: contracts in the verified core do not weaken against the base.
 
-For each core/**/*.rs file at the base revision, every fn, struct and enum
-that existed there must still exist, and:
+For each core/**/*.rs file at the base revision, every checked item that
+existed there must still exist, and:
 
 - the signature of a fn (its modifiers and everything up to its first
   clause) is unchanged;
@@ -10,6 +10,13 @@ that existed there must still exist, and:
   conjunction with more clauses only makes the contract stronger;
 - the body of a spec fn is unchanged, because statements read it;
 - a struct or enum definition is unchanged.
+
+The checked items are every struct and enum, every spec fn (public or
+not, because a public spec fn can read a private one), and every fn of any
+mode whose modifiers include pub or pub(...). A private proof or exec fn is
+not checked: it is a step inside a public proof or function, and Verus
+checks every public contract again, whatever the private steps ensure
+(proposal 0008). A public item made private fails as a changed signature.
 
 Exec and proof bodies may change: that is the implementer's job. Statement
 files are covered by the frozen gate, not by this one. A deliberate change
@@ -37,7 +44,7 @@ def norm(s):
 
 
 def items(code):
-    """Return {(kind, name, n): (header, body, is_spec)} for one file."""
+    """Return {(kind, name, n): (header, body, is_spec, is_checked)} for one file."""
     result, seen = {}, Counter()
     for m in ITEM.finditer(code):
         kind, name = m.groups()
@@ -66,7 +73,10 @@ def items(code):
             header, body = code[m.start() : i], ""
         key = (kind, name, seen[(kind, name)])
         seen[(kind, name)] += 1
-        result[key] = (norm(prefix + " " + header), norm(body), "spec" in prefix.split())
+        words = prefix.split()
+        is_spec = "spec" in words
+        is_checked = kind != "fn" or is_spec or any(w == "pub" or w.startswith("pub(") for w in words)
+        result[key] = (norm(prefix + " " + header), norm(body), is_spec, is_checked)
     return result
 
 
@@ -97,7 +107,7 @@ def sections(header):
 def compare(path, key, old, new):
     kind, name, _ = key
     where = f"{path}: {kind} {name}"
-    (old_header, old_body, old_spec), (new_header, new_body, _) = old, new
+    (old_header, old_body, old_spec, _), (new_header, new_body, _, _) = old, new
     if kind != "fn":
         return [] if old_header + old_body == new_header + new_body else [f"{where}: definition changed"]
     findings = []
@@ -129,6 +139,8 @@ def check(repo, base):
         except FileNotFoundError:
             new_items = {}
         for key, old in old_items.items():
+            if not old[3]:
+                continue
             if key not in new_items:
                 findings.append(f"{path}: {key[0]} {key[1]} was removed")
             else:
