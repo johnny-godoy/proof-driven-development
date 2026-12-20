@@ -339,7 +339,9 @@ def sequence_sites(fn, enums=None):
     for m in re.finditer(r"^([ \t]+)(\S[^\n]* == [^\n]*?)$", fn, re.M):
         if m.start() > body and not m.group(2).startswith(("if ", "} else", "&&", "||")):
             line = fn[:m.start()].count(chr(10)) + 1
-            arm = re.match(r"[^\n]*?=> (.*?),?$", m.group(2))
+            arm = re.match(r"[^\n]*?(?<![=<])=> (.*?),?$", m.group(2))
+            if arm and arm.group(1).endswith("{"):
+                continue  # an arm that opens a block: `true` there would leave the block dangling
             if arm:
                 # A match arm: skip only the check after `=>`, so the mutant stays valid Rust.
                 yield "skip-check", m.start(2) + arm.start(1), m.start(2) + arm.end(1), "true", f"skip the check of line {line}"

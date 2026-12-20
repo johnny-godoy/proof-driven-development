@@ -29,7 +29,7 @@ functions (not to proof blocks, specs or contracts):
     next-number   f: n + 1          ->  f: n
     first-number  f: 0              ->  f: 1
     variant       E::A { f: ... }   ->  E::B { f: ... }, for each other variant B of the spec's enum E
-                                        that has fields, outside match patterns
+                                        with the same field names, outside match patterns
 
 For each mutant the script applies the change to a copy of the repository and
 runs the pinned Verus with --no-cheating, as stage 0's mutant gate does. A
@@ -62,6 +62,7 @@ from lib import run_verus  # noqa: E402
 
 STATEMENTS = set()  # filled in main
 ENUMS = {}  # the variants with fields of each enum of the unit's spec that has one; filled in main
+FIELDS = {}  # (enum, variant) -> the field names of the variant, so a swap keeps valid Rust; filled in main
 
 
 def slug(text):
@@ -171,7 +172,7 @@ def sequence_sites(text):
     for m in re.finditer(r"\b(\w+)::(\w+) \{ (\w+): ", text):
         if not in_pattern(text, m.start()):
             for v in ENUMS.get(m.group(1), []):
-                if v != m.group(2):
+                if v != m.group(2) and FIELDS.get((m.group(1), v)) == FIELDS.get((m.group(1), m.group(2))):
                     found.append(("variant", m.start(2), m.end(2), v))
     for op, i, j, repl in found:
         if inside(i):
@@ -214,7 +215,10 @@ def main():
     for name in re.findall(r"pub enum (\w+)", spec):
         if re.search(rf"pub enum {name}\s*\{{[^}}]*\{{", spec):
             body = re.search(rf"pub enum {name}\s*\{{(.*?)\n\}}", spec, re.S).group(1)
-            ENUMS[name] = re.findall(r"^\s*(\w+)\s*\{", re.sub(r"//[^\n]*", "", body), re.M)
+            clean = re.sub(r"//[^\n]*", "", body)
+            ENUMS[name] = re.findall(r"^\s*(\w+)\s*\{", clean, re.M)
+            for v, fields in re.findall(r"^\s*(\w+)\s*\{([^}]*)\}", clean, re.M):
+                FIELDS[(name, v)] = tuple(re.findall(r"(\w+)\s*:", fields))
     muts = []
     for op, i, j, repl in (sites(text, states, routes) if states else sequence_sites(text)):
         line = text[:i].count("\n") + 1
