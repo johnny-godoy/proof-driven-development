@@ -382,6 +382,10 @@ def sequence_sites(fn, enums=None):
             yield "negate-ne", m.start(), m.end(), " == ", f"negate the inequality of line {line(m.start())}"
     for enum, variants in enums.items():
         for m in re.finditer(rf"\b{enum}::(\w+)\b(?!\s*[{{(])", fn):
+            # An arm pattern: another variant there repeats an arm and leaves one variant uncovered, so the mutant does
+            # not compile and no input decides it.
+            if re.match(r"\s*=>", fn[m.end():]):
+                continue
             if m.start() > body and m.group(1) in variants:
                 for v in variants:
                     if v != m.group(1):
