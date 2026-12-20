@@ -1,0 +1,5 @@
+//! pdd, the driver: a small interpreter that runs the method's deterministic steps and asks the verified core
+//! (`pdd_core`) for every decision (proposal 0009).
+
+pub mod config;
+pub mod start;

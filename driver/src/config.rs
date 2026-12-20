@@ -1,0 +1,133 @@
+//! Reading `pdd.toml` and the gate files, and checking each one against its schema in `.pdd/schemas/`.
+//!
+//! This is I/O outside the verified core (proposal 0009, SAMPLED ON CODE). It decides nothing: the plan and the
+//! retry budgets come from the core, in `start.rs`.
+
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The schemas, as committed. The driver checks each file against the schema of the same commit.
+const PDD_SCHEMA: &str = include_str!("../../.pdd/schemas/pdd.schema.json");
+const GATE_SCHEMA: &str = include_str!("../../.pdd/schemas/gate.schema.json");
+
+/// `pdd.toml`, after its schema check. Only the tables that the driver reads so far.
+#[derive(Debug, Default, Deserialize)]
+pub struct Project {
+    #[serde(default)]
+    pub budgets: Budgets,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Budgets {
+    /// TOML gives the keys of a table in its file order only through `toml::Table`; a `BTreeMap` sorts them. The
+    /// core reads the table as a list, and a TOML table cannot name a key twice, so the order does not change a
+    /// budget.
+    #[serde(default)]
+    pub retries: BTreeMap<String, u32>,
+}
+
+/// One gate file, after its schema check.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GateFile {
+    pub name: String,
+    pub kinds: Vec<String>,
+    pub when: String,
+    pub cost_rank: u32,
+    pub command: Vec<String>,
+    pub inputs: Vec<String>,
+    pub negative_controls: Vec<String>,
+    /// The file it came from, for messages.
+    #[serde(skip)]
+    pub path: PathBuf,
+}
+
+/// Everything the driver read at start, in a fixed order: the gate files sorted by file name.
+#[derive(Debug)]
+pub struct Config {
+    pub project: Project,
+    pub gates: Vec<GateFile>,
+}
+
+/// A reason to stop before any agent starts. `file` names the file, `reason` says what is wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Problem {
+    pub file: String,
+    pub reason: String,
+}
+
+fn problem(file: &Path, reason: impl Into<String>) -> Problem {
+    Problem { file: file.display().to_string(), reason: reason.into() }
+}
+
+/// Read one TOML file and check it against `schema`. Returns the file as JSON for deserializing.
+fn read_checked(path: &Path, schema: &str) -> Result<serde_json::Value, Vec<Problem>> {
+    let text = fs::read_to_string(path).map_err(|e| vec![problem(path, format!("cannot read: {e}"))])?;
+    let value: toml::Value = toml::from_str(&text).map_err(|e| vec![problem(path, format!("not valid TOML: {e}"))])?;
+    let json = serde_json::to_value(value).map_err(|e| vec![problem(path, format!("not representable as JSON: {e}"))])?;
+    let schema: serde_json::Value = serde_json::from_str(schema).expect("the committed schema is valid JSON");
+    let validator = jsonschema::validator_for(&schema).expect("the committed schema is a valid JSON schema");
+    let errors: Vec<Problem> = validator
+        .iter_errors(&json)
+        .map(|e| problem(path, format!("schema: {e} at '{}'", e.instance_path)))
+        .collect();
+    if errors.is_empty() { Ok(json) } else { Err(errors) }
+}
+
+/// Read `pdd.toml` and every `.pdd/gates/*.toml` under `repo`, check each against its schema, and check that no two
+/// gate files share a name (decision 0007: names are unique across all gate files). Reports every problem, not only
+/// the first, so the owner fixes them in one round.
+pub fn load(repo: &Path) -> Result<Config, Vec<Problem>> {
+    let mut problems = Vec::new();
+
+    let pdd = repo.join("pdd.toml");
+    let project = match read_checked(&pdd, PDD_SCHEMA) {
+        Ok(json) => serde_json::from_value(json).unwrap_or_else(|e| {
+            problems.push(problem(&pdd, format!("schema passed but the driver cannot read it: {e}")));
+            Project::default()
+        }),
+        Err(mut p) => {
+            problems.append(&mut p);
+            Project::default()
+        }
+    };
+
+    let dir = repo.join(".pdd").join("gates");
+    let mut paths: Vec<PathBuf> = match fs::read_dir(&dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    paths.sort();
+
+    let mut gates = Vec::new();
+    for path in &paths {
+        match read_checked(path, GATE_SCHEMA) {
+            Ok(json) => match serde_json::from_value::<GateFile>(json) {
+                Ok(mut gate) => {
+                    gate.path = path.clone();
+                    gates.push(gate);
+                }
+                Err(e) => problems.push(problem(path, format!("schema passed but the driver cannot read it: {e}"))),
+            },
+            Err(mut p) => problems.append(&mut p),
+        }
+    }
+
+    let mut first_file: BTreeMap<&str, &Path> = BTreeMap::new();
+    for gate in &gates {
+        if let Some(first) = first_file.get(gate.name.as_str()) {
+            problems.push(problem(
+                &gate.path,
+                format!("two gate files share the name '{}': this one and {}", gate.name, first.display()),
+            ));
+        } else {
+            first_file.insert(&gate.name, &gate.path);
+        }
+    }
+
+    if problems.is_empty() { Ok(Config { project, gates }) } else { Err(problems) }
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pdd.schema.json",
+  "title": "pdd.toml, the project configuration",
+  "description": "Only the tables that a driver unit reads are named here; each later unit adds its table (proposal 0007, 'One unit for all of pdd.toml').",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "retries": {
+          "description": "The retry budget of each kind of operation. Example: code = 2.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+        }
+      }
+    }
+  }
+}
