@@ -7,3 +7,5 @@ mutants/*/generated/
 mutants/*/code/
 # cargo build output
 target/
+# Worktrees of worker sessions (driver/src/worker.rs)
+.pdd/work/

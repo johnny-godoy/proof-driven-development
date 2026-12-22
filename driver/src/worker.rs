@@ -1,0 +1,313 @@
+//! Worker sessions: create the worktree of one phase, write the brief, start the session, and read its result file
+//! (proposal 0009, step 2).
+//!
+//! This is I/O outside the verified core (SAMPLED ON CODE). It decides nothing that the core decides. It maps how a
+//! session ended to one machine event and the "Schema valid" fact, and the core's `step` takes it from there.
+//!
+//! The driver never parses prose (docs/method.md, "Running it on Claude Code"). It drops the session's output and
+//! reads only the result file, checked against `.pdd/schemas/result.schema.json`. The exit code does not count either:
+//! a session that exits with an error but leaves a valid result file has a result, and a session that exits with 0
+//! but leaves no valid result file has none.
+
+use crate::config::Problem;
+use pdd_core::machine::spec::Event;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// The schemas, as committed. The driver checks each file against the schema of the same commit.
+const BRIEF_SCHEMA: &str = include_str!("../../.pdd/schemas/brief.schema.json");
+const RESULT_SCHEMA: &str = include_str!("../../.pdd/schemas/result.schema.json");
+
+/// The brief that the driver writes for one worker session, after its schema check.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Brief {
+    pub operation: String,
+    pub kind: String,
+    /// The phase of the event filter that the session belongs to (decision 0008).
+    pub phase: u32,
+    /// The position of the session, for example "implementer".
+    pub position: String,
+    /// The repository path of the position's prompt, for example "prompts/loop/implementer.md".
+    pub agent_file: String,
+    /// The repository paths that the session reads.
+    pub inputs: Vec<String>,
+    /// The path, relative to the worktree, where the session writes its result file.
+    pub result_file: String,
+    /// The repository path of the result schema.
+    pub result_schema: String,
+    pub budget_seconds: u64,
+    /// For a retry: the failure log of the last attempt. The schema has no `null`, so an absent log is no field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_log: Option<String>,
+}
+
+/// The result file of one worker session, after its schema check.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ResultFile {
+    /// "done", "need-info" or "failed".
+    pub status: String,
+    pub outputs: Vec<String>,
+    /// Each one is "need-info".
+    pub events: Vec<String>,
+    pub notes: Vec<String>,
+    pub concerns: Vec<String>,
+    pub deviations: Vec<String>,
+    pub findings: Vec<String>,
+    pub open_questions: Vec<String>,
+}
+
+impl ResultFile {
+    /// A result asks for information when its status is "need-info" or its events hold "need-info".
+    fn asks_for_info(&self) -> bool {
+        self.status == "need-info" || self.events.iter().any(|e| e == "need-info")
+    }
+}
+
+/// How a worker session ended, as the driver sees it. The driver reads only the result file, never the
+/// session's prose output.
+#[derive(Debug)]
+pub enum WorkerEnd {
+    /// The session left a result file that passed its schema.
+    Result(ResultFile),
+    /// The session ended without a result file, or with one that fails its schema. The problems say which.
+    NoValidResult(Vec<Problem>),
+    /// The session ran longer than its timeout, and the driver killed it.
+    TimedOut,
+}
+
+/// The machine event and the "Schema valid" fact for a session end (decision 0008: one event per result,
+/// need-info first). Result asking for info -> (NeedInfo, true); other Result -> (ResultFileWritten, true);
+/// NoValidResult -> (ResultFileWritten, false), which the machine treats as an error; TimedOut ->
+/// (TimeoutOrBudgetSpent, false).
+pub fn event_of(end: &WorkerEnd) -> (Event, bool) {
+    match end {
+        WorkerEnd::Result(r) if r.asks_for_info() => (Event::NeedInfo, true),
+        WorkerEnd::Result(_) => (Event::ResultFileWritten, true),
+        WorkerEnd::NoValidResult(_) => (Event::ResultFileWritten, false),
+        WorkerEnd::TimedOut => (Event::TimeoutOrBudgetSpent, false),
+    }
+}
+
+/// `git worktree add -b pdd/<operation>/<phase> <repo>/.pdd/work/<operation>-<phase> HEAD`. The phase is in the path
+/// and the branch, so data of an old session never passes for the live one (review finding H3).
+pub fn create_worktree(repo: &Path, operation: &str, phase: u32) -> Result<PathBuf, String> {
+    let path = repo.join(".pdd").join("work").join(format!("{operation}-{phase}"));
+    let branch = format!("pdd/{operation}/{phase}");
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["worktree", "add", "-b", &branch])
+        .arg(&path)
+        .arg("HEAD")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    if output.status.success() {
+        Ok(path)
+    } else {
+        Err(format!(
+            "git worktree add for {} on branch {branch} failed: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+fn problem(file: &Path, reason: impl Into<String>) -> Problem {
+    Problem { file: file.display().to_string(), reason: reason.into() }
+}
+
+/// Check `value` against `schema`. Reports every problem, each one with the file it came from.
+fn check(value: &Value, schema: &str, source: &Path) -> Result<(), Vec<Problem>> {
+    let schema: Value = serde_json::from_str(schema).expect("the committed schema is valid JSON");
+    let validator = jsonschema::validator_for(&schema).expect("the committed schema is a valid JSON schema");
+    let errors: Vec<Problem> = validator
+        .iter_errors(value)
+        .map(|e| problem(source, format!("schema: {e} at '{}'", e.instance_path)))
+        .collect();
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
+}
+
+/// Check a brief, as JSON, against the brief schema.
+fn check_brief(value: &Value, source: &Path) -> Result<Brief, Vec<Problem>> {
+    check(value, BRIEF_SCHEMA, source)?;
+    serde_json::from_value(value.clone())
+        .map_err(|e| vec![problem(source, format!("schema passed but the driver cannot read it: {e}"))])
+}
+
+/// Check the brief against its schema and write it as `<worktree>/.pdd/brief.json`; return that path.
+pub fn write_brief(worktree: &Path, brief: &Brief) -> Result<PathBuf, Vec<Problem>> {
+    let path = worktree.join(".pdd").join("brief.json");
+    let value = serde_json::to_value(brief).expect("a brief is representable as JSON");
+    check_brief(&value, &path)?;
+    let dir = path.parent().expect("the brief path has a parent");
+    fs::create_dir_all(dir).map_err(|e| vec![problem(dir, format!("cannot create: {e}"))])?;
+    let text = serde_json::to_string_pretty(&value).expect("a brief serializes");
+    fs::write(&path, text + "\n").map_err(|e| vec![problem(&path, format!("cannot write: {e}"))])?;
+    Ok(path)
+}
+
+/// Check a result file against its schema.
+pub fn read_result(path: &Path) -> Result<ResultFile, Vec<Problem>> {
+    let text = fs::read_to_string(path).map_err(|e| vec![problem(path, format!("cannot read: {e}"))])?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| vec![problem(path, format!("not valid JSON: {e}"))])?;
+    check(&value, RESULT_SCHEMA, path)?;
+    serde_json::from_value(value)
+        .map_err(|e| vec![problem(path, format!("schema passed but the driver cannot read it: {e}"))])
+}
+
+/// Whether `rel` is a plain relative path that stays inside the worktree: no root, no `..`.
+fn stays_inside(rel: &str) -> bool {
+    let p = Path::new(rel);
+    !rel.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// How often the driver checks whether a running session has ended.
+const POLL: Duration = Duration::from_millis(10);
+
+/// Kill the session and every process it started. The session runs in its own process group, so one signal to the
+/// group reaches the processes it started too, and none of them writes to the worktree after the timeout.
+fn kill_session(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{}", child.id())])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Run `command` in `worktree` with one more argument, the prompt "Read <brief path> and do exactly what it says.",
+/// kill it after `timeout`, then read `<worktree>/<brief.result_file>`. A timeout gives TimedOut, a missing or
+/// invalid result file gives NoValidResult, whatever the exit code.
+///
+/// Before the start, the driver removes a result file that is already at that path, so a file from an earlier run
+/// never passes for this session's result. The session's output goes nowhere: the driver never reads it.
+pub fn run_worker(command: &[String], worktree: &Path, brief_path: &Path, brief: &Brief, timeout: Duration)
+    -> WorkerEnd {
+    let result_path = worktree.join(&brief.result_file);
+    if !stays_inside(&brief.result_file) {
+        return WorkerEnd::NoValidResult(vec![problem(
+            &result_path,
+            "the result file path must be relative to the worktree and stay inside it",
+        )]);
+    }
+    if let Err(e) = fs::remove_file(&result_path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return WorkerEnd::NoValidResult(vec![problem(&result_path, format!("cannot remove an old result: {e}"))]);
+        }
+    }
+    let Some((program, args)) = command.split_first() else {
+        return WorkerEnd::NoValidResult(vec![problem(worktree, "the worker command is empty")]);
+    };
+    let prompt = format!("Read {} and do exactly what it says.", brief_path.display());
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .arg(prompt)
+        .current_dir(worktree)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            return WorkerEnd::NoValidResult(vec![problem(Path::new(program), format!("cannot start the session: {e}"))]);
+        }
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() >= deadline => {
+                kill_session(&mut child);
+                return WorkerEnd::TimedOut;
+            }
+            Ok(None) => std::thread::sleep(POLL),
+            Err(e) => {
+                kill_session(&mut child);
+                return WorkerEnd::NoValidResult(vec![problem(worktree, format!("cannot wait for the session: {e}"))]);
+            }
+        }
+    }
+    match read_result(&result_path) {
+        Ok(result) => WorkerEnd::Result(result),
+        Err(problems) => WorkerEnd::NoValidResult(problems),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn controls(kind: &str) -> Vec<PathBuf> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.pdd/controls").join(kind);
+        let mut cases: Vec<PathBuf> = fs::read_dir(&dir)
+            .expect("the controls directory exists")
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_dir())
+            .collect();
+        cases.sort();
+        cases
+    }
+
+    /// A control is a directory with `brief.json` and `expect`. Line 1 of `expect` is `accept` or `reject`; for
+    /// `reject`, line 2 is text that a problem must contain. An accept control is also written through
+    /// `write_brief`, so a check that refuses everything fails here.
+    #[test]
+    fn every_brief_control_behaves_as_expected() {
+        let cases = controls("brief");
+        let names: Vec<String> = cases.iter().map(|c| c.file_name().unwrap().to_str().unwrap().to_string()).collect();
+        assert!(names.iter().any(|n| n.starts_with("accept")), "no positive control");
+        assert!(names.contains(&"reject-unknown-field".to_string()), "no control with an extra field");
+        for field in [
+            "operation", "kind", "phase", "position", "agent-file", "inputs", "result-file", "result-schema",
+            "budget-seconds",
+        ] {
+            assert!(names.contains(&format!("reject-missing-{field}")), "no control for a brief without '{field}'");
+        }
+        let out = std::env::temp_dir().join(format!("pdd-brief-controls-{}", std::process::id()));
+        let mut failed = Vec::new();
+        for case in &cases {
+            let expect = fs::read_to_string(case.join("expect")).unwrap();
+            let mut lines = expect.lines();
+            let verdict = lines.next().unwrap().trim();
+            let reason = lines.next().unwrap_or("").trim();
+            let source = case.join("brief.json");
+            let value: Value = serde_json::from_str(&fs::read_to_string(&source).unwrap()).unwrap();
+            let result = check_brief(&value, &source);
+            let ok = match (verdict, &result) {
+                ("accept", Ok(b)) => write_brief(&out, b).is_ok(),
+                ("reject", Err(problems)) => problems.iter().any(|p| p.reason.contains(reason)),
+                _ => false,
+            };
+            if !ok {
+                failed.push(format!("{}: expected {verdict} '{reason}', got {result:?}", case.display()));
+            }
+        }
+        assert!(failed.is_empty(), "controls failed:\n{}", failed.join("\n"));
+    }
+
+    #[test]
+    fn a_result_path_must_stay_inside_the_worktree() {
+        assert!(stays_inside(".pdd/result.json"));
+        assert!(stays_inside("result.json"));
+        assert!(!stays_inside(""));
+        assert!(!stays_inside("/tmp/result.json"));
+        assert!(!stays_inside("../result.json"));
+        assert!(!stays_inside("a/../../result.json"));
+    }
+}
