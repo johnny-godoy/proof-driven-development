@@ -537,6 +537,8 @@ pub fn run_operation(repo: &Path, config: &Config, operation: &str, s: &Settings
     if !valid_operation(operation) {
         return Err(format!("the operation id '{operation}' must be letters, digits, '-', '_' and '.' only"));
     }
+    // The session and the gates run in other directories, so every path that they get must be absolute.
+    let repo = &fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
     let op = committed_operation(repo, operation)?;
     let kind = op.kind.as_str();
     fs::create_dir_all(repo.join("plan")).map_err(|e| e.to_string())?;

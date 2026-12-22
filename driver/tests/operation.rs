@@ -414,3 +414,14 @@ fn a_session_that_changes_the_gates_and_controls_on_its_branch_changes_nothing()
     let log = load_record(&dir, "op1").unwrap().unwrap().failure_log.unwrap();
     assert!(!log.contains("broken"), "the control still comes from the base commit: {log}");
 }
+
+#[test]
+fn the_command_run_in_the_repository_itself_gives_the_session_paths_that_it_can_open() {
+    let dir = repo("relative", 1);
+    let stub = settings("pass", Duration::ZERO).worker_command;
+    let text = fs::read_to_string(dir.join("pdd.toml")).unwrap();
+    fs::write(dir.join("pdd.toml"), format!("{text}[worker]\ncommand = {stub:?}\n")).unwrap();
+    // `pdd run op1` uses the repository path ".".
+    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(["run", "op1"]).current_dir(&dir).output().unwrap();
+    assert_eq!(pending(&dir)[0]["event"], "AllGatesPass", "{}", String::from_utf8_lossy(&out.stdout));
+}
