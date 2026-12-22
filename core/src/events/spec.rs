@@ -8,6 +8,8 @@
 //! Accepted proposal 0009, row "An event from an older session or CI run never reaches `step`", and step 5 of the first
 //! slice: "Each event carries the session or CI run it comes from. The driver drops an event from an older session or
 //! run, then calls `step`".
+//! Decision 0008 (decisions/0008-event-filter.md) gives the owner's answers to the open choices of this unit, and
+//! ranks above the method where they conflict.
 //! Findings of the first review (F1 to F8) and of the second review (G1 to G8) are cited as "F1", "G1" and so on;
 //! both lists are in reports/2026-12-20-unit4.md.
 //!
@@ -24,7 +26,7 @@
 //! - Each event carries the phase number of the source it comes from (`Tag`). An event that comes from no session or
 //!   CI run of this operation ("A predecessor finishes", "The schedule assigns a slot", "An upstream statement
 //!   reopens", a removal by a repair made for another operation) carries the phase that was live when the driver
-//!   recorded it (OPEN, see `Tag`).
+//!   recorded it (decision 0008, see `Tag`).
 //! - An event whose phase is not the live one is "from an older session or CI run" and drops. So every late copy
 //!   drops, whatever its event (G2, G4, G5); no event is exempt.
 //!
@@ -71,8 +73,7 @@
 //!   replays recorded facts (not facts computed again) when it rebuilds a filter, and makes the last stored action
 //!   safe to do twice.
 //! - H5, one event per result: the driver derives exactly one machine event from each result file or gate result,
-//!   with a need-info event before "Result file written", and the first failing gate for a CI run (OPEN: the owner may
-//!   choose another order).
+//!   with a need-info event before "Result file written", and the first failing gate for a CI run (decision 0008).
 //! - H6, repairs across operations: the driver sends the events that a repair makes for other operations only after
 //!   the repair's own event stepped with "Repair valid" true.
 //! - H7, a dead orchestrator: an orchestrator whose block was superseded or that ran out of time is stopped, and the
@@ -92,9 +93,9 @@ use crate::machine::spec::*;
 /// A new operation starts at phase 0 (`first_filter`). Every value names a real phase, so no value can hold a kind
 /// and a number that disagree (F7).
 ///
-/// OPEN: phase numbers count per operation, from 0, and never go back, not at a repair and not at a redo (F5). The
-/// source does not say how "older" is told; numbers that only grow make "older" the same as "a smaller number", and the
-/// core never gives a number twice (F6).
+/// Decision 0008: phase numbers count per operation, from 0, and never go back, not at a repair and not at a redo (F5).
+/// The source does not say how "older" is told; numbers that only grow make "older" the same as "a smaller number", and
+/// the core never gives a number twice (F6).
 pub struct Filter {
     pub phase: u32,
 }
@@ -105,12 +106,12 @@ pub struct Filter {
 /// There is one kind of tag, so no event can carry a tag of a kind that does not fit it (G2), and no event is exempt
 /// from the filter: a late "Result file written" or "A gate fails" drops like any other.
 ///
-/// OPEN: the source names no session or CI run for "A predecessor finishes", "The schedule assigns a slot", "An
-/// upstream statement reopens" and a removal by a repair made for another operation. Read: each carries the phase that
-/// was live when the driver first recorded it, so a copy from before a later step drops (F2, third case; G5).
-/// OPEN: "Answer or repair applied" and "A repair removes the node" from the orchestrator of this operation carry the
-/// orchestrator's phase, the phase that the block opened (F4, G4). An answer from the human channel carries the phase
-/// of the questionnaire entry, which the block opened too.
+/// Decision 0008: the source names no session or CI run for "A predecessor finishes", "The schedule assigns a slot",
+/// "An upstream statement reopens" and a removal by a repair made for another operation. Read: each carries the phase
+/// that was live when the driver first recorded it, so a copy from before a later step drops (F2, third case; G5).
+/// Decision 0008: "Answer or repair applied" and "A repair removes the node" from the orchestrator of this operation
+/// carry the orchestrator's phase, the phase that the block opened (F4, G4). An answer from the human channel carries
+/// the phase of the questionnaire entry, which the block opened too.
 pub struct Tag {
     pub phase: u32,
 }
@@ -147,8 +148,8 @@ pub open spec fn first_filter() -> Filter {
 ///   an error and acts, so it uses up its phase (G3); Blocked to Blocked on a failed guard opens a new phase (G1).
 /// - At `u32::MAX` a step that acts has no next number: `None` (F6).
 ///
-/// OPEN: the change is decided from the action alone. The event adds nothing: every step that acts ends the situation
-/// that the live sources answered, whatever its event.
+/// Decision 0008: the change is decided from the action alone. The event adds nothing: every step that acts ends the
+/// situation that the live sources answered, whatever its event.
 pub open spec fn spec_phase_after(filter: Filter, action: Action) -> Option<Filter> {
     if action is Rejected {
         Some(filter)
@@ -168,12 +169,12 @@ pub open spec fn spec_phase_after(filter: Filter, action: Action) -> Option<Filt
 ///   `Refused { NoNextPhaseNumber }` and the step is not applied (F6). Otherwise `Stepped` with the step result and
 ///   `spec_phase_after` of its action.
 ///
-/// OPEN: a tag after the live phase is refused, not dropped. "Older" does not cover it, and only a driver fault can
-/// make it.
-/// OPEN: a CI run that is restarted with the same id inside one phase gives two result sets with one tag (F8). Every
-/// result of a gate run on Gating acts ("All gates pass" goes to Done or, with its guard false, to Blocked; "A gate
-/// fails" goes to Ready or Blocked), so the first result set to reach opens a new phase and the second drops.
-/// Restarting a CI run is not a driver action of the table; whether the first set should decide is for the owner.
+/// Decision 0008: a tag after the live phase is refused, not dropped. "Older" does not cover it, and only a driver
+/// fault can make it.
+/// Decision 0008: a CI run that is restarted with the same id inside one phase gives two result sets with one tag
+/// (F8). Every result of a gate run on Gating acts ("All gates pass" goes to Done or, with its guard false, to
+/// Blocked; "A gate fails" goes to Ready or Blocked), so the first result set to reach opens a new phase and the
+/// second drops. Restarting a CI run is not a driver action of the table; the owner chose that the first set decides.
 pub open spec fn spec_filtered_step(filter: Filter, op: Op, tag: Tag, ev: Event, f: Facts) -> FilteredStep {
     if tag.phase < filter.phase {
         FilteredStep::Dropped
@@ -391,8 +392,8 @@ proof fn golden_f7_tag_of_source_that_never_started_is_refused() {
         == FilteredStep::Refused { reason: Refusal::PhaseNeverGiven });
 }
 
-// F8 (OPEN in spec_filtered_step): "A CI run that is restarted with the same id gives two result sets with one tag."
-// The first set to reach acts and opens a new phase; the second set, with the same tag, drops.
+// F8 (decision 0008, in spec_filtered_step): "A CI run that is restarted with the same id gives two result sets with
+// one tag." The first set to reach acts and opens a new phase; the second set, with the same tag, drops.
 proof fn golden_f8_second_result_set_of_restarted_ci_run_drops() {
     assert(spec_filtered_step(Filter { phase: 2 }, op_in(OpState::Gating, 1, 0), Tag { phase: 2 },
         Event::GateFails, all_true())

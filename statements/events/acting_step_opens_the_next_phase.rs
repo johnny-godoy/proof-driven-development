@@ -1,9 +1,9 @@
-// pdd-status: provisional
-// pdd-sha256: 9e31117eff8bb0f1f932eade3e0736e1be364910945d4b0ac9bfd2155cdba33e
+// pdd-status: frozen
+// pdd-sha256: 65d3f454c56d5d2185ffd4a543d41cb40bf9daaf6c954f3a7122204d88144773
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: docs/method.md, "Running it on Claude Code": "Ready | The schedule assigns a slot | The position has free capacity | Running | Create the worktree, start a session with the brief"
-// pdd-claim: After a step that acts (any action but Rejected) below the last phase number, the filter moves to the phase one higher (depends on the open choice: phase numbers per operation count up by one from 0 and never go back).
+// pdd-claim: After a step that acts (any action but Rejected) below the last phase number, the filter moves to the phase one higher (decision 0008: phase numbers per operation count up by one from 0 and never go back).
 use vstd::prelude::*;
 
 verus! {

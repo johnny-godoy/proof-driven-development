@@ -1,9 +1,9 @@
-// pdd-status: provisional
-// pdd-sha256: fa7b884c66f4e147b698e18491b12d034b4f21017eddbf68f016ca214557cd30
+// pdd-status: frozen
+// pdd-sha256: b3b0e48c794276b7c7d7ccf1d51cde828861e3b0bc05ddeb339aef6556d891a9
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: docs/method.md, "Running it on Claude Code": "So the driver tags each event with the session or CI run it comes from, and drops an event from an older session or CI run before it reaches the state machine."
-// pdd-claim: An event whose tag names a phase after the live phase is refused with the reason that the phase was never given (depends on the open choice: a tag after the live phase is refused rather than dropped).
+// pdd-claim: An event whose tag names a phase after the live phase is refused with the reason that the phase was never given (decision 0008: a tag after the live phase is refused rather than dropped).
 use vstd::prelude::*;
 
 verus! {
