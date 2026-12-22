@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brief.schema.json",
+  "title": "The brief that the driver writes for one worker session",
+  "description": "The session reads the brief, does what it says, and writes its result file (docs/method.md, 'Running it on Claude Code'; proposal 0009, step 2).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "operation",
+    "kind",
+    "phase",
+    "position",
+    "agent_file",
+    "inputs",
+    "result_file",
+    "result_schema",
+    "budget_seconds"
+  ],
+  "properties": {
+    "operation": { "description": "The id of the operation.", "type": "string", "minLength": 1 },
+    "kind": { "description": "The kind of the operation. Example: code.", "type": "string", "minLength": 1 },
+    "phase": {
+      "description": "The phase of the event filter that the session belongs to (decision 0008).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "position": { "description": "The position of the session. Example: implementer.", "type": "string", "minLength": 1 },
+    "agent_file": {
+      "description": "The repository path of the position's prompt. Example: prompts/loop/implementer.md.",
+      "type": "string",
+      "minLength": 1
+    },
+    "inputs": { "description": "The repository paths that the session reads.", "type": "array", "items": { "type": "string" } },
+    "result_file": {
+      "description": "The path, relative to the worktree, where the session writes its result file.",
+      "type": "string",
+      "minLength": 1
+    },
+    "result_schema": { "description": "The repository path of the result schema.", "type": "string", "minLength": 1 },
+    "budget_seconds": { "description": "The time the session may take.", "type": "integer", "minimum": 0 },
+    "failure_log": { "description": "For a retry: the failure log of the last attempt.", "type": "string" }
+  }
+}

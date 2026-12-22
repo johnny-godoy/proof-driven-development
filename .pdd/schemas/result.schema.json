@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "result.schema.json",
+  "title": "The result file that a worker session writes",
+  "description": "The status, outputs, events, notes, concerns, deviations, findings and open questions (docs/method.md, 'Running it on Claude Code'). The driver reads only this file, never the session's prose. A result asks for information when 'status' is 'need-info' or 'events' holds 'need-info'.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "outputs", "events", "notes", "concerns", "deviations", "findings", "open_questions"],
+  "properties": {
+    "status": { "enum": ["done", "need-info", "failed"] },
+    "outputs": { "description": "The repository paths that the session wrote.", "type": "array", "items": { "type": "string" } },
+    "events": { "type": "array", "items": { "enum": ["need-info"] } },
+    "notes": { "type": "array", "items": { "type": "string" } },
+    "concerns": { "type": "array", "items": { "type": "string" } },
+    "deviations": { "description": "Deviations from the brief.", "type": "array", "items": { "type": "string" } },
+    "findings": { "type": "array", "items": { "type": "string" } },
+    "open_questions": { "type": "array", "items": { "type": "string" } }
+  }
+}
