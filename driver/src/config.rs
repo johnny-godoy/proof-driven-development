@@ -17,6 +17,34 @@ const GATE_SCHEMA: &str = include_str!("../../.pdd/schemas/gate.schema.json");
 pub struct Project {
     #[serde(default)]
     pub budgets: Budgets,
+    #[serde(default)]
+    pub worker: Worker,
+}
+
+/// The table `[worker]`: how the driver starts a worker session. The driver uses the `claude` command, not the
+/// Agent SDK, so sessions run on the owner's Claude Code subscription (proposal 0009).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Worker {
+    /// The program and its arguments. The driver adds one argument, the prompt that names the brief.
+    #[serde(default = "default_worker_command")]
+    pub command: Vec<String>,
+    /// The longest time one session may run before the driver kills it.
+    #[serde(default = "default_worker_timeout")]
+    pub timeout_seconds: u64,
+}
+
+fn default_worker_command() -> Vec<String> {
+    ["claude", "-p", "--output-format", "json"].iter().map(|s| s.to_string()).collect()
+}
+
+fn default_worker_timeout() -> u64 {
+    3600
+}
+
+impl Default for Worker {
+    fn default() -> Self {
+        Worker { command: default_worker_command(), timeout_seconds: default_worker_timeout() }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
