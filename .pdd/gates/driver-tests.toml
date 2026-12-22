@@ -1,0 +1,7 @@
+name = "driver-tests"
+kinds = ["driver-code"]
+when = "every-commit"
+cost_rank = 30
+command = ["python3", "{base}/scripts/local_gate.py", "driver-tests"]
+inputs = ["driver", "core", ".pdd/schemas", "Cargo.lock"]
+negative_controls = ["a-driver-test-fails"]
