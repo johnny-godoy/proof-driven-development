@@ -14,4 +14,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 jsonschema = { version = "0.26", default-features = false }
+# SHA-256 of each log line (decision 0006).
 sha2 = "0.10"
+# Only for `Ghost`, the argument the core's receipt functions take. The same pinned release as the core's.
+vstd = "=0.0.0-2026-12-13-1030"
