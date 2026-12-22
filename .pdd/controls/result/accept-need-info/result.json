@@ -1,0 +1,16 @@
+{
+  "status": "need-info",
+  "outputs": [
+    "core/src/example.rs"
+  ],
+  "events": [],
+  "notes": [
+    "one note"
+  ],
+  "concerns": [],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [
+    "Which file holds the spec?"
+  ]
+}
