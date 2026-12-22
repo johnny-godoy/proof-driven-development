@@ -143,6 +143,27 @@ fn a_timeout_kills_the_processes_that_the_session_started() {
 }
 
 #[test]
+fn a_process_left_running_by_a_session_that_ended_is_killed() {
+    let (end, wt) = run("leaves-child", "leaves-child", LONG);
+    assert!(matches!(end, WorkerEnd::Result(_)), "got {end:?}");
+    // The child would write late.txt one second after the session ended, while the gates run.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!wt.join("late.txt").exists(), "a process left by the session wrote to the worktree");
+}
+
+#[test]
+fn a_failed_status_goes_to_the_orchestrator_not_to_the_gates() {
+    let (end, _) = run("failed", "failed", LONG);
+    assert!(matches!(event_of(&end), (Event::NeedInfo, true)));
+}
+
+#[test]
+fn a_listed_deviation_goes_to_the_orchestrator_not_to_the_gates() {
+    let (end, _) = run("deviation", "deviation", LONG);
+    assert!(matches!(event_of(&end), (Event::NeedInfo, true)));
+}
+
+#[test]
 fn a_non_zero_exit_with_a_valid_result_is_still_a_result() {
     let (end, _) = run("exit-nonzero", "exit-nonzero", LONG);
     assert!(matches!(end, WorkerEnd::Result(_)), "got {end:?}");

@@ -15,7 +15,7 @@ write() {
     mkdir -p "$(dirname "$2")"
     cat > "$2" <<JSON
 {"status": "$1", "outputs": ["core/src/example.rs"], "events": [$3], "notes": [], "concerns": [],
- "deviations": [], "findings": [], "open_questions": []}
+ "deviations": [${4:-}], "findings": [], "open_questions": []}
 JSON
 }
 
@@ -29,6 +29,9 @@ case $mode in
     wrong-place) write done "elsewhere/result.json" "" ;;
     slow) sleep 5; write done "$result" "" ;;
     slow-child) (sleep 1; write done "$result" "") & sleep 5 ;;
+    failed) write failed "$result" "" ;;
+    deviation) write done "$result" "" '"skipped the proof"' ;;
+    leaves-child) write done "$result" ""; (sleep 1; echo late > late.txt) & ;;
     exit-nonzero) write done "$result" ""; exit 3 ;;
     *) echo "unknown mode $mode" >&2; exit 2 ;;
 esac

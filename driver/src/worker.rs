@@ -61,9 +61,14 @@ pub struct ResultFile {
 }
 
 impl ResultFile {
-    /// A result asks for information when its status is "need-info" or its events hold "need-info".
-    fn asks_for_info(&self) -> bool {
-        self.status == "need-info" || self.events.iter().any(|e| e == "need-info")
+    /// A result goes to the orchestrator when its status is "need-info" or "failed", its events hold "need-info", or
+    /// it lists a deviation. The method: "a deviation starts the orchestrator, and an empty field lets the driver go
+    /// on" (docs/method.md, "Running it on Claude Code"). A session that says it failed is not sent to the gates.
+    fn goes_to_orchestrator(&self) -> bool {
+        self.status == "need-info"
+            || self.status == "failed"
+            || self.events.iter().any(|e| e == "need-info")
+            || !self.deviations.is_empty()
     }
 }
 
@@ -80,12 +85,12 @@ pub enum WorkerEnd {
 }
 
 /// The machine event and the "Schema valid" fact for a session end (decision 0008: one event per result,
-/// need-info first). Result asking for info -> (NeedInfo, true); other Result -> (ResultFileWritten, true);
+/// need-info first). Result that goes to the orchestrator -> (NeedInfo, true); other Result -> (ResultFileWritten, true);
 /// NoValidResult -> (ResultFileWritten, false), which the machine treats as an error; TimedOut ->
 /// (TimeoutOrBudgetSpent, false).
 pub fn event_of(end: &WorkerEnd) -> (Event, bool) {
     match end {
-        WorkerEnd::Result(r) if r.asks_for_info() => (Event::NeedInfo, true),
+        WorkerEnd::Result(r) if r.goes_to_orchestrator() => (Event::NeedInfo, true),
         WorkerEnd::Result(_) => (Event::ResultFileWritten, true),
         WorkerEnd::NoValidResult(_) => (Event::ResultFileWritten, false),
         WorkerEnd::TimedOut => (Event::TimeoutOrBudgetSpent, false),
@@ -170,18 +175,25 @@ fn stays_inside(rel: &str) -> bool {
 /// How often the driver checks whether a running session has ended.
 const POLL: Duration = Duration::from_millis(10);
 
-/// Kill the session and every process it started. The session runs in its own process group, so one signal to the
-/// group reaches the processes it started too, and none of them writes to the worktree after the timeout.
-fn kill_session(child: &mut std::process::Child) {
+/// Send KILL to the process group `pgid`. The session leads its own group, so its id is the group's id.
+fn kill_group(pgid: u32) {
     #[cfg(unix)]
     {
         let _ = Command::new("kill")
-            .args(["-KILL", "--", &format!("-{}", child.id())])
+            .args(["-KILL", "--", &format!("-{pgid}")])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
     }
+    #[cfg(not(unix))]
+    let _ = pgid;
+}
+
+/// Kill the session and every process it started. The session runs in its own process group, so one signal to the
+/// group reaches the processes it started too, and none of them writes to the worktree after the timeout.
+fn kill_session(child: &mut std::process::Child) {
+    kill_group(child.id());
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -231,7 +243,12 @@ pub fn run_worker(command: &[String], worktree: &Path, brief_path: &Path, brief:
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(_)) => {
+                // The session ended. Kill what it left running in its group, so nothing it started edits the
+                // worktree while the gates run or writes the result file after the driver read it.
+                kill_group(child.id());
+                break;
+            }
             Ok(None) if Instant::now() >= deadline => {
                 kill_session(&mut child);
                 return WorkerEnd::TimedOut;
