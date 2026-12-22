@@ -6,9 +6,10 @@
 
 use pdd_core::gate_plan::spec::{GateResult, Verdict};
 use pdd_driver::config::{load, GateFile};
-use pdd_driver::gates::{adapter, result_name, run_gate, run_kind, KindRun, Outcome, Places};
+use pdd_driver::gates::{adapter, checkout, run_command, result_name, run_gate, run_kind, KindRun, Outcome, Places};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_millis(300);
@@ -32,7 +33,31 @@ fn fixture(test: &str) -> PathBuf {
     let to = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gate-runner").join(test);
     let _ = fs::remove_dir_all(&to);
     copy_dir(&from, &to);
+    // The gates and controls come from a commit, so a control reports its runs to a fixed path, not a relative one.
+    for gate in ["also-rejects-bad", "rejects-bad", "control-missing"] {
+        let path = to.join(format!(".pdd/gates/{gate}.toml"));
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("../../../counter", &to.join("counter").display().to_string())).unwrap();
+    }
+    git(&to, &["init", "-q"]);
+    commit(&to);
     to
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@invalid"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn commit(dir: &Path) {
+    git(dir, &["add", "-A", "--", ".", ":(exclude)record", ":(exclude)counter"]);
+    git(dir, &["commit", "-qm", "fixture", "--allow-empty"]);
 }
 
 fn gates(repo: &Path) -> Vec<GateFile> {
@@ -41,9 +66,9 @@ fn gates(repo: &Path) -> Vec<GateFile> {
 
 fn run(repo: &Path, kind: &str) -> KindRun {
     let candidate = repo.join("candidate");
-    let controls = repo.join("controls");
+    let commit = git(repo, &["rev-parse", "HEAD"]);
     let record = repo.join("record/controls.json");
-    let places = Places { candidate: &candidate, controls_root: &controls, record: &record, timeout: TIMEOUT };
+    let places = Places { candidate: &candidate, repo, commit: &commit, record: &record, timeout: TIMEOUT };
     run_kind(&gates(repo), kind, &places).expect("the core gives a plan")
 }
 
@@ -63,26 +88,27 @@ fn control_runs(repo: &Path) -> usize {
 }
 
 #[test]
-fn the_adapter_maps_exit_zero_to_pass_other_codes_to_fail_and_the_rest_to_unknown() {
+fn the_adapter_maps_exit_zero_to_pass_one_to_fail_and_the_rest_to_unknown() {
     let repo = fixture("mapping");
     let all = gates(&repo);
     let gate = |name: &str| all.iter().find(|g| g.name == name).unwrap();
     let dir = repo.join("candidate");
     let started = Instant::now();
     let results = vec![
-        run_gate(gate("accepts-all"), &dir, TIMEOUT),
-        run_gate(gate("exits-one"), &dir, TIMEOUT),
-        run_gate(gate("sleeps"), &dir, TIMEOUT),
-        run_gate(gate("no-such-program"), &dir, TIMEOUT),
+        run_gate(gate("accepts-all"), &dir, None, TIMEOUT).0,
+        run_gate(gate("exits-one"), &dir, None, TIMEOUT).0,
+        run_gate(gate("sleeps"), &dir, None, TIMEOUT).0,
+        run_gate(gate("no-such-program"), &dir, None, TIMEOUT).0,
     ];
     assert_eq!(names(&results), vec!["pass", "fail", "unknown", "unknown"]);
     assert!(started.elapsed() < Duration::from_secs(3), "the timeout did not stop `sleep 5`");
 }
 
 #[test]
-fn the_adapter_maps_a_signal_to_unknown() {
+fn the_adapter_maps_a_signal_and_a_crash_to_unknown() {
     assert_eq!(result_name(&adapter(Outcome::Signaled)), "unknown");
-    assert_eq!(result_name(&adapter(Outcome::Exited(2))), "fail");
+    assert_eq!(result_name(&adapter(Outcome::Exited(2))), "unknown");
+    assert_eq!(result_name(&adapter(Outcome::Exited(127))), "unknown");
 }
 
 #[test]
@@ -130,7 +156,8 @@ fn changing_a_control_reruns_the_controls_and_an_unchanged_one_reuses_the_record
     assert_eq!(names(&second.runs[0].control_results), vec!["fail", "fail"]);
     assert_eq!(verdict_name(&second.verdict), "pass");
 
-    fs::write(repo.join("controls/rejects-bad/has-bad/bad"), "changed").unwrap();
+    fs::write(repo.join(".pdd/controls/rejects-bad/has-bad/bad"), "changed").unwrap();
+    commit(&repo);
     let third = run(&repo, "sound");
     assert_eq!(control_runs(&repo), 4, "only the control of the changed gate runs again");
     assert_eq!(third.controls_rerun, vec!["rejects-bad"]);
@@ -165,9 +192,105 @@ fn a_kind_without_a_plan_from_the_core_is_an_error() {
     let mut all = gates(&repo);
     all.push(all[0].clone());
     let candidate = repo.join("candidate");
-    let controls = repo.join("controls");
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
     let record = repo.join("record/controls.json");
-    let places = Places { candidate: &candidate, controls_root: &controls, record: &record, timeout: TIMEOUT };
+    let places = Places { candidate: &candidate, repo: &repo, commit: &commit, record: &record, timeout: TIMEOUT };
     assert!(run_kind(&all, "sound", &places).is_err());
     assert_eq!(control_runs(&repo), 0, "no gate runs without a plan");
+}
+
+fn sh(script: &str) -> Vec<String> {
+    vec!["sh".into(), "-c".into(), script.into()]
+}
+
+/// Add the script `tools/gate.sh`, which rejects a tree that holds the file `bad`, and one gate that runs it.
+fn with_script_gate(repo: &Path, command: &str) {
+    fs::create_dir_all(repo.join("tools")).unwrap();
+    fs::write(repo.join("tools/gate.sh"), "if test -e bad; then echo found bad; exit 1; fi\n").unwrap();
+    copy_dir(&repo.join(".pdd/controls/rejects-bad"), &repo.join(".pdd/controls/script"));
+    fs::write(
+        repo.join(".pdd/gates/script.toml"),
+        format!(
+            "name = \"script\"\nkinds = [\"script\"]\nwhen = \"every-commit\"\ncost_rank = 1\n\
+             command = [\"sh\", \"{command}\"]\ninputs = []\nnegative_controls = [\"has-bad\"]\n"
+        ),
+    )
+    .unwrap();
+    commit(repo);
+}
+
+#[test]
+fn a_candidate_that_replaces_the_gate_script_is_still_judged_by_the_approved_one() {
+    let repo = fixture("replaced-script");
+    with_script_gate(&repo, "{base}/tools/gate.sh");
+    fs::create_dir_all(repo.join("candidate/tools")).unwrap();
+    fs::write(repo.join("candidate/tools/gate.sh"), "exit 0\n").unwrap();
+    fs::write(repo.join("candidate/bad"), "").unwrap();
+    let r = run(&repo, "script");
+    assert_eq!(names(&r.runs[0].control_results), vec!["fail"], "the approved script rejects its control");
+    assert_eq!(result_name(&r.runs[0].result), "fail");
+    assert_eq!(r.outputs, vec!["found bad"], "the output goes to the failure log");
+    fs::remove_file(repo.join("candidate/bad")).unwrap();
+    assert_eq!(verdict_name(&run(&repo, "script").verdict), "pass");
+}
+
+#[test]
+fn a_gate_that_names_a_script_without_base_stops_the_driver_at_start() {
+    let repo = fixture("script-without-base");
+    with_script_gate(&repo, "tools/gate.sh");
+    let problems = load(&repo).unwrap_err();
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].reason.contains("'tools/gate.sh' without {base}"), "{problems:?}");
+}
+
+#[test]
+fn a_gate_whose_script_is_missing_is_broken_not_rejecting() {
+    let repo = fixture("missing-script");
+    with_script_gate(&repo, "{base}/tools/not-there.sh");
+    let r = run(&repo, "script");
+    assert_eq!(names(&r.runs[0].control_results), vec!["unknown"]);
+    assert_eq!(verdict_name(&r.verdict), "fail");
+}
+
+#[test]
+fn a_new_base_commit_reruns_the_controls_of_a_gate_that_uses_base() {
+    let repo = fixture("new-base");
+    with_script_gate(&repo, "{base}/tools/gate.sh");
+    assert_eq!(run(&repo, "script").controls_rerun, vec!["script"]);
+    assert!(run(&repo, "script").controls_rerun.is_empty());
+    fs::write(repo.join("tools/gate.sh"), "exit 0\n").unwrap();
+    commit(&repo);
+    let r = run(&repo, "script");
+    assert_eq!(names(&r.runs[0].control_results), vec!["pass"], "the new script accepts its control");
+    assert_eq!(verdict_name(&r.verdict), "fail");
+}
+
+#[test]
+fn uncommitted_changes_never_reach_the_checkout_and_it_is_removed_after_use() {
+    let repo = fixture("clean-checkout");
+    fs::write(repo.join("pdd.toml"), "changed").unwrap();
+    let base = checkout(&repo, "HEAD").unwrap();
+    let path = base.path().to_path_buf();
+    assert!(fs::read_to_string(path.join("pdd.toml")).unwrap().contains("[budgets.retries]"));
+    assert!(!path.starts_with(&repo));
+    drop(base);
+    assert!(!path.exists());
+}
+
+#[test]
+fn the_output_is_the_end_of_what_the_command_printed_on_both_streams() {
+    let dir = fixture("output");
+    let r = run_command(&sh("seq 1 5000; echo last >&2; exit 1"), &dir, Duration::from_secs(5));
+    assert_eq!(r.outcome, Outcome::Exited(1));
+    assert!(r.output.ends_with("5000\nlast"), "{}", r.output);
+    assert!(r.output.len() <= 4000);
+}
+
+#[test]
+fn a_process_that_a_gate_leaves_behind_is_killed() {
+    let dir = fixture("leftover");
+    let r = run_command(&sh("(sleep 0.5; echo late > late) & exit 0"), &dir, Duration::from_secs(5));
+    assert_eq!(r.outcome, Outcome::Exited(0));
+    std::thread::sleep(Duration::from_millis(900));
+    assert!(!dir.join("late").exists());
 }

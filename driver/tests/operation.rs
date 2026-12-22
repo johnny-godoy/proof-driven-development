@@ -320,7 +320,7 @@ fn the_core_refuses_a_step_at_the_largest_phase_number() {
     fs::create_dir_all(dir.join("plan/ops")).unwrap();
     let record = serde_json::json!({
         "operation": "op1", "kind": "code", "state": "Planned", "retries_left": 1, "blocks": 0,
-        "phase": u32::MAX, "failure_log": null, "worktree": null, "pending": null,
+        "phase": u32::MAX, "failure_log": null, "worktree": null, "base": null, "pending": null,
     });
     fs::write(dir.join("plan/ops/op1.json"), record.to_string()).unwrap();
     match run(&dir, "pass") {
@@ -328,4 +328,41 @@ fn the_core_refuses_a_step_at_the_largest_phase_number() {
         other => panic!("{other:?}"),
     }
     assert_eq!(load_record(&dir, "op1").unwrap().unwrap().state, "Planned");
+}
+
+/// Run a session whose stub does `script` in the worktree and then writes a valid result.
+fn run_script(dir: &Path, script: &str) -> RunEnd {
+    let config = load(dir).unwrap();
+    let mut s = settings("pass", Duration::from_secs(10));
+    let stub = s.worker_command[1].clone();
+    s.worker_command = vec!["sh".into(), "-c".into(), format!("{script}\nsh {stub} pass \"$0\"")];
+    run_operation(dir, &config, "op1", "code", &s).unwrap()
+}
+
+#[test]
+fn a_session_that_changes_the_shared_git_configuration_or_hooks_blocks() {
+    for (name, script) in [
+        ("git-config", "git config core.fsmonitor /bin/true"),
+        ("git-hook", "echo exit 0 > ../../../.git/hooks/post-checkout"),
+        ("git-info", "mkdir -p ../../../.git/info; echo '* filter=x' >> ../../../.git/info/attributes"),
+    ] {
+        let dir = repo(name, 1);
+        assert_eq!(run_script(&dir, script), RunEnd::Blocked { phase: 3 }, "{name}");
+        assert!(receipts(&dir).is_empty(), "{name}: no gate ran");
+        assert!(pending(&dir)[0]["why"].as_str().unwrap().contains("git configuration"), "{name}");
+    }
+}
+
+#[test]
+fn a_session_that_changes_the_gates_and_controls_on_its_branch_changes_nothing() {
+    let dir = repo("own-gates", 0);
+    let config = load(&dir).unwrap();
+    let mut s = settings("fail", Duration::from_secs(10));
+    let stub = s.worker_command[1].clone();
+    let script = format!("echo yes > .pdd/controls/has-answer/no-answer/answer.txt; rm .pdd/gates/*; sh {stub} fail \"$0\"");
+    s.worker_command = vec!["sh".into(), "-c".into(), script];
+    assert_eq!(run_operation(&dir, &config, "op1", "code", &s).unwrap(), RunEnd::Blocked { phase: 4 });
+    assert_eq!(receipts(&dir), ["has-answer fail"]);
+    let log = load_record(&dir, "op1").unwrap().unwrap().failure_log.unwrap();
+    assert!(!log.contains("broken"), "the control still comes from the base commit: {log}");
 }

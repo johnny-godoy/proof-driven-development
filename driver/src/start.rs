@@ -81,3 +81,30 @@ pub fn check(config: &Config) -> Result<Vec<KindPlan>, Vec<Problem>> {
     }
     if problems.is_empty() { Ok(plans) } else { Err(problems) }
 }
+
+/// The endings of files that a gate runs as a script.
+const SCRIPTS: [&str; 9] = ["sh", "bash", "py", "pl", "rb", "js", "mjs", "ts", "lean"];
+
+/// Each gate command that names a script of the repository without `{base}`. Such a command runs the candidate's copy,
+/// which the checked agent can change (proposal 0010, part 2). The check reads each word of the command, also inside
+/// the text of `sh -c`. It finds scripts that exist in `repo`; a script that does not exist makes the gate crash on
+/// its control, and the core then rejects the gate as broken. It cannot see a path that the command builds itself.
+pub fn scripts_outside_base(repo: &std::path::Path, gates: &[GateFile]) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    for g in gates {
+        for arg in &g.command {
+            for word in arg.split(|c: char| c.is_whitespace() || "'\"`;|&()<>=".contains(c)) {
+                let path = repo.join(word);
+                let is_script = path.extension().and_then(|e| e.to_str()).is_some_and(|e| SCRIPTS.contains(&e))
+                    || std::fs::read(&path).is_ok_and(|b| b.starts_with(b"#!"));
+                if !word.is_empty() && !std::path::Path::new(word).is_absolute() && path.is_file() && is_script {
+                    problems.push(Problem {
+                        file: g.path.display().to_string(),
+                        reason: format!("the command names the script '{word}' without {{base}}: it would run the candidate's copy"),
+                    });
+                }
+            }
+        }
+    }
+    problems
+}

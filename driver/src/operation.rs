@@ -22,8 +22,8 @@
 //!   error: the operation blocks, and the pending entry asks the owner to review the branch and merge it. The driver
 //!   never merges in this slice.
 //! - No read isolation: the session's worktree sits inside the repository, and nothing stops a session from writing
-//!   outside it. The driver detects it instead: it hashes `plan/` and the main checkout's `git status` before and
-//!   after the session, and a change makes the result invalid, which blocks. A sandbox comes in a later slice.
+//!   outside it. The driver detects it instead: it hashes `plan/`, the main checkout's commit and `git status`,
+//!   and the shared git configuration and hooks before and after the session, and a change makes the result invalid, which blocks. A sandbox comes in a later slice.
 //! - A session that outlives a crash of the driver is not killed on restart; the new session gets a new result file
 //!   name, so the old one's result never counts. The receipt's `model` is the worker command and `tool_versions` is
 //!   empty until the driver can ask the tools.
@@ -60,6 +60,9 @@ pub struct OpRecord {
     pub failure_log: Option<String>,
     /// The worktree of the live session, once one started.
     pub worktree: Option<String>,
+    /// The commit that the live session started from. The gates and their controls come from it, not from the
+    /// session's branch (proposal 0010, part 2). A hash names one content, so no session can change what it holds.
+    pub base: Option<String>,
     /// The block the owner must answer, set by the step that routes it, so a restart can write the pending entry
     /// again.
     pub pending: Option<Pending>,
@@ -317,11 +320,27 @@ fn write_pending(repo: &Path, record: &OpRecord) -> Result<(), String> {
     writeln!(file, "{line}").map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// What a session could change outside its worktree: the hash of every file under `plan/` and the main checkout's
-/// `git status`. The driver writes neither while the session runs.
+/// The first line that a git command prints.
+fn git_line(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .map_err(|e| format!("git {args:?}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default().to_string())
+}
+
+/// What a session could change outside its worktree: the hash of every file under `plan/`, the main checkout's commit
+/// and `git status`, and the git configuration, attributes and hooks, which every worktree shares with the main checkout. The driver writes neither while the session runs.
 fn outside_state(repo: &Path) -> Result<Vec<String>, String> {
     let mut seen = Vec::new();
-    let mut dirs = vec![repo.join("plan")];
+    let git_dir = repo.join(git_line(repo, &["rev-parse", "--git-common-dir"])?);
+    let mut dirs = vec![repo.join("plan"), git_dir.join("hooks"), git_dir.join("info")];
+    seen.push(format!("config {}", file_sha256(&git_dir.join("config")).unwrap_or_default()));
+    seen.push(format!("HEAD {}", git_line(repo, &["rev-parse", "HEAD"])?));
     while let Some(dir) = dirs.pop() {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
@@ -371,7 +390,15 @@ fn run_session(repo: &Path, record: &mut OpRecord, s: &Settings) -> Result<(u32,
     let phase = record.phase;
     let worktree = repo.join(".pdd").join("work").join(format!("{}-{phase}", record.operation));
     // A restart in Running finds the worktree of the live phase, and runs the session in it again (H4).
-    let worktree = if worktree.is_dir() { worktree } else { create_worktree(repo, &record.operation, phase)? };
+    let worktree = match &record.base {
+        Some(_) if worktree.is_dir() => worktree,
+        _ => {
+            let base = git_line(repo, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+            let path = create_worktree(repo, &record.operation, phase, &base)?;
+            record.base = Some(base);
+            path
+        }
+    };
     record.worktree = Some(worktree.display().to_string());
     store_record(repo, record)?;
     let brief = Brief {
@@ -396,7 +423,7 @@ fn run_session(repo: &Path, record: &mut OpRecord, s: &Settings) -> Result<(u32,
     if outside_state(repo)? != before && !matches!(ev, Event::TimeoutOrBudgetSpent) {
         // The session wrote the driver's state or the main checkout: its result does not count.
         record.failure_log =
-            Some("The session changed files outside its worktree (plan/ or the main checkout).".into());
+            Some("The session changed files outside its worktree (plan/, the main checkout, or the git configuration).".into());
         store_record(repo, record)?;
         return Ok((phase, Event::ResultFileWritten, false));
     }
@@ -419,13 +446,14 @@ fn run_gates(repo: &Path, config: &Config, record: &mut OpRecord, s: &Settings) 
     append_record(&log_path(repo), &entry).map_err(|p| format!("{}: {}", p.file, p.reason))?;
     let places = Places {
         candidate: &worktree,
-        controls_root: &repo.join(".pdd").join("controls"),
+        repo,
+        commit: record.base.as_deref().ok_or("Gating with no base commit")?,
         record: &repo.join("plan").join("controls.json"),
         timeout: s.gate_timeout,
     };
     let run = run_kind(&config.gates, &record.kind, &places).map_err(|e| e.to_string())?;
     let mut failed = Vec::new();
-    for g in &run.runs {
+    for (g, output) in run.runs.iter().zip(&run.outputs) {
         let name = String::from_utf8_lossy(&g.name).into_owned();
         let file = config.gates.iter().find(|f| f.name == name).ok_or("a gate of the run has no file")?;
         let input_hashes = file.inputs.iter().filter_map(|i| file_sha256(&worktree.join(i))).collect();
@@ -440,7 +468,15 @@ fn run_gates(repo: &Path, config: &Config, record: &mut OpRecord, s: &Settings) 
         write_receipt(&log_path(repo), &receipt)
             .map_err(|ps| ps.iter().map(|p| p.reason.clone()).collect::<Vec<_>>().join("; "))?;
         if result_name(&g.result) != "pass" {
-            failed.push(format!("{name}: {}", result_name(&g.result)));
+            failed.push(format!("{name}: {}\n{output}", result_name(&g.result)));
+        }
+        for (control, r) in file.negative_controls.iter().zip(&g.control_results) {
+            if result_name(r) != "fail" {
+                failed.push(format!(
+                    "{name}: the gate is broken: its negative control {control} gives {}, not fail",
+                    result_name(r)
+                ));
+            }
         }
     }
     record.failure_log = if failed.is_empty() { None } else { Some(failed.join("\n")) };
@@ -517,6 +553,7 @@ pub fn run_operation(repo: &Path, config: &Config, operation: &str, kind: &str, 
                 phase: 0,
                 failure_log: None,
                 worktree: None,
+                base: None,
                 pending: None,
             };
             store_record(repo, &r)?;
