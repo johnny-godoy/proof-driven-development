@@ -40,3 +40,10 @@ spec = 51
 red_team = 18
 code = 10
 proposal = "proposals/0007-gate-plan.md"
+
+[[mutants]]
+unit = "events"
+spec = 12
+red_team = 16
+code = 5
+proposal = "proposals/0009-driver-runs-one-operation.md"
