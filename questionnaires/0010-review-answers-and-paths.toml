@@ -1,0 +1,113 @@
+# Questionnaire 0010: what the spec of the review, the answer and the changed paths leaves open.
+# The source of questionnaires/0010-review-answers-and-paths.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0010-review-answers-and-paths.toml
+# House style (CLAUDE.md): each question has a plain title, an example, and "Yes" as the recommended answer.
+
+id = "0010"
+title = "Questionnaire 0010"
+subtitle = "Reviews, answers and changed paths: the choices the source leaves open"
+method_commit = "f0cddff61fa0960351b840cf38e5a6e3c682df2e"
+source = "proposals/0010-driver-runs-a-real-operation.md, core/src/facts/spec.rs"
+intro = "Unit 5 decides three facts that the driver hands to the state machine. First: does the review leave nothing open, so that the operation may become Done? Second: does your answer settle the blocked operation, so that a new session may start? Third: may the session change this path? The accepted proposal says what each fact means. It leaves some details open, and the spec writer chose the strict reading for each one. The ten statements rest on these choices, so a No reopens the statements that use it. Every question recommends \"Yes\". A question you do not answer takes the recommended answer."
+
+[[section]]
+id = "review"
+title = "When a review leaves nothing open"
+
+[[section]]
+id = "answer"
+title = "When your answer settles a block"
+
+[[section]]
+id = "paths"
+title = "Which paths a session may change"
+
+[[question]]
+id = "no-reviewer-means-not-reviewed"
+section = "review"
+title = "With no reviewer, the review does not count as clean"
+question = "Should an operation whose reviewer never started be treated like one whose reviewer failed: not reviewed, so it cannot become Done by itself?"
+example = "The gates pass, but the reviewer session cannot start. No reviewer reported a finding, so one could say \"every finding is settled\". The recommended answer says no: the operation blocks and asks you to look."
+default = "Yes. No reviewer means not reviewed."
+alternatives = ["No. With no reviewer there are no findings, so the operation may become Done."]
+
+[[question]]
+id = "blank-text-is-missing-text"
+section = "answer"
+title = "A blank text counts as a missing text"
+question = "An answer needs a text, a rejected finding needs the clause that allows the behavior, and a deferred finding needs a reason. Should a text with only spaces, tabs and line ends count as missing in all three places?"
+example = "You reject a finding with clause = \"  \". The answer is refused, and you must name the clause. A text that only looks blank because of an unusual Unicode space still counts as text, because the check looks at bytes and does not decode Unicode."
+default = "Yes. Blank counts as missing."
+alternatives = ["No. Only a text of length zero counts as missing."]
+
+[[question]]
+id = "due-day-today-is-allowed"
+section = "answer"
+title = "A deferral may be due today, but not in the past"
+question = "Should a deferral with a due date before today make the answer invalid, while a due date of today is accepted? The driver counts days in UTC."
+example = "On 22 December you defer a finding. Due 21 December is refused, because the deferral would already have ended. Due 22 December and any later date are accepted."
+default = "Yes. Today or later."
+alternatives = ["No. The due date must be after today.", "No. Any due date is accepted."]
+
+[[question]]
+id = "one-decision-for-each-finding-and-no-other"
+section = "answer"
+title = "The answer decides each finding of the block once, and nothing else"
+question = "Should the whole answer be refused when it decides one finding twice, even with the same decision, or when it decides a finding that the block does not have?"
+example = "The block has findings 1 and 2. An answer for 1, 2 and 3 is refused, because 3 is probably a typing error for another finding. An answer that accepts finding 1 twice is refused too. In both cases the operation stays blocked, and you correct the file."
+default = "Yes. Refuse the whole answer."
+alternatives = ["No. Ignore a decision for an unknown finding, and accept equal decisions for the same finding."]
+
+[[question]]
+id = "repeated-finding-number-has-no-valid-answer"
+section = "answer"
+title = "If a review uses one finding number twice, no answer fits, so the driver must number the findings itself"
+question = "The check cannot tell which of two findings with the same number you mean, so it accepts no answer to such a block. Should it stay that strict, with the driver giving the findings the numbers 1, 2, 3 and so on when it reads the review?"
+example = "A reviewer writes two findings that are both numbered 7. The driver stores them as 1 and 2, and you answer 1 and 2. Without the driver's numbering, you could never answer that block."
+default = "Yes. The check is strict, and the driver numbers the findings."
+alternatives = ["No. One decision for a repeated number settles every finding with that number."]
+
+[[question]]
+id = "block-without-findings-needs-only-a-text"
+section = "answer"
+title = "A block with no review findings needs only your text"
+question = "Many blocks have no findings: a gate failed, a session timed out, or a session asked for information. Should an answer to such a block be valid when it names the current block and has a text?"
+example = "A session asks \"Which date format should the log use?\" You answer \"ISO 8601\", with no decisions on findings. The operation goes back to Ready, and the next session gets your text."
+default = "Yes. The text is enough."
+alternatives = ["No. Such a block also needs something else, and I will say what."]
+
+[[question]]
+id = "driver-finds-the-block-of-the-answer"
+section = "answer"
+title = "The driver, not the proved check, matches the operation name in your answer"
+question = "Your answer file names an operation and the number of the block. The driver uses the name to find the block, and the proved check compares the number. Should the comparison of the name stay in the driver, where tests cover it but no proof does?"
+example = "The file says operation \"receipt-tool-versions\", block 6. The driver opens the record of that operation. If its open block is 8, the proved check refuses the answer as old."
+default = "Yes. The driver looks up the operation by name."
+alternatives = ["No. The proved check must compare the operation name too."]
+
+[[question]]
+id = "final-slash-marks-a-directory"
+section = "paths"
+title = "A final / marks a directory, and allows what is inside it but not the directory itself"
+question = "In the outputs of an operation, should \"driver/\" allow every path inside the directory, and \"driver\" allow only one file with that name? And should \"driver/\" refuse a change to the path \"driver\" itself?"
+example = "With outputs = [\"driver/\"], a session may change driver/src/main.rs. It may not change driver-old/main.rs. It may not delete the directory and put a file or a symbolic link named \"driver\" in its place."
+default = "Yes. A final / marks a directory."
+alternatives = ["No. The driver checks on disk whether an entry is a directory."]
+
+[[question]]
+id = "unusual-paths-are-never-allowed"
+section = "paths"
+title = "A path with .. or . or an empty part is never allowed"
+question = "Should a changed path that is empty, starts with \"/\", or has a part that is empty, \".\" or \"..\" always be refused, even when the outputs list exactly that path?"
+example = "driver/../statements/x.rs seems to be inside driver/, but it leads to the statements. It is refused. Git never reports such a path, so an honest session never notices this rule."
+default = "Yes. Always refuse them."
+alternatives = ["No. Resolve the path first, then check the result."]
+
+[[question]]
+id = "no-entry-allows-the-whole-repository"
+section = "paths"
+title = "No entry can allow the whole repository"
+question = "Should the outputs \"/\" and \"./\" allow nothing, so that an operation must always name the files and directories that it may change?"
+example = "An operation file with outputs = [\"./\"] does not open the repository. The first change of its session is refused, and you see the mistake in the operation file."
+default = "Yes. Name each file or directory."
+alternatives = ["No. \"./\" allows every path in the repository."]
