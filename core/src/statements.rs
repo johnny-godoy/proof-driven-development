@@ -32,6 +32,46 @@ pub use ignored_event_of_the_live_phase_steps_and_keeps_the_filter::*;
 pub mod ignored_step_keeps_the_phase;
 pub use ignored_step_keeps_the_phase::*;
 
+#[path = "../../statements/facts/answer_to_another_phase_is_not_valid_repair.rs"]
+pub mod answer_to_another_phase_is_not_valid_repair;
+pub use answer_to_another_phase_is_not_valid_repair::*;
+
+#[path = "../../statements/facts/answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block.rs"]
+pub mod answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block;
+pub use answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block::*;
+
+#[path = "../../statements/facts/answer_with_blank_text_is_not_valid_repair.rs"]
+pub mod answer_with_blank_text_is_not_valid_repair;
+pub use answer_with_blank_text_is_not_valid_repair::*;
+
+#[path = "../../statements/facts/answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair.rs"]
+pub mod answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair;
+pub use answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair::*;
+
+#[path = "../../statements/facts/disposition_for_finding_not_once_in_block_is_not_valid_repair.rs"]
+pub mod disposition_for_finding_not_once_in_block_is_not_valid_repair;
+pub use disposition_for_finding_not_once_in_block_is_not_valid_repair::*;
+
+#[path = "../../statements/facts/disposition_is_complete_exactly_with_its_required_content.rs"]
+pub mod disposition_is_complete_exactly_with_its_required_content;
+pub use disposition_is_complete_exactly_with_its_required_content::*;
+
+#[path = "../../statements/facts/every_finding_is_disposed_exactly_for_valid_review_without_findings.rs"]
+pub mod every_finding_is_disposed_exactly_for_valid_review_without_findings;
+pub use every_finding_is_disposed_exactly_for_valid_review_without_findings::*;
+
+#[path = "../../statements/facts/part_is_name_exactly_when_not_empty_not_dots_and_without_slash.rs"]
+pub mod part_is_name_exactly_when_not_empty_not_dots_and_without_slash;
+pub use part_is_name_exactly_when_not_empty_not_dots_and_without_slash::*;
+
+#[path = "../../statements/facts/path_is_allowed_exactly_when_its_parts_are_names_in_outputs_or_below_directory.rs"]
+pub mod path_is_allowed_exactly_when_its_parts_are_names_in_outputs_or_below_directory;
+pub use path_is_allowed_exactly_when_its_parts_are_names_in_outputs_or_below_directory::*;
+
+#[path = "../../statements/facts/path_with_no_parts_or_part_that_is_not_name_is_not_allowed.rs"]
+pub mod path_with_no_parts_or_part_that_is_not_name_is_not_allowed;
+pub use path_with_no_parts_or_part_that_is_not_name_is_not_allowed::*;
+
 #[path = "../../statements/gate_plan/gate_is_broken_unless_every_negative_control_failed_it.rs"]
 pub mod gate_is_broken_unless_every_negative_control_failed_it;
 pub use gate_is_broken_unless_every_negative_control_failed_it::*;
