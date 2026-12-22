@@ -305,10 +305,17 @@ SEQUENCE_OPERATORS = """
     no-sort        insert_by_cost_rank(s, g) -> s.push(g): the gate is added unsorted
     no-advance     f(a.drop_first(), b.drop_first()) -> f(a.drop_first(), b) in a recursive call,
                                               for an argument that is not the decreasing measure
+    drop-condition  &&& check             ->  &&& true, for a one-line check; not for the length test that
+                                              keeps a recursive call off the empty sequence
+    drop-choice    ||| check              ->  ||| false, for a one-line check
+    drop-side      => a && b,             ->  => a,  and  => b, in a match arm
+    flip-arm       => true,               ->  => false, and the other way
+    move-bound     a <= b                 ->  a < b, and the other way
 """
 SEQUENCE_OPS = {"off-by-one", "length-test", "first-not-last", "negate-eq", "skip-check", "skip-rest", "flip-base",
                 "start-value", "skip-hash", "field-ignored", "no-append", "drop-history", "front-not-back",
-                "negate-ne", "other-variant", "never-branch", "always-branch", "no-result", "no-sort", "no-advance"}
+                "negate-ne", "other-variant", "never-branch", "always-branch", "no-result", "no-sort", "no-advance",
+                "drop-condition", "drop-choice", "drop-side", "flip-arm", "move-bound"}
 
 
 def sequence_sites(fn, enums=None):
@@ -420,6 +427,24 @@ def sequence_sites(fn, enums=None):
                     s = m.end() + a.start()
                     yield ("no-advance", s, m.end() + a.end(), a.group(1),
                            f"do not advance {a.group(1)} in the recursive call of line {line(s)}")
+    for m in re.finditer(r"^[ \t]+(&&&|\|\|\|) ([^\n]*[^\n{,])$", fn, re.M):
+        if m.start() < body or m.group(2).startswith("match "):
+            continue
+        if m.group(1) == "|||":
+            yield "drop-choice", m.start(2), m.end(2), "false", f"drop the choice of line {line(m.start(2))}"
+        elif not (measure and recursive and m.group(2) == f"{measure.group(1)}.len() > 0"):
+            yield "drop-condition", m.start(2), m.end(2), "true", f"drop the condition of line {line(m.start(2))}"
+    for m in re.finditer(r"(?<![=<])=> ([^\n{}|]+?) && ([^\n{}|&]+),$", fn, re.M):
+        yield "drop-side", m.start(1), m.end(2), m.group(1), f"keep only the first check of line {line(m.start(1))}"
+        yield "drop-side", m.start(1), m.end(2), m.group(2), f"keep only the second check of line {line(m.start(1))}"
+    for m in re.finditer(r"(?<![=<])=> (true|false),$", fn, re.M):
+        other = "false" if m.group(1) == "true" else "true"
+        yield "flip-arm", m.start(1), m.end(1), other, f"{other} not {m.group(1)} in the arm of line {line(m.start(1))}"
+    for m in re.finditer(r" (<=?) ", fn):
+        if m.start() > body:
+            other = "<" if m.group(1) == "<=" else "<="
+            at = f"{line(m.start())} column {m.start() - fn.rindex(chr(10), 0, m.start())}"
+            yield "move-bound", m.start(1), m.end(1), other, f"move the bound of line {at}"
 
 
 def as_mutant(spec, name):

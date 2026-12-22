@@ -321,6 +321,29 @@ def two_unit_controls():
            "no-sort appends unsorted, and first-not-last reads s.last()", found)
     report(not any(op == "negate-ne" or (op == "never-branch" and site.startswith("gs.len()")) for op, site, _ in found),
            "a length test of the recursive measure is neither skipped over nor negated", found)
+    listed = """pub open spec fn mutant_allowed(d: Kind, xs: Seq<u8>, day: u32) -> bool
+    decreases xs.len(),
+{
+    &&& xs.len() > 0
+    &&& is_name(xs)
+    &&& {
+        ||| match d {
+            Kind::Free => true,
+            Kind::Dated(due) => is_name(xs) && day <= due,
+        }
+        ||| mutant_allowed(d, xs.drop_last(), day)
+    }
+}
+"""
+    found = [(op, listed[i:j], repl) for op, i, j, repl, _ in mutate_spec.sequence_sites(listed, {})]
+    report(("drop-condition", "is_name(xs)", "true") in found
+           and ("drop-choice", "mutant_allowed(d, xs.drop_last(), day)", "false") in found,
+           "a `&&&` condition and a `|||` choice are dropped", found)
+    report(not any(op == "drop-condition" and site == "xs.len() > 0" for op, site, _ in found),
+           "the length test that guards the recursive call is not dropped", found)
+    report(("flip-arm", "true", "false") in found and ("move-bound", "<=", "<") in found
+           and {repl for op, _, repl in found if op == "drop-side"} == {"is_name(xs)", "day <= due"},
+           "a match arm flips, a bound moves, and each side of `&&` is dropped", found)
     return failures
 
 
