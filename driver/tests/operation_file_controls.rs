@@ -1,0 +1,69 @@
+//! Every control in `.pdd/controls/operation/`, and this repository's own configuration (proposal 0010, parts 1 and 3).
+
+use pdd_driver::config::{load, read_operation};
+use pdd_driver::gates::{control_results, result_name, Record};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+fn root() -> PathBuf {
+    fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap()
+}
+
+#[test]
+fn every_operation_file_control_behaves_as_expected() {
+    let mut seen = (0, 0);
+    let mut failed = Vec::new();
+    for case in fs::read_dir(root().join(".pdd/controls/operation")).unwrap().map(|e| e.unwrap().path()) {
+        let expect = fs::read_to_string(case.join("expect")).unwrap();
+        let mut lines = expect.lines();
+        let (verdict, reason) = (lines.next().unwrap(), lines.next().unwrap_or(""));
+        let path = case.join("op-7.toml");
+        let result = read_operation(&path, &fs::read_to_string(&path).unwrap());
+        let ok = match (verdict, &result) {
+            ("accept", Ok(_)) => true,
+            ("reject", Err(ps)) => ps.iter().any(|p| p.reason.contains(reason)),
+            _ => false,
+        };
+        if verdict == "accept" { seen.0 += 1 } else { seen.1 += 1 }
+        if !ok {
+            failed.push(format!("{}: expected {verdict} '{reason}', got {result:?}", case.display()));
+        }
+    }
+    assert!(seen.0 > 0 && seen.1 > 0, "a positive and a negative control");
+    assert!(failed.is_empty(), "controls failed:\n{}", failed.join("\n"));
+}
+
+#[test]
+fn every_operation_of_this_repository_has_a_kind_with_gates_and_an_agent_file() {
+    let config = load(&root()).expect("pdd.toml and the gate files are valid");
+    let plans = pdd_driver::start::check(&config).unwrap();
+    for path in fs::read_dir(root().join("plan/operations")).unwrap().map(|e| e.unwrap().path()) {
+        let op = read_operation(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(plans.iter().any(|p| p.kind == op.kind && !p.gates.is_empty()), "{}: no gates", op.id);
+        assert!(root().join(format!(".claude/agents/{}.md", op.position)).is_file(), "{}: no agent file", op.id);
+        assert!(op.inputs.iter().all(|i| root().join(i).exists()), "{}: an input is missing", op.id);
+    }
+}
+
+#[test]
+fn the_worker_command_of_this_repository_does_not_end_with_a_list_option() {
+    // `--allowedTools` takes every argument up to the next option, so it would take the prompt.
+    let command = load(&root()).unwrap().project.worker.command;
+    let last = command.iter().rposition(|a| a.starts_with("--")).unwrap();
+    assert_eq!(command[last..], ["--permission-mode", "dontAsk"]);
+}
+
+/// The gate `stage0-fast` needs only Python and git, so it runs here. The other two gates need Verus or run these
+/// tests again; the driver runs their controls before each candidate.
+#[test]
+fn every_control_of_stage0_fast_is_rejected_for_its_reason() {
+    let config = load(&root()).unwrap();
+    let gate = config.gates.iter().find(|g| g.name == "stage0-fast").unwrap();
+    let controls = root().join(".pdd/controls");
+    let base = Some(("no commit", root()));
+    let base = base.as_ref().map(|(c, p)| (*c, p.as_path()));
+    let run = control_results(gate, &controls, base, &mut Record::default(), Duration::from_secs(120));
+    let names: Vec<_> = run.results.iter().map(result_name).collect();
+    assert_eq!(names, vec!["fail"; gate.negative_controls.len()]);
+}

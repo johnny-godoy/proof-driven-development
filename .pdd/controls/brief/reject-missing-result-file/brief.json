@@ -3,9 +3,13 @@
   "kind": "code",
   "phase": 3,
   "position": "implementer",
-  "agent_file": "prompts/loop/implementer.md",
+  "agent_file": ".claude/agents/implementer.md",
+  "task": "Make example() return the sum.",
   "inputs": [
     "statements/example.md",
+    "core/src/example.rs"
+  ],
+  "outputs": [
     "core/src/example.rs"
   ],
   "result_schema": ".pdd/schemas/result.schema.json",

@@ -7,7 +7,7 @@ set -eu
 mode=$1
 for last in "$@"; do :; done
 brief=${last#Read }
-brief=${brief% and do exactly what it says.}
+brief=${brief%% and do exactly what it says.*}
 result=$(sed -n 's/^ *"result_file": "\(.*\)",\{0,1\}$/\1/p' "$brief")
 echo "I am done. Here is my long prose answer, which the driver ignores."
 

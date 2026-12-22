@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 /// The schemas, as committed. The driver checks each file against the schema of the same commit.
 const PDD_SCHEMA: &str = include_str!("../../.pdd/schemas/pdd.schema.json");
 const GATE_SCHEMA: &str = include_str!("../../.pdd/schemas/gate.schema.json");
+const OPERATION_SCHEMA: &str = include_str!("../../.pdd/schemas/operation.schema.json");
 
 /// `pdd.toml`, after its schema check. Only the tables that the driver reads so far.
 #[derive(Debug, Default, Deserialize)]
@@ -71,6 +72,29 @@ pub struct GateFile {
     pub path: PathBuf,
 }
 
+/// One operation file, `plan/operations/<id>.toml`, after its schema check: what one operation must do (proposal 0010,
+/// part 1).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Operation {
+    pub id: String,
+    pub kind: String,
+    pub position: String,
+    pub task: String,
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+}
+
+/// Check the text of an operation file. Its id must be its file name, so a file cannot stand for another operation.
+pub fn read_operation(path: &Path, text: &str) -> Result<Operation, Vec<Problem>> {
+    let json = check_toml(path, text, OPERATION_SCHEMA)?;
+    let op: Operation = serde_json::from_value(json)
+        .map_err(|e| vec![problem(path, format!("schema passed but the driver cannot read it: {e}"))])?;
+    if path.file_stem().and_then(|s| s.to_str()) != Some(op.id.as_str()) {
+        return Err(vec![problem(path, format!("the id '{}' is not the file name", op.id))]);
+    }
+    Ok(op)
+}
+
 /// Everything the driver read at start, in a fixed order: the gate files sorted by file name.
 #[derive(Debug)]
 pub struct Config {
@@ -92,7 +116,12 @@ fn problem(file: &Path, reason: impl Into<String>) -> Problem {
 /// Read one TOML file and check it against `schema`. Returns the file as JSON for deserializing.
 fn read_checked(path: &Path, schema: &str) -> Result<serde_json::Value, Vec<Problem>> {
     let text = fs::read_to_string(path).map_err(|e| vec![problem(path, format!("cannot read: {e}"))])?;
-    let value: toml::Value = toml::from_str(&text).map_err(|e| vec![problem(path, format!("not valid TOML: {e}"))])?;
+    check_toml(path, &text, schema)
+}
+
+/// Check the text of one TOML file against `schema`. `path` is for messages.
+fn check_toml(path: &Path, text: &str, schema: &str) -> Result<serde_json::Value, Vec<Problem>> {
+    let value: toml::Value = toml::from_str(text).map_err(|e| vec![problem(path, format!("not valid TOML: {e}"))])?;
     let json = serde_json::to_value(value).map_err(|e| vec![problem(path, format!("not representable as JSON: {e}"))])?;
     let schema: serde_json::Value = serde_json::from_str(schema).expect("the committed schema is valid JSON");
     let validator = jsonschema::validator_for(&schema).expect("the committed schema is a valid JSON schema");

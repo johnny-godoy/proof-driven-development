@@ -2,7 +2,7 @@
 //!
 //! - `pdd check [REPO]`: read and check the configuration, and print the plan and the retry budget of every kind as
 //!   JSON.
-//! - `pdd run OPERATION KIND [REPO]`: run one operation through the verified core until it is Done, Blocked or
+//! - `pdd run OPERATION [REPO]`: run the operation of `plan/operations/OPERATION.toml` through the verified core until it is Done, Blocked or
 //!   Cancelled (proposal 0009, the first slice), and print how it ended as JSON.
 //!
 //! Exit code 0 when the check passes or the operation is Done, 1 when the driver must stop or the operation is
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-const USAGE: &str = "usage: pdd check [REPO] | pdd run OPERATION KIND [REPO]";
+const USAGE: &str = "usage: pdd check [REPO] | pdd run OPERATION [REPO]";
 
 fn check(repo: &Path) -> ExitCode {
     match pdd_driver::config::load(repo).and_then(|c| pdd_driver::start::check(&c)) {
@@ -28,7 +28,7 @@ fn check(repo: &Path) -> ExitCode {
     }
 }
 
-fn run(repo: &Path, operation: &str, kind: &str) -> ExitCode {
+fn run(repo: &Path, operation: &str) -> ExitCode {
     let config = match pdd_driver::config::load(repo) {
         Ok(c) => c,
         Err(problems) => {
@@ -41,12 +41,9 @@ fn run(repo: &Path, operation: &str, kind: &str) -> ExitCode {
         worker_command: worker.command.clone(),
         worker_timeout: Duration::from_secs(worker.timeout_seconds),
         gate_timeout: Duration::from_secs(worker.timeout_seconds),
-        position: "implementer".into(),
-        agent_file: "prompts/loop/implementer.md".into(),
-        inputs: vec![],
         model: worker.command.first().cloned().unwrap_or_default(),
     };
-    let (json, code) = match run_operation(repo, &config, operation, kind, &settings) {
+    let (json, code) = match run_operation(repo, &config, operation, &settings) {
         Ok(RunEnd::Done { worktree }) => (serde_json::json!({ "end": "done", "worktree": worktree }), 0),
         Ok(RunEnd::Blocked { phase }) => {
             (serde_json::json!({ "end": "blocked", "phase": phase, "pending": "plan/pending.jsonl" }), 1)
@@ -65,8 +62,8 @@ fn main() -> ExitCode {
     match args.as_slice() {
         ["check"] => check(Path::new(".")),
         ["check", repo] => check(&PathBuf::from(repo)),
-        ["run", op, kind] => run(Path::new("."), op, kind),
-        ["run", op, kind, repo] => run(&PathBuf::from(repo), op, kind),
+        ["run", op] => run(Path::new("."), op),
+        ["run", op, repo] => run(&PathBuf::from(repo), op),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

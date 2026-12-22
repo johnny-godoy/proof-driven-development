@@ -1,0 +1,5 @@
+id = "op-7"
+kind = "code"
+position = "implementer"
+inputs = ["core/src/example.rs"]
+outputs = ["core/src/example.rs"]
