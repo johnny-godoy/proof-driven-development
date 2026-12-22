@@ -1,0 +1,113 @@
+# Questionnaire 0009: what the spec of the event filter leaves open.
+# The source of questionnaires/0009-event-filter.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0009-event-filter.toml
+# House style (CLAUDE.md): each question has a plain title, an example, and "Yes" as the recommended answer.
+
+id = "0009"
+title = "Questionnaire 0009"
+subtitle = "The event filter: the choices the method leaves open"
+method_commit = "f0cddff61fa0960351b840cf38e5a6e3c682df2e"
+source = "proposals/0009-driver-runs-one-operation.md, core/src/events/spec.rs"
+intro = "Unit 4 decides whether an event reaches the state machine or is dropped. The method says only that the driver tags each event with the session or CI run it comes from, and drops an event from an older session or CI run. Two reviews showed that simpler readings let late events through or drop live ones, so the spec numbers the phases of each operation: every step that the state machine acts on opens the next phase, and every session, CI run, reviewer, timer or orchestrator that the step starts carries the new phase. An event whose phase is older than the live one is dropped before it reaches the state machine, and the core applies the filter and the step in one call. The spec writer chose the simplest reading for each detail and marked it as open. The eight statements rest on these choices, so a No reopens the statements that read it. Every question recommends \"Yes\". A question you do not answer takes the recommended answer."
+
+[[section]]
+id = "phases"
+title = "How the driver tells an older session or CI run"
+
+[[section]]
+id = "tags"
+title = "Which phase each event carries"
+
+[[section]]
+id = "limits"
+title = "Refusals and limits"
+
+[[question]]
+id = "every-acting-step-opens-a-phase"
+section = "phases"
+title = "Every step that the state machine acts on opens the next phase, whatever its event"
+question = "Should every step whose action is not \"ignored\" (a move, an error, a block) end the live phase and open the next one, so that every session or CI run started before it becomes older, while a step that the machine ignores changes nothing?"
+example = "Session 3 is live in phase 7. A need-info event blocks the operation: the step acts, so phase 8 opens and the orchestrator starts in phase 8. A late timeout of session 3, tagged phase 7, is now dropped. A late \"a predecessor finished\" that the machine ignores leaves the phase at 8, so the orchestrator's answer still reaches the machine."
+default = "Yes. Every acting step opens the next phase."
+alternatives = ["No. Only some actions open a phase, and I will say which."]
+
+[[question]]
+id = "sources-of-one-step-share-a-phase"
+section = "phases"
+title = "CI, the reviewer and a local run of the gates that one step starts share one phase"
+question = "When the result file is written, the driver pushes the branch and starts CI and the reviewer at once. Should both carry the same phase, so that both stay live together, and should a run of the gates on this machine (the first slice runs them locally) carry it exactly like a CI run?"
+example = "\"Result file written\" opens phase 9. CI and the reviewer both start in phase 9. The reviewer's findings and CI's \"a gate fails\" both count. If the driver runs the gates locally instead, their results are tagged phase 9 too."
+default = "Yes. They share the phase."
+alternatives = ["No. Each source gets its own number, and I will say how two sources that run at once stay live together."]
+
+[[question]]
+id = "phases-never-go-back"
+section = "phases"
+title = "Phase numbers count per operation from 0 and never go back, not at a redo and not at a repair"
+question = "Should each operation number its phases 0, 1, 2 and so on, and keep counting through a redo or a repair, so that a number is never given twice and an event from before a redo is still dropped?"
+example = "Before a redo the operation reached phase 14. The redo opens phase 15, not 0. A late \"all gates pass\" tagged phase 12 is dropped. The block count of \"Where a block goes\" still goes back to zero at a redo; the phase number does not."
+default = "Yes. Phase numbers never go back."
+alternatives = ["No. A redo starts the numbers again from 0, and I will say how events from before the redo are dropped."]
+
+[[question]]
+id = "events-from-no-source-take-the-live-phase"
+section = "tags"
+title = "An event that no session or CI run of the operation sent carries the phase that was live when the driver recorded it"
+question = "The method names no session or CI run for \"a predecessor finishes\", \"the schedule assigns a slot\", \"an upstream statement reopens\", or a removal by a repair made for another operation. Should each carry the phase that was live when the driver first recorded it, so that a copy that arrives after a later step is dropped?"
+example = "The operation is Ready in phase 4, and the driver records a slot assignment tagged phase 4. It starts the session and opens phase 5. A duplicate of that assignment arrives later, still tagged phase 4, and is dropped, so no second session starts outside the schedule. A reopen recorded while the operation was Done in phase 20 starts a redo; a copy that arrives after the redo reached Done again is dropped."
+default = "Yes. They carry the live phase when first recorded."
+alternatives = ["No. These events are never dropped, and the state machine's own rules handle their copies."]
+
+[[question]]
+id = "orchestrator-carries-its-phase"
+section = "tags"
+title = "The orchestrator's answers and removals carry the phase in which it was started"
+question = "Should an answer or a repair from the orchestrator, including \"a repair removes the node\", carry the phase that the block opened when it started the orchestrator, and should an answer from the human channel carry the phase of its questionnaire entry, so that a late answer or removal from an old orchestrator is dropped?"
+example = "A block opens phase 6 and starts orchestrator A. A answers; the operation returns to Ready (phase 7) and then Running (phase 8). A is still running and later sends \"remove the node\", tagged phase 6. It is dropped, so the live session is not cancelled by an old orchestrator."
+default = "Yes. The orchestrator's events carry its phase."
+alternatives = ["No. Removals from the orchestrator are never dropped."]
+
+[[question]]
+id = "restarted-ci-run-first-result-decides"
+section = "tags"
+title = "If a CI run is restarted inside one phase, the first result set decides"
+question = "Someone may restart a CI run on GitHub with the same id, so two result sets arrive with the same phase. Every gate result on Gating acts and opens the next phase. Should the first result set that arrives decide, so that the second is dropped?"
+example = "CI for phase 9 fails, and someone presses \"re-run\". The first set (\"a gate fails\") sends the operation back to Ready and opens phase 10. The second set (\"all gates pass\") is tagged phase 9 and is dropped."
+default = "Yes. The first result set decides."
+alternatives = ["No. The driver refuses the results of a restarted CI run.", "No. A restarted CI run starts a new phase of its own."]
+
+[[question]]
+id = "future-phase-is-refused"
+section = "limits"
+title = "An event tagged with a phase the core never gave is refused, not dropped"
+question = "Only a driver fault can tag an event with a phase after the live one. Should the core refuse such an event with the reason \"phase never given\", so the driver stops and shows the fault, rather than dropping it quietly?"
+example = "The live phase is 5, and an event tagged phase 7 arrives, for example from a copied worktree. The core refuses it and names the reason; the driver stops the operation."
+default = "Yes. The core refuses it."
+alternatives = ["No. The core drops it like an older event."]
+
+[[question]]
+id = "phase-numbers-run-out-stops"
+section = "limits"
+title = "When the phase number reaches its largest value, the core refuses a step that acts, and the driver stops"
+question = "Phase numbers are 32-bit. Should the core refuse an event whose step would act at phase 4,294,967,295, without applying the step, so that no number is ever given twice, and the driver stops the operation and asks the owner?"
+example = "An operation reaches phase 4,294,967,295. A gate result arrives. The core refuses it with the reason \"no next phase number\" and does not move the operation. In practice this does not happen, but the rule keeps the guarantee whole. An event that the machine ignores at that phase still steps, because it opens no phase."
+default = "Yes. The core refuses, and the driver stops."
+alternatives = ["No. Phase numbers wrap to 0."]
+
+[[question]]
+id = "driver-keeps-the-filter-and-the-facts"
+section = "limits"
+title = "The driver stores the filter with the operation, and computes guard facts only from the live phase"
+question = "The core cannot check these two driver duties. Should the driver store each operation's filter with the operation (or rebuild it by replaying the tagged events), so that a restart never starts again at phase 0, and compute each guard fact, such as \"every review finding has a disposition\", only from data of the live phase?"
+example = "The driver crashes in phase 11 and restarts. It reads phase 11 back, so a late event tagged phase 3 is still dropped. The reviewer of phase 9 posts findings late, while phase 12 is Gating; the driver ignores them when it computes the facts for phase 12."
+default = "Yes. Both are driver duties, tested in the driver."
+alternatives = ["No. I will say how the core should cover them."]
+
+[[question]]
+id = "one-event-per-result"
+section = "tags"
+title = "The driver derives one machine event from each result file or gate run, with a need-info event first"
+question = "A result file can carry a need-info event, and a CI run can report several failing gates, but in one phase only the first event that acts counts. Should the driver derive exactly one event from each result file (need-info before \"Result file written\") and from each gate run (the first failing gate, or \"All gates pass\")?"
+example = "Session 4 writes a result file that also asks a question. The driver steps only the need-info event: the operation goes to Blocked and the question is routed. It does not also step \"Result file written\", which would have dropped the question."
+default = "Yes. One event per result, need-info first."
+alternatives = ["No. \"Result file written\" comes first, and a question in a valid result file waits for the next block."]
