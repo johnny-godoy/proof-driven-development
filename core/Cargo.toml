@@ -1,0 +1,22 @@
+# The verified core. `cargo verus build` verifies this crate and then compiles it, so the driver links the source
+# that was verified. The stage 0 verify gate also checks core/src/lib.rs with Verus and --no-cheating.
+[package]
+name = "pdd_core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# The vstd release of the Verus version pinned in stage0/pins.toml.
+vstd = "=0.0.0-2026-12-13-1030"
+
+[package.metadata.verus]
+verify = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
+# Plain cargo builds erase the ghost code, so imports that only proofs use look unused.
+unused_imports = "allow"

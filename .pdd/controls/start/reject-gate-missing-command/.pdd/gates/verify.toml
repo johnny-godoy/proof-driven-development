@@ -1,0 +1,6 @@
+name = "verify"
+kinds = ["proof"]
+when = "every-commit"
+cost_rank = 40
+inputs = ["core/**/*.rs"]
+negative_controls = ["proof-fails"]

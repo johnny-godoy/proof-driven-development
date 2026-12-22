@@ -5,3 +5,5 @@ questionnaires/*.html
 mutants/*/generated/
 # scripts/mutate_code.py
 mutants/*/code/
+# cargo build output
+target/

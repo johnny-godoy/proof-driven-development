@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gate.schema.json",
+  "title": "A gate file, .pdd/gates/<name>.toml",
+  "description": "docs/method.md, 'The deterministic parts'. A gate name is unique across all gate files (decision 0007); the driver checks that across files, because one schema reads one file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "kinds", "when", "cost_rank", "command", "inputs", "negative_controls"],
+  "properties": {
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "kinds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+    },
+    "when": { "type": "string", "enum": ["every-commit"] },
+    "cost_rank": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "command": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "inputs": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "negative_controls": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+    }
+  }
+}

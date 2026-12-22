@@ -1,8 +1,9 @@
 # Stage 0: the hand-written gates. They do not use pdd.
 # The self-test runs every control through its gate. Each unit judges its spec
 # mutants and generates its code mutants in a job of its own, so the units run
-# in parallel. The last job takes the generated mutants of every unit and runs
-# the gates on the change. A change to this file goes through a proposal or a
+# in parallel. The driver job verifies the core and builds and tests the driver
+# against it (proposal 0009). The last job, stage0, takes the generated mutants
+# of every unit and runs the gates on the change. A change to this file goes through a proposal or a
 # direct approval of the owner (CLAUDE.md).
 name: stage0
 
@@ -90,10 +91,27 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  driver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Verus
+        run: dirname "$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_PATH"
+
+      - name: Verify the core and build the driver against the verified source (proposal 0009)
+        run: cargo verus build --locked -p pdd-driver
+
+      - name: Driver tests, with every control in .pdd/controls/start
+        run: cargo test --locked -p pdd-driver
+
   # The branch rule requires the check named stage0. This job runs only
   # after every other job passed, so its result stands for the whole run.
   stage0:
-    needs: [selftest, unit]
+    needs: [selftest, unit, driver]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

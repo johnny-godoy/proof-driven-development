@@ -1,0 +1,4 @@
+# The Rust toolchain that the pinned Verus requires (stage0/pins.toml).
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
