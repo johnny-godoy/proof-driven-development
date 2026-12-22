@@ -1,0 +1,7 @@
+name = "exits-one"
+kinds = ["mapping"]
+when = "every-commit"
+cost_rank = 1
+command = ["sh", "-c", "exit 1"]
+inputs = []
+negative_controls = ["anything"]

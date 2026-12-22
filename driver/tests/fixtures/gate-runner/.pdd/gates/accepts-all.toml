@@ -1,0 +1,7 @@
+name = "accepts-all"
+kinds = ["leaky", "mapping"]
+when = "every-commit"
+cost_rank = 1
+command = ["sh", "-c", "exit 0"]
+inputs = []
+negative_controls = ["anything"]

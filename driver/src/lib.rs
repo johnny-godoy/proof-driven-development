@@ -2,5 +2,6 @@
 //! (`pdd_core`) for every decision (proposal 0009).
 
 pub mod config;
+pub mod gates;
 pub mod receipts;
 pub mod start;

@@ -1,0 +1,3 @@
+# A tiny repository for the tests of the gate runner, `driver/tests/gates.rs`.
+[budgets.retries]
+sound = 1
