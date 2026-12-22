@@ -1,5 +1,37 @@
 use vstd::prelude::*;
 
+#[path = "../../statements/events/acting_event_at_the_last_phase_number_is_refused.rs"]
+pub mod acting_event_at_the_last_phase_number_is_refused;
+pub use acting_event_at_the_last_phase_number_is_refused::*;
+
+#[path = "../../statements/events/acting_event_of_the_live_phase_steps_and_opens_the_next_phase.rs"]
+pub mod acting_event_of_the_live_phase_steps_and_opens_the_next_phase;
+pub use acting_event_of_the_live_phase_steps_and_opens_the_next_phase::*;
+
+#[path = "../../statements/events/acting_step_at_the_last_phase_number_gets_no_filter.rs"]
+pub mod acting_step_at_the_last_phase_number_gets_no_filter;
+pub use acting_step_at_the_last_phase_number_gets_no_filter::*;
+
+#[path = "../../statements/events/acting_step_opens_the_next_phase.rs"]
+pub mod acting_step_opens_the_next_phase;
+pub use acting_step_opens_the_next_phase::*;
+
+#[path = "../../statements/events/event_of_a_phase_never_given_is_refused.rs"]
+pub mod event_of_a_phase_never_given_is_refused;
+pub use event_of_a_phase_never_given_is_refused::*;
+
+#[path = "../../statements/events/event_of_an_older_phase_is_dropped.rs"]
+pub mod event_of_an_older_phase_is_dropped;
+pub use event_of_an_older_phase_is_dropped::*;
+
+#[path = "../../statements/events/ignored_event_of_the_live_phase_steps_and_keeps_the_filter.rs"]
+pub mod ignored_event_of_the_live_phase_steps_and_keeps_the_filter;
+pub use ignored_event_of_the_live_phase_steps_and_keeps_the_filter::*;
+
+#[path = "../../statements/events/ignored_step_keeps_the_phase.rs"]
+pub mod ignored_step_keeps_the_phase;
+pub use ignored_step_keeps_the_phase::*;
+
 #[path = "../../statements/gate_plan/gate_is_broken_unless_every_negative_control_failed_it.rs"]
 pub mod gate_is_broken_unless_every_negative_control_failed_it;
 pub use gate_is_broken_unless_every_negative_control_failed_it::*;
