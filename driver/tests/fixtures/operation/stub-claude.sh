@@ -20,4 +20,5 @@ case $mode in
     need-info) write need-info ;;
     invalid) mkdir -p "$(dirname "$result")"; echo '{"status":"done"}' > "$result" ;;
     sleep) sleep 5 ;;
+    writes-plan) echo yes > answer.txt; echo '{}' > ../../../plan/ops/op1.json.extra; write done ;;
 esac

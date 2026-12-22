@@ -85,13 +85,26 @@ fn receipts(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+fn pending(dir: &Path) -> Vec<serde_json::Value> {
+    fs::read_to_string(dir.join("plan/pending.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
 #[test]
-fn a_passing_attempt_goes_from_planned_to_done_through_four_phases() {
+fn a_passing_attempt_blocks_for_the_owners_review_after_four_phases() {
     let dir = repo("pass", 1);
     let end = run(&dir, "pass");
-    assert!(matches!(end, RunEnd::Done { .. }), "{end:?}");
+    // No reviewer ran, so the core makes passing gates an error: the owner reviews the branch (H1).
+    assert_eq!(end, RunEnd::Blocked { phase: 4 });
     let r = load_record(&dir, "op1").unwrap().unwrap();
-    assert_eq!((r.state.as_str(), r.phase, r.retries_left), ("Done", 4, 1));
+    assert_eq!((r.state.as_str(), r.phase, r.retries_left, r.blocks), ("Blocked", 4, 1, 1));
+    let p = pending(&dir);
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0]["event"], "AllGatesPass");
+    assert!(p[0]["why"].as_str().unwrap().contains("no reviewer ran"));
     // Each event carries the phase that was live when it was made, and each acting step opens the next one.
     assert_eq!(
         events(&dir),
@@ -110,10 +123,21 @@ fn the_worktree_of_each_session_names_its_phase() {
 }
 
 #[test]
+fn the_branch_holds_a_commit_of_what_the_gates_ran_on_without_the_brief() {
+    let dir = repo("branch", 1);
+    run(&dir, "pass");
+    let out = Command::new("git").args(["show", "--name-only", "--format=%s", "pdd/op1/2"]).current_dir(&dir).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("pdd: op1, phase 3"), "{text}");
+    assert!(text.contains("answer.txt"), "{text}");
+    assert!(!text.contains(".pdd/"), "{text}");
+}
+
+#[test]
 fn a_failed_gate_with_a_retry_left_starts_a_new_session_with_the_failure_log() {
     let dir = repo("retry", 1);
     let end = run(&dir, "fail-then-pass");
-    assert!(matches!(end, RunEnd::Done { .. }), "{end:?}");
+    assert_eq!(end, RunEnd::Blocked { phase: 7 });
     let r = load_record(&dir, "op1").unwrap().unwrap();
     assert_eq!((r.phase, r.retries_left), (7, 0));
     assert_eq!(receipts(&dir), ["has-answer fail", "has-answer pass"]);
@@ -128,7 +152,8 @@ fn a_failed_gate_with_no_retry_left_blocks_and_writes_the_pending_entry() {
     assert_eq!(end, RunEnd::Blocked { phase: 4 });
     let pending = fs::read_to_string(dir.join("plan/pending.jsonl")).unwrap();
     let v: serde_json::Value = serde_json::from_str(pending.trim()).unwrap();
-    assert_eq!((v["event"].as_str(), v["route"].as_str(), v["phase"].as_u64()), (Some("GateFails"), Some("RouteEventAndAskForSplit"), Some(4)));
+    assert_eq!((v["event"].as_str(), v["phase"].as_u64()), (Some("GateFails"), Some(4)));
+    assert!(v["why"].as_str().unwrap().contains("has-answer: fail"), "{v}");
 }
 
 #[test]
@@ -178,7 +203,8 @@ fn a_run_stopped_in_gating_runs_the_gates_again_on_restart() {
     r["state"] = "Gating".into();
     r["phase"] = 3.into();
     fs::write(&path, r.to_string()).unwrap();
-    assert!(matches!(run(&dir, "pass"), RunEnd::Done { .. }));
+    fs::remove_file(dir.join("plan/pending.jsonl")).unwrap();
+    assert_eq!(run(&dir, "pass"), RunEnd::Blocked { phase: 4 });
     assert_eq!(receipts(&dir), ["has-answer pass", "has-answer pass"]);
 }
 
@@ -231,4 +257,75 @@ fn an_event_from_a_phase_never_given_is_refused_and_changes_nothing() {
     assert!(matches!(out, Stepped::Refused(Refusal::PhaseNeverGiven)));
     assert_eq!(load_record(&dir, "op1").unwrap().unwrap(), before);
     assert_eq!(events(&dir).last().unwrap(), "AnswerOrRepairApplied refused 9");
+}
+
+#[test]
+fn a_crash_between_the_block_and_its_pending_entry_writes_the_entry_on_restart() {
+    let dir = repo("lost-pending", 0);
+    run(&dir, "fail");
+    // As if the driver had died after storing the Blocked record and before writing the entry.
+    fs::remove_file(dir.join("plan/pending.jsonl")).unwrap();
+    assert_eq!(run(&dir, "fail"), RunEnd::Blocked { phase: 4 });
+    assert_eq!(pending(&dir).len(), 1);
+    // And a further run does not write it twice.
+    run(&dir, "fail");
+    assert_eq!(pending(&dir).len(), 1);
+}
+
+#[test]
+fn a_changed_log_stops_the_driver_at_start() {
+    let dir = repo("changed-log", 0);
+    run(&dir, "fail");
+    let path = dir.join("plan/events.jsonl");
+    let text = fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.remove(1);
+    fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let config = load(&dir).unwrap();
+    let err = run_operation(&dir, &config, "op1", "code", &settings("pass", Duration::from_secs(10))).unwrap_err();
+    assert!(err.contains("does not verify") || err.contains("events.jsonl"), "{err}");
+}
+
+#[test]
+fn a_second_driver_is_refused_while_the_lock_is_held() {
+    let dir = repo("lock", 1);
+    fs::create_dir_all(dir.join("plan")).unwrap();
+    fs::write(dir.join("plan/lock"), "").unwrap();
+    let config = load(&dir).unwrap();
+    let err = run_operation(&dir, &config, "op1", "code", &settings("pass", Duration::from_secs(10))).unwrap_err();
+    assert!(err.contains("another driver runs"), "{err}");
+    assert!(load_record(&dir, "op1").unwrap().is_none());
+}
+
+#[test]
+fn a_session_that_writes_the_drivers_state_blocks() {
+    let dir = repo("writes-plan", 1);
+    let end = run(&dir, "writes-plan");
+    assert_eq!(end, RunEnd::Blocked { phase: 3 });
+    assert!(receipts(&dir).is_empty());
+    assert!(pending(&dir)[0]["why"].as_str().unwrap().contains("outside its worktree"));
+}
+
+#[test]
+fn an_operation_id_that_leaves_the_plan_directory_is_refused() {
+    let dir = repo("bad-id", 1);
+    let config = load(&dir).unwrap();
+    let err = run_operation(&dir, &config, "../x", "code", &settings("pass", Duration::from_secs(10))).unwrap_err();
+    assert!(err.contains("letters, digits"), "{err}");
+}
+
+#[test]
+fn the_core_refuses_a_step_at_the_largest_phase_number() {
+    let dir = repo("max-phase", 1);
+    fs::create_dir_all(dir.join("plan/ops")).unwrap();
+    let record = serde_json::json!({
+        "operation": "op1", "kind": "code", "state": "Planned", "retries_left": 1, "blocks": 0,
+        "phase": u32::MAX, "failure_log": null, "worktree": null, "pending": null,
+    });
+    fs::write(dir.join("plan/ops/op1.json"), record.to_string()).unwrap();
+    match run(&dir, "pass") {
+        RunEnd::Stopped(why) => assert!(why.contains("no next phase number"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(load_record(&dir, "op1").unwrap().unwrap().state, "Planned");
 }
