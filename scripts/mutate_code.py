@@ -24,6 +24,15 @@ functions (not to proof blocks, specs or contracts):
     empty-test    x.len() == 0 / x.len() != 0 -> the other comparison
     field-dropped Struct { f: f }   ->  f: Vec::new()
     branch-swap   if c { A } else { B } on one line -> if c { B } else { A }
+    arm-value     => true, / => false,  ->  the other value
+    arm-test      => a == b / => a != b ->  the other comparison
+    bound-test    if a < b / if a > b ->  <= / >=
+    unit-variant  E::A              ->  E::B, for each other variant B without fields of the spec's enum
+                                        E, outside match patterns
+    next-number   f: n + 1          ->  f: n
+    first-number  f: 0              ->  f: 1
+    variant       E::A { f: ... }   ->  E::B { f: ... }, for each other variant B of the spec's enum E
+                                        with the same field names, outside match patterns
 
 For each mutant the script applies the change to a copy of the repository and
 runs the pinned Verus with --no-cheating, as stage 0's mutant gate does. A
@@ -55,6 +64,9 @@ from lib import run_verus  # noqa: E402
 
 
 STATEMENTS = set()  # filled in main
+ENUMS = {}  # the variants with fields of each enum of the unit's spec that has one; filled in main
+UNIT_VARIANTS = {}  # the variants without fields of each enum of the unit's spec; filled in main
+FIELDS = {}  # (enum, variant) -> the field names of the variant, so a swap keeps valid Rust; filled in main
 
 
 def slug(text):
@@ -153,6 +165,26 @@ def sequence_sites(text):
         found.append(("field-dropped", m.start(), m.end(), f"{m.group(1)}: Vec::new()"))
     for m in re.finditer(r"if ([^{\n]+) \{ ([^{}\n]+) \} else \{ ([^{}\n]+) \}", text):
         found.append(("branch-swap", m.start(), m.end(), f"if {m.group(1)} {{ {m.group(3)} }} else {{ {m.group(2)} }}"))
+    for m in re.finditer(r"=> (true|false),", text):
+        found.append(("arm-value", m.start(1), m.end(1), "false" if m.group(1) == "true" else "true"))
+    for m in re.finditer(r"=> (\w+) (==|!=) (\w+)", text):
+        found.append(("arm-test", m.start(2), m.end(2), "!=" if m.group(2) == "==" else "=="))
+    for m in re.finditer(r"\bif ([^{\n]*?) ([<>]) ", text):
+        found.append(("bound-test", m.start(2), m.end(2), m.group(2) + "="))
+    for m in re.finditer(r"\b(\w+)::(\w+)\b(?!\s*[{(:])", text):
+        if not in_pattern(text, m.start()):
+            for v in UNIT_VARIANTS.get(m.group(1), []):
+                if v != m.group(2) and m.group(2) in UNIT_VARIANTS[m.group(1)]:
+                    found.append(("unit-variant", m.start(2), m.end(2), v))
+    for m in re.finditer(r"\b(\w+): ([\w.]+) \+ 1\b", text):
+        found.append(("next-number", m.start(), m.end(), f"{m.group(1)}: {m.group(2)}"))
+    for m in re.finditer(r"\b(\w+): 0\b", text):
+        found.append(("first-number", m.start(), m.end(), f"{m.group(1)}: 1"))
+    for m in re.finditer(r"\b(\w+)::(\w+) \{ (\w+): ", text):
+        if not in_pattern(text, m.start()):
+            for v in ENUMS.get(m.group(1), []):
+                if v != m.group(2) and FIELDS.get((m.group(1), v)) == FIELDS.get((m.group(1), m.group(2))):
+                    found.append(("variant", m.start(2), m.end(2), v))
     for op, i, j, repl in found:
         if inside(i):
             yield op, i, j, repl
@@ -191,6 +223,20 @@ def main():
     spec = (repo / "core" / "src" / a.unit / "spec.rs").read_text()
     states, routes = enum_variants(spec, "OpState"), enum_variants(spec, "RouteTarget")
     STATEMENTS.update(p.stem for p in (repo / "statements" / a.unit).glob("*.rs"))
+    for name in re.findall(r"pub enum (\w+)", spec):
+        found_enum = re.search(rf"pub enum {name}\s*\{{(.*?)\n\}}", spec, re.S)
+        if not found_enum:
+            continue  # a generic enum, or the words in a comment: no operator uses it
+        body = found_enum.group(1)
+        plain = re.findall(r"^\s*(\w+)\s*,", re.sub(r"//[^\n]*", "", body), re.M)
+        if len(plain) > 1:
+            UNIT_VARIANTS[name] = plain
+        if re.search(rf"pub enum {name}\s*\{{[^}}]*\{{", spec):
+            body = found_enum.group(1)
+            clean = re.sub(r"//[^\n]*", "", body)
+            ENUMS[name] = re.findall(r"^\s*(\w+)\s*\{", clean, re.M)
+            for v, fields in re.findall(r"^\s*(\w+)\s*\{([^}]*)\}", clean, re.M):
+                FIELDS[(name, v)] = tuple(re.findall(r"(\w+)\s*:(?!:)", fields))
     muts = []
     for op, i, j, repl in (sites(text, states, routes) if states else sequence_sites(text)):
         line = text[:i].count("\n") + 1

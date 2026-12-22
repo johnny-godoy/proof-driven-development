@@ -58,6 +58,11 @@ jobs:
               --implementation core/src/gate_plan/plan.rs verdict
               --implementation core/src/gate_plan/plan.rs gate_broken
               --implementation core/src/gate_plan/plan.rs retry_budget
+          - unit: events
+            code: core/src/events/filter.rs
+            implementations: >-
+              --implementation core/src/events/filter.rs phase_after
+              --implementation core/src/events/filter.rs filtered_step
     env:
       UNIT: ${{ matrix.unit }}
       CODE: ${{ matrix.code }}

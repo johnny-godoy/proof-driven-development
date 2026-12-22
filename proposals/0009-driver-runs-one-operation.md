@@ -102,6 +102,8 @@ Accepting this proposal approves these, and each lands in the pull request that 
 3. `.pdd/gates/`: gate files for the stage 0 gates that the driver runs locally, and their negative controls in
    `.pdd/controls/`.
 4. `trusted.toml`: a floor of mutants for unit 4, set from its first full run.
+5. `.github/workflows/stage0.yml`: a line for unit 4 in the matrix of the `unit` job, so that CI judges its mutants
+   (approved by the owner in chat, 2026-12-22).
 
 ## Order of the pull requests
 
@@ -138,3 +140,4 @@ Each one stays near 400 lines and one topic:
 - 2026-12-20: Draft.
 - 2026-12-20: The reason for the `claude` command is the subscription, not the API (the owner, in chat).
 - 2026-12-20: Accepted by the owner in chat ("Accept proposal 0009").
+- 2026-12-22: The owner approved the line for unit 4 in the CI unit matrix, in chat ("Approve the CI line").

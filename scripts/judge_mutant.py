@@ -102,10 +102,11 @@ def check_single_item(path, src):
         raise SystemExit(f"{path}: text after the end of the mutant function")
 
 
-def module_text(unit, mutant_src, probe):
+def module_text(unit, mutant_src, probe, deps=()):
     return (
         "use vstd::prelude::*;\n"
         f"use crate::{unit}::spec::*;\n"
+        + "".join(f"#[allow(unused_imports)]\nuse crate::{d}::spec::*;\n" for d in deps) +
         "#[allow(unused_imports)]\n"
         "use crate::statements::*;\n\n"
         "verus! {\n\n"
@@ -115,13 +116,29 @@ def module_text(unit, mutant_src, probe):
     )
 
 
+def spec_deps(src, unit):
+    """The other units whose spec the spec of `unit` uses (`crate::<unit>::`), and theirs in turn."""
+    found, todo = [], [unit]
+    while todo:
+        spec = src / todo.pop() / "spec.rs"
+        for d in re.findall(r"\bcrate::(\w+)::", spec.read_text() if spec.exists() else ""):
+            if d not in found and d != unit and (src / d).is_dir():
+                found.append(d)
+                todo.append(d)
+    return found
+
+
 def keep_one_unit(work, unit):
-    """Drop the other units from a copy of the crate: a judgment is about one unit and its statements only."""
+    """Drop the other units from a copy of the crate: a judgment is about one unit and its statements only.
+
+    A unit whose spec the unit's spec uses (unit 4 calls unit 1's step) stays, with its statements, because the
+    unit does not compile without it."""
     src = work / "core" / "src"
     lib = src / "lib.rs"
     text = lib.read_text()
+    keep = {unit, *spec_deps(src, unit)}
     for other in src.iterdir():
-        if other.is_dir() and other.name != unit:
+        if other.is_dir() and other.name not in keep:
             shutil.rmtree(other)
             text = re.sub(rf"^\s*pub mod {re.escape(other.name)};\n", "", text, flags=re.M)
     lib.write_text(text)
@@ -134,7 +151,7 @@ def keep_one_unit(work, unit):
             m = re.match(r'#\[path = "\.\./\.\./statements/([^/]+)/', lines[k])
             if m:
                 block = lines[k:k + 3]  # #[path], pub mod, pub use
-                if m.group(1) == unit:
+                if m.group(1) in keep:
                     kept += block
                 k += 3
                 continue
@@ -150,22 +167,23 @@ def run_probe(repo, unit, mutant_src, probe):
         shutil.copytree(repo, work, ignore=shutil.ignore_patterns(".git", "__pycache__", "mutants"))
         keep_one_unit(work, unit)
         mod = work / "core" / "src" / unit / "mod.rs"
-        (mod.parent / "judge.rs").write_text(module_text(unit, mutant_src, probe))
+        deps = spec_deps(work / "core" / "src", unit)
+        (mod.parent / "judge.rs").write_text(module_text(unit, mutant_src, probe, deps))
         mod.write_text(mod.read_text() + "\npub mod judge;\n")
         status, out = run_verus(work)
     return status, out
 
 
-def probe_line(mutant_src, probe):
+def probe_line(mutant_src, probe, deps=()):
     """The line of the probe's assert in judge.rs, as module_text lays it out."""
-    text = module_text("u", mutant_src, probe)
+    text = module_text("u", mutant_src, probe, deps)
     return text[:text.index("proof fn judge_probe")].count("\n") + 2
 
 
 def evaluate(repo, unit, mutant_src, goal):
     """Evaluate a closed boolean expression with Verus: "true", "false" or "unknown"."""
     probe = f"proof fn judge_probe() {{\n    assert({goal}) by (compute);\n}}\n"
-    line = probe_line(mutant_src, probe)
+    line = probe_line(mutant_src, probe, spec_deps(Path(repo) / "core" / "src", unit))
     status, out = run_probe(repo, unit, mutant_src, probe)
     if status == "pass":
         return "true", out
