@@ -99,7 +99,7 @@ pub fn event_of(end: &WorkerEnd) -> (Event, bool) {
 
 /// `git worktree add -b pdd/<operation>/<phase> <repo>/.pdd/work/<operation>-<phase> HEAD`. The phase is in the path
 /// and the branch, so data of an old session never passes for the live one (review finding H3).
-pub fn create_worktree(repo: &Path, operation: &str, phase: u32) -> Result<PathBuf, String> {
+pub fn create_worktree(repo: &Path, operation: &str, phase: u32, commit: &str) -> Result<PathBuf, String> {
     let path = repo.join(".pdd").join("work").join(format!("{operation}-{phase}"));
     let branch = format!("pdd/{operation}/{phase}");
     let output = Command::new("git")
@@ -107,7 +107,7 @@ pub fn create_worktree(repo: &Path, operation: &str, phase: u32) -> Result<PathB
         .arg(repo)
         .args(["worktree", "add", "-b", &branch])
         .arg(&path)
-        .arg("HEAD")
+        .arg(commit)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("cannot run git: {e}"))?;
@@ -192,7 +192,7 @@ fn kill_group(pgid: u32) {
 
 /// Kill the session and every process it started. The session runs in its own process group, so one signal to the
 /// group reaches the processes it started too, and none of them writes to the worktree after the timeout.
-fn kill_session(child: &mut std::process::Child) {
+pub(crate) fn kill_session(child: &mut std::process::Child) {
     kill_group(child.id());
     let _ = child.kill();
     let _ = child.wait();

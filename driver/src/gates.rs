@@ -5,31 +5,39 @@
 //! broken gate and the verdict come from `pdd_core::gate_plan::plan`. The driver only runs processes, hashes files and
 //! maps exit codes to results.
 //!
+//! The approved copy (proposal 0010, part 2). A gate runs in the candidate, so a relative path to a script would name
+//! the candidate's copy, which the checked agent can change. A gate command names a repository script through `{base}`
+//! instead: a clean checkout of the base commit, outside the repository, made again for each gate. The controls of every
+//! gate run before any gate runs on the candidate, so no code of the candidate runs before them.
+//!
 //! Freshness. The record file holds, for each gate, the SHA-256 of its gate file, its command, and for each of its
 //! controls the SHA-256 of the control directory and the result of the last control run. The driver reuses the
 //! recorded control results of a gate only when all of these match the gate as it is now: the same gate file hash,
-//! the same command, the same control names in the same order, and the same directory hash for every control. Any
+//! the same command, the same base commit when the command uses `{base}`, the same control names in the same order,
+//! and the same directory hash for every control. Any
 //! other case reruns every control of that gate first: no record, a record that cannot be read, a changed gate file,
 //! a changed control, or a control directory that is missing. So a result is reused only for the exact content it was
 //! computed on, and a stale result is never handed over. We reuse because a control run can cost as much as a full
 //! verifier run, and an unchanged gate on an unchanged control gives the same result.
 //!
-//! Limit: the hashes cover the gate file and the control directories, not the tools that the command calls. A new
+//! Limit: the hashes cover the gate file, the base commit and the control directories, not the tools that the command calls. A new
 //! verifier version with the same gate file reuses the old control results. A later unit can add the tool versions to
 //! the hashed input.
 
 use crate::config::GateFile;
 use crate::start::exec_gate;
+use crate::worker::kill_session;
 use pdd_core::gate_plan::plan::{plan, verdict, ExecGate, ExecGateRun};
 use pdd_core::gate_plan::spec::{GateResult, Verdict};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How one command run ended, before the adapter maps it to a result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,62 +52,154 @@ pub enum Outcome {
     CouldNotStart,
 }
 
-/// The verifier adapter of this slice: exit code 0 is pass, any other code is fail, and everything else is unknown.
-/// A later adapter file replaces this one function.
+/// The verifier adapter of this slice: exit code 0 is pass, 1 is fail, and everything else is unknown. A gate that
+/// crashes, for example because its script is missing (exit code 2 or 127), gives no result, so a crash on a negative
+/// control never counts as a rejection (proposal 0010, part 2). A later adapter file replaces this one function.
 pub fn adapter(outcome: Outcome) -> GateResult {
     match outcome {
         Outcome::Exited(0) => GateResult::Pass,
-        Outcome::Exited(_) => GateResult::Fail,
-        Outcome::Signaled | Outcome::TimedOut | Outcome::CouldNotStart => GateResult::Unknown,
+        Outcome::Exited(1) => GateResult::Fail,
+        Outcome::Exited(_) | Outcome::Signaled | Outcome::TimedOut | Outcome::CouldNotStart => GateResult::Unknown,
     }
 }
 
 /// How often the driver checks whether a running command has ended.
 const POLL: Duration = Duration::from_millis(10);
 
-/// Run `command` in `dir`, and kill it when it runs longer than `timeout`. The command gets no input, and its output
-/// is dropped: this slice reads only the exit code.
-pub fn run_command(command: &[String], dir: &Path, timeout: Duration) -> Outcome {
+/// How many bytes of a gate's output the driver keeps: the end of it, where tools print the summary.
+const OUTPUT_TAIL: u64 = 4000;
+
+/// How one command ended, and the last part of what it printed.
+#[derive(Debug, Clone)]
+pub struct Ran {
+    pub outcome: Outcome,
+    pub output: String,
+}
+
+fn could_not_start(why: impl std::fmt::Display) -> Ran {
+    Ran { outcome: Outcome::CouldNotStart, output: format!("the command did not start: {why}") }
+}
+
+/// The last `OUTPUT_TAIL` bytes of `file` as text.
+fn tail(file: &mut fs::File) -> String {
+    let mut bytes = Vec::new();
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = file.seek(SeekFrom::Start(len.saturating_sub(OUTPUT_TAIL)));
+    let _ = file.take(OUTPUT_TAIL).read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).trim().to_string()
+}
+
+/// Run `command` in `dir`, and kill it when it runs longer than `timeout`. The command gets no input. Its output goes
+/// to a temporary file, not a pipe, so a process that it leaves behind cannot make the driver wait. The command runs in
+/// its own process group, and the driver kills the group on every end, so nothing of one gate runs during the next.
+pub fn run_command(command: &[String], dir: &Path, timeout: Duration) -> Ran {
     let Some((program, args)) = command.split_first() else {
-        return Outcome::CouldNotStart;
+        return could_not_start("it is empty");
     };
-    let child = Command::new(program)
-        .args(args)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else {
-        return Outcome::CouldNotStart;
+    let temp = match TempDir::new("output") {
+        Ok(t) => t,
+        Err(e) => return could_not_start(e),
+    };
+    let path = temp.path().join("output");
+    let open = || -> io::Result<(fs::File, fs::File, fs::File)> {
+        let out = fs::File::create(&path)?;
+        Ok((out.try_clone()?, out, fs::File::open(&path)?))
+    };
+    let (out, err, mut read) = match open() {
+        Ok(files) => files,
+        Err(e) => return could_not_start(e),
+    };
+    let mut cmd = Command::new(program);
+    cmd.args(args).current_dir(dir).stdin(Stdio::null()).stdout(out).stderr(err);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => return could_not_start(format!("{program}: {e}")),
     };
     let deadline = Instant::now() + timeout;
-    loop {
+    let outcome = loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                return match status.code() {
-                    Some(code) => Outcome::Exited(code),
-                    None => Outcome::Signaled,
-                };
-            }
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Outcome::TimedOut;
-            }
+            Ok(Some(status)) => break status.code().map_or(Outcome::Signaled, Outcome::Exited),
+            Ok(None) if Instant::now() >= deadline => break Outcome::TimedOut,
             Ok(None) => std::thread::sleep(POLL),
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Outcome::Signaled;
-            }
+            Err(_) => break Outcome::Signaled,
         }
+    };
+    kill_session(&mut child);
+    Ran { outcome, output: tail(&mut read) }
+}
+
+/// The part of a gate command that stands for the clean checkout of the base commit.
+pub const BASE: &str = "{base}";
+
+/// Whether the gate's command uses the clean checkout.
+fn uses_base(gate: &GateFile) -> bool {
+    gate.command.iter().any(|a| a.contains(BASE))
+}
+
+/// Run the gate's command in `dir`, with `{base}` replaced by `base`, and map how it ended to a result. A command that
+/// uses `{base}` when there is no checkout gives unknown.
+pub fn run_gate(gate: &GateFile, dir: &Path, base: Option<&Path>, timeout: Duration) -> (GateResult, String) {
+    let ran = match base {
+        None if uses_base(gate) => could_not_start("no checkout of the base commit"),
+        None => run_command(&gate.command, dir, timeout),
+        Some(b) => {
+            let command: Vec<String> = gate.command.iter().map(|a| a.replace(BASE, &b.display().to_string())).collect();
+            run_command(&command, dir, timeout)
+        }
+    };
+    (adapter(ran.outcome), ran.output)
+}
+
+/// A directory outside the repository that is removed when the value is dropped.
+pub struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(what: &str) -> io::Result<TempDir> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("pdd-{what}-{}-{nanos}-{n}", std::process::id()));
+        // `create_dir` fails when the path exists, so the driver never uses a directory that someone else made.
+        fs::create_dir(&path)?;
+        Ok(TempDir(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
     }
 }
 
-/// Run the gate's command in `dir` and map how it ended to a result.
-pub fn run_gate(gate: &GateFile, dir: &Path, timeout: Duration) -> GateResult {
-    adapter(run_command(&gate.command, dir, timeout))
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A clean checkout of `commit` of `repo`, in a new directory outside the repository. It has its own index and no
+/// `.git`, and it runs no hook.
+pub fn checkout(repo: &Path, commit: &str) -> Result<TempDir, String> {
+    let index = TempDir::new("index").map_err(|e| e.to_string())?;
+    let dir = TempDir::new("base").map_err(|e| e.to_string())?;
+    let git = |args: &[&str]| -> Result<(), String> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
+            .args(args)
+            .env("GIT_INDEX_FILE", index.path().join("index"))
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+    };
+    git(&["read-tree", commit])?;
+    git(&["checkout-index", "--all", &format!("--prefix={}/", dir.path().display())])?;
+    Ok(dir)
 }
 
 /// The name of a result, as the record file and receipts write it.
@@ -188,6 +288,8 @@ pub struct Record {
 pub struct GateRecord {
     pub gate_file_sha256: String,
     pub command: Vec<String>,
+    /// The base commit, when the command uses `{base}`: its scripts are part of the gate.
+    pub base: Option<String>,
     pub controls: Vec<ControlRecord>,
 }
 
@@ -237,8 +339,14 @@ fn current_hashes(gate: &GateFile, controls_root: &Path) -> Option<(String, Vec<
 }
 
 /// Recorded results that match the current hashes exactly, or `None`.
-fn reusable(gate: &GateFile, record: &GateRecord, gate_hash: &str, dirs: &[String]) -> Option<Vec<GateResult>> {
-    if record.gate_file_sha256 != gate_hash || record.command != gate.command {
+fn reusable(
+    gate: &GateFile,
+    commit: &Option<String>,
+    record: &GateRecord,
+    gate_hash: &str,
+    dirs: &[String],
+) -> Option<Vec<GateResult>> {
+    if record.gate_file_sha256 != gate_hash || record.command != gate.command || &record.base != commit {
         return None;
     }
     if record.controls.len() != gate.negative_controls.len() {
@@ -256,10 +364,19 @@ fn reusable(gate: &GateFile, record: &GateRecord, gate_hash: &str, dirs: &[Strin
 
 /// The control results of `gate`: reused from `record` when every hash matches, else run now and written to
 /// `record`. A control directory that does not exist gives `Unknown`, and the core then counts the gate as broken.
-pub fn control_results(gate: &GateFile, controls_root: &Path, record: &mut Record, timeout: Duration) -> ControlRun {
+///
+/// `base` is the base commit and its clean checkout.
+pub fn control_results(
+    gate: &GateFile,
+    controls_root: &Path,
+    base: Option<(&str, &Path)>,
+    record: &mut Record,
+    timeout: Duration,
+) -> ControlRun {
+    let commit = base.filter(|_| uses_base(gate)).map(|(commit, _)| commit.to_string());
     let hashes = current_hashes(gate, controls_root);
     if let (Some((gate_hash, dirs)), Some(rec)) = (&hashes, record.gates.get(&gate.name)) {
-        if let Some(results) = reusable(gate, rec, gate_hash, dirs) {
+        if let Some(results) = reusable(gate, &commit, rec, gate_hash, dirs) {
             return ControlRun { results, reran: false };
         }
     }
@@ -268,7 +385,7 @@ pub fn control_results(gate: &GateFile, controls_root: &Path, record: &mut Recor
         .iter()
         .map(|c| {
             let dir = control_dir(controls_root, &gate.name, c);
-            if dir.is_dir() { run_gate(gate, &dir, timeout) } else { GateResult::Unknown }
+            if dir.is_dir() { run_gate(gate, &dir, base.map(|b| b.1), timeout).0 } else { GateResult::Unknown }
         })
         .collect();
     match hashes {
@@ -286,7 +403,7 @@ pub fn control_results(gate: &GateFile, controls_root: &Path, record: &mut Recor
                 .collect();
             record.gates.insert(
                 gate.name.clone(),
-                GateRecord { gate_file_sha256, command: gate.command.clone(), controls },
+                GateRecord { gate_file_sha256, command: gate.command.clone(), base: commit, controls },
             );
         }
         None => {
@@ -300,8 +417,9 @@ pub fn control_results(gate: &GateFile, controls_root: &Path, record: &mut Recor
 pub struct Places<'a> {
     /// The directory the gates run in: the candidate, for example the operation's worktree.
     pub candidate: &'a Path,
-    /// `<controls_root>/<gate name>/<control name>/` is the directory of each negative control.
-    pub controls_root: &'a Path,
+    /// The repository and the base commit. The controls and `{base}` come from clean checkouts of this commit.
+    pub repo: &'a Path,
+    pub commit: &'a str,
     /// The record file of the last control runs.
     pub record: &'a Path,
     /// The longest time one command may run.
@@ -313,6 +431,8 @@ pub struct KindRun {
     pub verdict: Verdict,
     pub plan: Vec<ExecGate>,
     pub runs: Vec<ExecGateRun>,
+    /// The end of each gate's output on the candidate, in the same order.
+    pub outputs: Vec<String>,
     /// The names of the gates whose controls ran in this call; the others reused recorded results.
     pub controls_rerun: Vec<String>,
 }
@@ -323,41 +443,62 @@ pub enum RunError {
     NoPlan(String),
     /// The record file cannot be written.
     Record(io::Error),
+    /// The base commit cannot be checked out.
+    Base(String),
 }
 
 impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RunError::NoPlan(kind) => write!(f, "the core gives no plan for the kind '{kind}'"),
+            RunError::Base(e) => write!(f, "cannot check out the base commit: {e}"),
             RunError::Record(e) => write!(f, "cannot write the record of the control runs: {e}"),
         }
     }
 }
 
-/// Run the gates of `kind`: get the plan from the core, run each gate of it in that order (its controls first when
-/// they are not fresh, then its command on the candidate), and ask the core for the verdict. Every gate of the plan
+/// Run the gates of `kind`: get the plan from the core, run the controls of every gate that are not fresh, then each
+/// gate's command on the candidate, in the order of the plan, and ask the core for the verdict. Every gate of the plan
 /// runs, so each one gets a receipt.
 pub fn run_kind(gates: &[GateFile], kind: &str, places: &Places) -> Result<KindRun, RunError> {
     let exec: Vec<ExecGate> = gates.iter().map(exec_gate).collect();
     let planned = plan(&exec, &kind.as_bytes().to_vec()).ok_or_else(|| RunError::NoPlan(kind.to_string()))?;
+    // The core's plan holds only gates of the input, and a plan exists only when names are unique, so the name finds
+    // exactly one gate file.
+    let files: Vec<&GateFile> = planned
+        .iter()
+        .map(|step| {
+            gates
+                .iter()
+                .find(|g| g.name.as_bytes() == step.name.as_slice())
+                .expect("a gate of the plan comes from the gate files")
+        })
+        .collect();
+
     let mut record = Record::load(places.record);
-    let mut runs = Vec::new();
     let mut controls_rerun = Vec::new();
-    for step in &planned {
-        // The core's plan holds only gates of the input, and a plan exists only when names are unique, so the name
-        // finds exactly one gate file.
-        let file = gates
-            .iter()
-            .find(|g| g.name.as_bytes() == step.name.as_slice())
-            .expect("a gate of the plan comes from the gate files");
-        let controls = control_results(file, places.controls_root, &mut record, places.timeout);
-        if controls.reran {
+    let mut controls = Vec::new();
+    let approved = checkout(places.repo, places.commit).map_err(RunError::Base)?;
+    let controls_root = approved.path().join(".pdd").join("controls");
+    for file in &files {
+        let base = Some((places.commit, approved.path()));
+        let run = control_results(file, &controls_root, base, &mut record, places.timeout);
+        if run.reran {
             controls_rerun.push(file.name.clone());
         }
-        let result = run_gate(file, places.candidate, places.timeout);
-        runs.push(ExecGateRun { name: step.name.clone(), result, control_results: controls.results });
+        controls.push(run.results);
     }
     record.save(places.record).map_err(RunError::Record)?;
+
+    let mut runs = Vec::new();
+    let mut outputs = Vec::new();
+    for ((step, file), control_results) in planned.iter().zip(&files).zip(controls) {
+        // A gate can run code of the candidate, and that code could change the checkout: each gate gets a new one.
+        let base = checkout(places.repo, places.commit).map_err(RunError::Base)?;
+        let (result, output) = run_gate(file, places.candidate, Some(base.path()), places.timeout);
+        runs.push(ExecGateRun { name: step.name.clone(), result, control_results });
+        outputs.push(output);
+    }
     let v = verdict(&planned, &runs);
-    Ok(KindRun { verdict: v, plan: planned, runs, controls_rerun })
+    Ok(KindRun { verdict: v, plan: planned, runs, outputs, controls_rerun })
 }

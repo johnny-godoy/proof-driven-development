@@ -104,7 +104,8 @@ fn read_checked(path: &Path, schema: &str) -> Result<serde_json::Value, Vec<Prob
 }
 
 /// Read `pdd.toml` and every `.pdd/gates/*.toml` under `repo`, check each against its schema, and check that no two
-/// gate files share a name (decision 0007: names are unique across all gate files). Reports every problem, not only
+/// gate files share a name (decision 0007: names are unique across all gate files) and that each gate names the
+/// repository's scripts through `{base}` (proposal 0010, part 2). Reports every problem, not only
 /// the first, so the owner fixes them in one round.
 pub fn load(repo: &Path) -> Result<Config, Vec<Problem>> {
     let mut problems = Vec::new();
@@ -156,6 +157,8 @@ pub fn load(repo: &Path) -> Result<Config, Vec<Problem>> {
             first_file.insert(&gate.name, &gate.path);
         }
     }
+
+    problems.extend(crate::start::scripts_outside_base(repo, &gates));
 
     if problems.is_empty() { Ok(Config { project, gates }) } else { Err(problems) }
 }
