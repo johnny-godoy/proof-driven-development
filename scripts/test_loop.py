@@ -266,6 +266,29 @@ def two_unit_controls():
         report(name not in proven, "a copy whose recursion calls the spec, not itself, is refused", proven)
     chain = (ROOT / "core/src/receipts/chain.rs").read_text()
     blocks = [(m.start(), rust_shapes.closing(chain, m.end() - 1)) for m in re.finditer(r"\bproof\s*\{", chain)]
+    logic = """pub fn all_small(xs: &Vec<u8>, limit: u8) -> (r: bool)
+    ensures
+        r == (xs.len() > 0 && small(xs@)),
+{
+    let ghost all = xs@ == xs@;
+    let mut ok = xs.len() > 0;
+    let mut i: usize = 0;
+    while i < xs.len()
+        invariant
+            ok == small(xs@.take(i as int)),
+        decreases xs.len() - i,
+    {
+        ok = ok && xs[i] <= limit;
+        i += 1;
+    }
+    assert(ok == small(xs@));
+    ok
+}
+"""
+    got = sorted((op, logic[i:j], repl) for op, i, j, repl in mutate_code.sequence_sites(logic) if op != "start-index")
+    report(got == [("add-step", "i += 1;", "i += 2;"), ("and-or", "&&", "||"), ("value-test", "<=", "<"),
+                   ("value-test", ">", ">=")],
+           "code mutants change the logic of values, and leave contracts, invariants, asserts and loop tests alone", got)
     sites = list(mutate_code.sequence_sites(chain))
     report(sites and not any(a <= i < b for _, i, _, _ in sites for a, b in blocks),
            "no code mutant lands inside a proof block", len(sites))
