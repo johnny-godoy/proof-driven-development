@@ -10,10 +10,10 @@ verus! {
 
 /// The new session is one more, so the limit must not be reached before it starts.
 pub open spec fn nothing_starts_at_or_above_the_session_limit(
-    operation: OperationOutputs,
+    operation: OperationFiles,
     running_sessions: u32,
     session_limit: u32,
-    holders: Seq<OperationOutputs>,
+    holders: Seq<OperationFiles>,
     out: bool,
 ) -> bool
 {
@@ -21,10 +21,10 @@ pub open spec fn nothing_starts_at_or_above_the_session_limit(
 }
 
 proof fn nothing_starts_at_or_above_the_session_limit_holds(
-    operation: OperationOutputs,
+    operation: OperationFiles,
     running_sessions: u32,
     session_limit: u32,
-    holders: Seq<OperationOutputs>,
+    holders: Seq<OperationFiles>,
 )
     ensures
         nothing_starts_at_or_above_the_session_limit(

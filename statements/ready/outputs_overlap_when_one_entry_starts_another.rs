@@ -1,8 +1,8 @@
 // pdd-status: red
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: proposals/0011-several-operations-at-once.md, section 2: "While it holds them, no operation starts whose `outputs` can contain the same file."
-// pdd-claim: Two lists of outputs overlap if the path of an entry in one list equals or is the start of the path of an entry in the other list (depends on the open choices: a file overlaps with a path below it and with a directory of the same path, and the check does not look at whether a path is valid).
+// pdd-source: decisions/0010-what-may-start.md, "Answers": "**A file and a path below it count as the same place:** Yes. The second one waits."
+// pdd-claim: Two lists of outputs overlap if the path of an entry in one list equals or is the start of the path of an entry in the other list (decision 0010: a file and a path below it count as the same place).
 use vstd::prelude::*;
 use crate::facts::spec::*;
 use crate::ready::spec::*;

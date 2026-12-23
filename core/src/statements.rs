@@ -160,13 +160,13 @@ pub use accepted_plan_lists_each_predecessor_earlier::*;
 pub mod nothing_starts_at_or_above_the_session_limit;
 pub use nothing_starts_at_or_above_the_session_limit::*;
 
-#[path = "../../statements/ready/nothing_starts_on_files_that_another_operation_holds.rs"]
-pub mod nothing_starts_on_files_that_another_operation_holds;
-pub use nothing_starts_on_files_that_another_operation_holds::*;
+#[path = "../../statements/ready/nothing_starts_that_conflicts_with_another_holder.rs"]
+pub mod nothing_starts_that_conflicts_with_another_holder;
+pub use nothing_starts_that_conflicts_with_another_holder::*;
 
-#[path = "../../statements/ready/operation_waits_only_for_the_session_limit_or_another_holder.rs"]
-pub mod operation_waits_only_for_the_session_limit_or_another_holder;
-pub use operation_waits_only_for_the_session_limit_or_another_holder::*;
+#[path = "../../statements/ready/operation_waits_only_for_the_session_limit_or_a_conflicting_holder.rs"]
+pub mod operation_waits_only_for_the_session_limit_or_a_conflicting_holder;
+pub use operation_waits_only_for_the_session_limit_or_a_conflicting_holder::*;
 
 #[path = "../../statements/ready/outputs_overlap_only_if_one_entry_starts_another.rs"]
 pub mod outputs_overlap_only_if_one_entry_starts_another;

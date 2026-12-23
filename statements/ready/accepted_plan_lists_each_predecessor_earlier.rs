@@ -2,7 +2,7 @@
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0011-several-operations-at-once.md, section 1: "It stops before any session when the plan names an unknown operation or has a cycle."
-// pdd-claim: A plan is accepted only if each predecessor of each operation is the name of an operation earlier in the list, so no predecessor is unknown and there is no cycle (depends on the open choice: a plan that is not sorted is refused).
+// pdd-claim: A plan is accepted only if each predecessor of each operation is the name of an operation earlier in the list, so no predecessor is unknown and there is no cycle (decision 0010: the driver finds the order, and the check only confirms it, so a plan that is not sorted is refused).
 use vstd::prelude::*;
 use crate::ready::spec::*;
 

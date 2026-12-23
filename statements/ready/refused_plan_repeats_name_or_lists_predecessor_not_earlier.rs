@@ -2,7 +2,7 @@
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0011-several-operations-at-once.md, "What is proved": "A plan is accepted exactly when each name is unique, each predecessor exists, and there is no cycle"
-// pdd-claim: A plan is refused only if two operations have the same name, or an operation has a predecessor that is not the name of an operation earlier in the list (depends on the open choices: an unsorted plan is refused; an empty plan, an empty name and a predecessor that is named twice are accepted).
+// pdd-claim: A plan is refused only if two operations have the same name, or an operation has a predecessor that is not the name of an operation earlier in the list (decision 0010: the check only confirms the order that the driver finds, and naming the same predecessor twice is harmless).
 use vstd::prelude::*;
 use crate::ready::spec::*;
 

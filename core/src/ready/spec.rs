@@ -1,7 +1,7 @@
 // What may start: the check of the plan, and the two facts "all predecessors Done" and "free capacity".
 //
-// Sources: proposal 0011 sections 1 to 4 and "What is proved", `docs/method.md`, "Orchestrating parallel work", and
-// decision 0009 on paths. Where they differ, the proposal says what this slice does.
+// Sources: decision 0010, decision 0009 on paths, proposal 0011 sections 1 to 4 and "What is proved", and
+// `docs/method.md`, "Orchestrating parallel work". Where they differ, the decisions rank first and the proposal second.
 //
 // The types hold `Seq`, so they are the mathematical view of the data. The implementation defines its own types with
 // `Vec` and gives each one a view into these.
@@ -9,12 +9,10 @@
 // Only the four checks have a name that starts with `spec_`. Each rule over a sequence is a recursion that takes the
 // last item off, so `by (compute)` can evaluate every function here at a concrete input.
 //
-// `OPEN:` marks a choice that the sources leave open.
-//
 // Duties of the driver. The checks are right only when the driver keeps these.
 //
 // The plan:
-// - One snapshot, that is one commit, gives the plan, `after` and `outputs`. Read every committed file in
+// - One snapshot, that is one commit, gives the plan, `after`, `inputs` and `outputs`. Read every committed file in
 //   `plan/operations/`, each one as one `PlannedOperation`, with every name in `after`. Leave out no file and no name.
 //   Compare names as raw bytes.
 // - Sort the plan before this check, so that each operation comes after its predecessors. The core does not trust the
@@ -33,41 +31,58 @@
 //   event, merge or change of the plan, evaluate the fact for every Planned operation, and hand over the event when it
 //   is true. This covers an operation with no predecessors, one that is reopened after its predecessors were merged,
 //   one that is added later, and a merge while the driver did not run.
-// - OPEN: ask again before each later session of an operation, not only before the first. The state machine reads this
-//   fact only when the operation leaves Planned, and a predecessor can reopen after that.
+// - Ask again before each later session of an operation, not only before the first. The state machine reads this fact
+//   only when the operation leaves Planned, and a predecessor can reopen after that. Decision 0010: all operations that
+//   wait for it "wait for the corrected version".
 // - Reopening goes downstream. Method: "Reopen the statement node and set every node downstream back to Planned". When
 //   an operation reopens, hand "An upstream statement reopens" to each operation that waits for it, directly or through
 //   others, and has started. The machine sends Ready, Running, Gating and Blocked to Blocked, and Done to Planned. Such
-//   an operation gives up its branch, its worktree and its hold, after its session has ended. It starts again later, in
-//   a new worktree from the base branch. Otherwise the reopened operation could wait for the files of its successor,
-//   while the successor waits for it.
+//   an operation gives up its branch, its worktree and its files, after its session has been stopped (decision 0010:
+//   "Drop the branch, free the files and start again"). Write the answer to its block yourself, because the owner
+//   decided it, so that it becomes Ready. It starts again later, in a new worktree from the base branch. Otherwise the
+//   reopened operation could wait for the files of its successor, while the successor waits for it.
+// - Do the same when the owner changes the plan and a started operation now needs a commit that is not in the base commit
+//   of its worktree. Without a new worktree it would wait for ever.
+// - Cancelling goes downstream too. Decision 0010: "Cancel the operations that wait for it too". When an operation is
+//   cancelled, cancel each unfinished operation that names it, and do the same for each one that this cancels. Stop at an
+//   operation that is Done, merged or not. If it reopens later, cancel it then. Cancelled is final, so name all these
+//   operations before the owner confirms the cancel. Refuse a plan with a new operation that waits for a Cancelled one.
 //
 // The holds:
-// - `holders` lists every operation that holds its files. Write the hold and the record of the session to disk before
-//   the process of the session starts. The hold starts there, with the first session.
+// - `holders` lists every operation that holds its files: its `inputs` and its `outputs`, for the same time. Write the
+//   hold and the record of the session to disk before the process of the session starts. The hold starts there, with
+//   the first session.
 // - A hold ends in one of three ways: the operation is Done and the commit with which it became Done is in the base
-//   commit; or it is Cancelled and its session has ended; or it is given up, because an operation upstream reopened.
-//   "In the base" alone is not enough: the head of a new branch equals the base commit before the session has
-//   committed.
+//   commit; or it is Cancelled; or it is given up, because an operation upstream reopened. "In the base" alone is not
+//   enough: the head of a new branch equals the base commit before the session has committed.
 // - The base commit here is the same one as for the predecessors: that of the worktree that this session will use.
-// - OPEN: a Cancelled operation holds until its session has ended, because the session can still write.
-// - OPEN: an operation that was merged and then reopened holds nothing until the first session of its redo. From then
-//   on, only the commit of the redo ends the hold.
-// - OPEN: a holder stays in the list when its file leaves the plan.
-// - OPEN: when the owner changes the `outputs` of a holder, the entries that go away stay held until the merge. The new
-//   entries are held only from the next start of the operation, after this check passed with them.
-// - A circle of waits can still arise from an edit by the owner: two operations that each hold a file that the other
-//   one now needs. Find the circle and name both operations. The owner cancels or edits one.
-// - Make each entry of `outputs` an `AllowedOutput` with the rules in `facts/spec.rs`, the same way for all operations.
-//   Refuse an entry with no parts, or with a part that is not a name, before this check. The check compares the parts
-//   as they are, so it does not see that `./d` is `d`, or that `/` holds every file.
-// - To report what waits and for what, call `spec_outputs_overlap` for each holder, and use no other path code.
+// - Decision 0010: a Cancelled operation holds nothing, from that moment. Its session can still write, but only in its
+//   own worktree, and that branch is never merged. The session still counts until its process has ended.
+// - Decision 0010: "The reopened operation reserves its files at once". An operation that reopens for its own sake goes
+//   into `holders` with its `inputs` and `outputs` when it reopens, not at the first session of its redo, if everything
+//   before it is finished. It gives up the reservation when something before it reopens, and reserves again when that is
+//   finished. Otherwise the two could wait for each other. Only the commit of the redo ends the hold.
+// - A reservation blocks only operations whose own hold or reservation is newer: leave it out of `holders` when the
+//   question is about an older one. The age is the position in the event log, then the place in the sorted plan. A hold
+//   keeps the age of the reservation that it came from. So two operations are never both older than the other.
+// - Decision 0010: "Only a merge or a cancel frees them". A holder stays in the list when its file leaves the plan.
+// - Decision 0010: "it keeps the old files and gets the new ones later". When the owner changes the `inputs` or
+//   `outputs` of a holder, the entries that go away stay held until the merge. The new entries are held only from the
+//   next start of the operation, after this check passed with them.
+// - An edit by the owner can still make a circle of waits: two operations that each hold a file that the other one now
+//   needs. Look for a circle each time nothing can start, whatever caused it, and name its operations. The owner cancels
+//   or edits one.
+// - Make each entry of `inputs` and `outputs` an `AllowedOutput` with the rules in `facts/spec.rs`, the same way for
+//   all operations. Refuse an entry with no parts, or with a part that is not a name, before this check. The check
+//   compares the parts as they are, so it does not see that `./d` is `d`, or that `/` holds every file.
+// - To report what waits and for what, use `operations_conflict` for each holder, and no other path code.
 //
 // The sessions:
 // - `running_sessions` counts every worker and reviewer session that runs now, in all operations. A session counts from
-//   the moment that the driver decides to start it until its process has ended.
+//   the moment that the driver decides to start it until its process has ended, also when its operation is Cancelled.
 // - After a restart, stop or count each recorded process that still lives, before the first question.
-// - `session_limit` is `sessions` in the table `[pool]` of `pdd.toml`, or 1 without the table.
+// - `session_limit` is `sessions` in the table `[pool]` of `pdd.toml`, or 1 without the table. A limit of 0
+//   is a mistake in `pdd.toml`: stop with an error at the start (decision 0010).
 // - Decide one start at a time. Add the operation to `holders` and its session to the count before the next question.
 // - Hand over "The schedule assigns a slot" only when "Free capacity" is true. The method makes a failed guard an error
 //   that blocks the operation, but an operation that waits has no error.
@@ -119,14 +134,14 @@ pub open spec fn each_name_is_in(names: Seq<Name>, operations: Seq<PlannedOperat
 /// `plan_without_cycle_has_an_accepted_order` proves that each plan which the proposal accepts has an order that this
 /// check accepts.
 ///
-/// OPEN: the order of the list matters. A plan that breaks no rule of the proposal is refused when it is not sorted, so
-/// a mistake in the sorting fails closed.
+/// Decision 0010: "The driver finds the order, and the proved check only confirms it". So the order of the list
+/// matters. A plan that breaks no rule of the proposal is refused when it is not sorted, so a mistake in the sorting
+/// fails closed.
 ///
-/// OPEN: an operation that names one predecessor twice is accepted. The second name changes nothing.
+/// Decision 0010: "Naming the same predecessor twice is harmless". The second name changes nothing.
 ///
-/// OPEN: an empty plan is accepted, because no operation breaks a rule. Nothing starts from it.
-///
-/// OPEN: this check accepts an empty name, for the same reason. The driver refuses it.
+/// An empty plan is accepted, because no operation breaks a rule. Nothing starts from it. This check accepts an empty
+/// name for the same reason, and the driver refuses it.
 pub open spec fn spec_plan_accepted(plan: Seq<PlannedOperation>) -> bool
     decreases plan.len(),
 {
@@ -169,11 +184,11 @@ pub struct OperationStatus {
 /// Proposal 0011, section 1: "A predecessor counts as finished when it is Done **and its commit is in the base
 /// branch**. Done alone is not enough: the driver never merges, and a new worktree starts from the base branch."
 ///
-/// OPEN: a Cancelled predecessor is not finished, also when its commit is in the base branch. So its successor waits
-/// until the owner changes the plan.
+/// A Cancelled predecessor is not finished, also when its commit is in the base branch. Its successors do not wait for
+/// it: decision 0010 says "Cancel the operations that wait for it too", and the driver does that.
 ///
-/// OPEN: a predecessor that was Done and merged, and is then reopened, is not finished. It is Planned again, although
-/// the old commit is still in the base branch. Its successors wait for the redo.
+/// Decision 0010: "A reopened predecessor is no longer finished". It is Planned again, although the old commit is still
+/// in the base branch. Its successors wait for the corrected version.
 pub open spec fn is_finished(status: OperationStatus) -> bool {
     status.state == OperationState::Done && status.commit_in_base
 }
@@ -200,10 +215,11 @@ pub open spec fn each_status_is_finished(name: Name, statuses: Seq<OperationStat
 /// Proposal 0011, "What is proved": it "is true exactly when each predecessor is Done and its commit is in the base
 /// branch". With no predecessors it is true.
 ///
-/// OPEN: a predecessor with no status is not finished, and with two statuses it is finished only when both say so. The
-/// driver never gives such a list for an accepted plan.
+/// Decision 0010: "A predecessor whose state is unclear counts as not finished". So a predecessor with no status is not
+/// finished, and with two statuses it is finished only when both say so. The driver never gives such a list for an
+/// accepted plan.
 ///
-/// OPEN: only the predecessors that the operation names count, not the predecessors of those. When `c` waits for `b`
+/// Only the predecessors that the operation names count, not the predecessors of those. When `c` waits for `b`
 /// and `b` waits for `a`, this check does not see a reopened `a`. That is enough, because the driver reopens everything
 /// downstream of `a`: `b` is then not Done, so `c` waits, and `c` was reopened too if it had started.
 pub open spec fn spec_predecessors_done(predecessors: Seq<Name>, statuses: Seq<OperationStatus>) -> bool
@@ -257,18 +273,20 @@ pub open spec fn entry_overlaps_some(entry: AllowedOutput, outputs: Seq<AllowedO
 /// lists: `each_shared_path_is_an_overlap` proves that every such path is an overlap, but not every
 /// overlap has such a path.
 ///
-/// OPEN: a file `a` overlaps with a file `a/b`, and with the directory `a/`, although no path is allowed by both. Git
-/// cannot hold a file and a directory at one path, so the two merges would conflict. Section 2 gives that reason for
-/// the hold: "one of your two merges would conflict". `each_path_below_another_is_an_overlap` proves that no such
-/// pair of paths is missed.
+/// Decision 0010: "A file and a path below it count as the same place". So a file `a` overlaps with a file `a/b`, and
+/// with the directory `a/`, although no path is allowed by both. Git cannot hold a file and a directory at one path, so
+/// the two merges would conflict. Section 2 gives that reason for the hold: "one of your two merges would conflict".
+/// `each_path_below_another_is_an_overlap` proves that no such pair of paths is missed.
 ///
-/// OPEN: names are compared as bytes, as `spec_path_allowed` does. `A.rs` and `a.rs` do not overlap, although some
+/// Decision 0010: "Names that differ only in upper and lower case are different files". Names are compared as bytes, as
+/// `spec_path_allowed` does. `A.rs` and `a.rs` do not overlap, although some
 /// disks store them as one file. A symbolic link counts at its own path, not where it points (decision 0009).
 ///
-/// OPEN: this check does not look at whether a path is valid. The driver refuses an invalid entry before it. An entry
-/// with no parts overlaps with every entry, so it fails closed.
+/// This check does not look at whether a path is valid. The driver refuses an invalid entry before it. An entry with no
+/// parts overlaps with every entry, so it fails closed. An operation with no outputs at all overlaps with nothing,
+/// because it may write no file.
 ///
-/// OPEN: an operation with no outputs at all overlaps with nothing, because it may write no file.
+/// `operations_conflict` also compares the `inputs` of one operation with the `outputs` of another one in this way.
 pub open spec fn spec_outputs_overlap(first: Seq<AllowedOutput>, second: Seq<AllowedOutput>) -> bool
     decreases first.len(),
 {
@@ -279,48 +297,67 @@ pub open spec fn spec_outputs_overlap(first: Seq<AllowedOutput>, second: Seq<All
 // Check 4: there is free capacity
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// An operation and the files that it may write.
-pub struct OperationOutputs {
+/// An operation, the files that it reads and the files that it may write.
+pub struct OperationFiles {
     pub name: Name,
+    /// The paths that the operation reads: `inputs` in the operation file. The type is the same as for `outputs`. The
+    /// kind of an entry does not matter, because a file and a path below it count as the same place.
+    pub inputs: Seq<AllowedOutput>,
+    /// The paths that the operation may write: `outputs` in the operation file.
     pub outputs: Seq<AllowedOutput>,
 }
 
-/// The outputs of no other operation in the list of holders overlap with the outputs of this operation.
+/// One of these operations may write a path that the other one may write or reads. The two must not both hold their
+/// files.
 ///
-/// OPEN: an operation does not wait for its own files. It still holds them when it starts a second attempt, so without
+/// Decision 0010: "their `outputs` overlap, or the `inputs` of one overlap with the `outputs` of the other. Two
+/// operations that only read the same file do not conflict".
+///
+/// It does not matter which operation starts first: `conflict_is_the_same_in_both_orders` proves it.
+pub open spec fn operations_conflict(first: OperationFiles, second: OperationFiles) -> bool {
+    // Both may write it.
+    ||| spec_outputs_overlap(first.outputs, second.outputs)
+    // The first one reads it, and the second one may write it.
+    ||| spec_outputs_overlap(first.inputs, second.outputs)
+    // The first one may write it, and the second one reads it.
+    ||| spec_outputs_overlap(first.outputs, second.inputs)
+}
+
+/// No other operation in the list of holders conflicts with this operation.
+///
+/// Decision 0010: "A second attempt does not wait for its own files". The operation still holds them then, so without
 /// this rule it could never start again. The check knows it by its name, which is unique in an accepted plan.
-pub open spec fn no_other_holder_overlaps(operation: OperationOutputs, holders: Seq<OperationOutputs>) -> bool
+pub open spec fn no_other_holder_conflicts(operation: OperationFiles, holders: Seq<OperationFiles>) -> bool
     decreases holders.len(),
 {
     holders.len() == 0 || {
         &&& {
             ||| holders.last().name == operation.name
-            ||| !spec_outputs_overlap(operation.outputs, holders.last().outputs)
+            ||| !operations_conflict(operation, holders.last())
         }
-        &&& no_other_holder_overlaps(operation, holders.drop_last())
+        &&& no_other_holder_conflicts(operation, holders.drop_last())
     }
 }
 
 /// The fact "Free capacity", for one operation that wants to start a session.
 ///
 /// Proposal 0011, "What is proved": it "is true exactly when fewer sessions run than the limit, and no operation that
-/// holds files can write a file that this one can write". `spec_outputs_overlap` decides the second part, and it is a
-/// little wider: a file and a path below it also count.
+/// holds files can write a file that this one can write". Decision 0010 makes the second part wider: an operation also
+/// waits for a holder that may write a file that this one reads, and for a holder that reads a file that this one may
+/// write.
 ///
-/// OPEN: with a limit of 0 it is never true, so nothing starts.
-///
-/// OPEN: to read a file that another operation may write is not a conflict. Proposal 0011, "Open Issues": "The method
-/// forbids only two writers". The check does not see what an operation reads.
+/// With a limit of 0 it is never true. The driver stops with an error at such a limit (decision 0010).
 pub open spec fn spec_free_capacity(
-    operation: OperationOutputs,
+    operation: OperationFiles,
     running_sessions: u32,
     session_limit: u32,
-    holders: Seq<OperationOutputs>,
+    holders: Seq<OperationFiles>,
 ) -> bool {
     // Section 3: "At most this many worker and reviewer sessions run at once". The new session is one more.
     &&& running_sessions < session_limit
-    // Section 2: "While it holds them, no operation starts whose `outputs` can contain the same file".
-    &&& no_other_holder_overlaps(operation, holders)
+    // Section 2: "While it holds them, no operation starts whose `outputs` can contain the same file". Decision 0010
+    // adds the inputs, both ways.
+    &&& no_other_holder_conflicts(operation, holders)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -418,6 +455,75 @@ proof fn entry_that_overlaps_is_found(entry: AllowedOutput, outputs: Seq<Allowed
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// The order of two operations does not matter
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Two operations conflict in one order exactly when they conflict in the other order.
+proof fn conflict_is_the_same_in_both_orders(first: OperationFiles, second: OperationFiles)
+    ensures
+        operations_conflict(first, second) == operations_conflict(second, first),
+{
+    overlap_is_the_same_in_both_orders(first.outputs, second.outputs);
+    overlap_is_the_same_in_both_orders(first.inputs, second.outputs);
+    overlap_is_the_same_in_both_orders(first.outputs, second.inputs);
+}
+
+proof fn overlap_is_the_same_in_both_orders(first: Seq<AllowedOutput>, second: Seq<AllowedOutput>)
+    ensures
+        spec_outputs_overlap(first, second) == spec_outputs_overlap(second, first),
+{
+    if spec_outputs_overlap(first, second) {
+        overlap_holds_in_the_other_order(first, second);
+    }
+    if spec_outputs_overlap(second, first) {
+        overlap_holds_in_the_other_order(second, first);
+    }
+}
+
+proof fn overlap_holds_in_the_other_order(first: Seq<AllowedOutput>, second: Seq<AllowedOutput>)
+    requires
+        spec_outputs_overlap(first, second),
+    ensures
+        spec_outputs_overlap(second, first),
+{
+    let i = first_entry_that_overlaps(first, second);
+    let j = second_entry_that_overlaps(first[i], second);
+    two_entries_that_overlap_are_found(second, j, first, i);
+}
+
+/// Gives the position of an entry of the first list that overlaps with the second list.
+proof fn first_entry_that_overlaps(first: Seq<AllowedOutput>, second: Seq<AllowedOutput>) -> (i: int)
+    requires
+        spec_outputs_overlap(first, second),
+    ensures
+        0 <= i < first.len(),
+        entry_overlaps_some(first[i], second),
+    decreases first.len(),
+{
+    if entry_overlaps_some(first.last(), second) {
+        first.len() - 1
+    } else {
+        first_entry_that_overlaps(first.drop_last(), second)
+    }
+}
+
+/// Gives the position of an entry of the list that overlaps with this entry.
+proof fn second_entry_that_overlaps(entry: AllowedOutput, outputs: Seq<AllowedOutput>) -> (j: int)
+    requires
+        entry_overlaps_some(entry, outputs),
+    ensures
+        0 <= j < outputs.len(),
+        entries_overlap(entry, outputs[j]),
+    decreases outputs.len(),
+{
+    if entries_overlap(entry, outputs.last()) {
+        outputs.len() - 1
+    } else {
+        second_entry_that_overlaps(entry, outputs.drop_last())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // An accepted plan has no cycle, and it never stops for no reason
 // ---------------------------------------------------------------------------------------------------------------------
 
@@ -474,28 +580,32 @@ proof fn first_chosen_operation(plan: Seq<PlannedOperation>, chosen: ISet<Name>,
 }
 
 /// In an accepted plan, when nothing runs and nothing is held, some unfinished operation may start: it is Planned or
-/// Ready, all its predecessors are finished, and there is free capacity for it, whatever its outputs are.
+/// Ready, all its predecessors are finished, and there is free capacity for it, whatever its inputs and outputs are.
 ///
 /// Proposal 0011, "What is proved": "In an accepted plan, when nothing runs and nothing is held, some unfinished
-/// operation may start". That claim lacks three hypotheses:
+/// operation may start". Decision 0010: "The promise that the plan never gets stuck needs conditions". The claim of the
+/// proposal lacks these:
 ///
-/// - Not every operation is finished. Otherwise there is no unfinished operation.
-/// - Every operation is finished, Planned or Ready. A Cancelled operation never finishes, so its successors wait
-///   forever. A Blocked one waits for an answer, and it cannot start either. A Running or Gating one, and one that is
-///   Done without a merge, still holds its files, so with nothing held there is none.
+/// - Some operation is neither finished nor Cancelled. Otherwise there is nothing left to start.
+/// - Every operation is finished, Cancelled, Planned or Ready. A Blocked one waits for an answer, so it cannot start. A
+///   Running or Gating one, and one that is Done without a merge, still holds its files, so with nothing held there is
+///   none.
+/// - An operation with a Cancelled predecessor is finished or Cancelled. A Cancelled operation never finishes, so any
+///   other operation behind it would wait forever. The driver makes this true, because a cancel goes downstream.
 /// - The limit is at least 1. With a limit of 0 there is never free capacity.
 ///
 /// Each operation has exactly one status. The driver gives the statuses so.
 ///
-/// `outputs_of` gives the outputs for each name. The proof holds for every such function. The position `s` is the
-/// status of the operation at position `i`.
+/// `inputs_of` and `outputs_of` give the files for each name. The proof holds for all such functions. The position `s`
+/// is the status of the operation at position `i`.
 proof fn accepted_plan_with_nothing_held_has_an_operation_that_may_start(
     plan: Seq<PlannedOperation>,
     statuses: Seq<OperationStatus>,
+    inputs_of: spec_fn(Name) -> Seq<AllowedOutput>,
     outputs_of: spec_fn(Name) -> Seq<AllowedOutput>,
     running_sessions: u32,
     session_limit: u32,
-    holders: Seq<OperationOutputs>,
+    holders: Seq<OperationFiles>,
 )
     requires
         spec_plan_accepted(plan),
@@ -503,16 +613,34 @@ proof fn accepted_plan_with_nothing_held_has_an_operation_that_may_start(
         forall|i: int| 0 <= i < plan.len() ==> has_status(#[trigger] plan[i].name, statuses),
         forall|s: int, t: int|
             0 <= s < t < statuses.len() ==> (#[trigger] statuses[s]).name != (#[trigger] statuses[t]).name,
-        // Every operation of the plan is finished, Planned or Ready.
+        // Every operation of the plan is finished, Cancelled, Planned or Ready.
         forall|s: int|
             0 <= s < statuses.len() && has_operation((#[trigger] statuses[s]).name, plan) ==> {
                 ||| is_finished(statuses[s])
+                ||| statuses[s].state == OperationState::Cancelled
                 ||| statuses[s].state == OperationState::Planned
                 ||| statuses[s].state == OperationState::Ready
             },
-        // Not every operation of the plan is finished.
+        // Every operation with a Cancelled predecessor is finished or Cancelled. The position `s` is the status of the
+        // operation, and `t` is the status of its predecessor.
+        forall|i: int, k: int, s: int, t: int|
+            {
+                &&& 0 <= i < plan.len()
+                &&& 0 <= k < plan[i].predecessors.len()
+                &&& 0 <= s < statuses.len()
+                &&& 0 <= t < statuses.len()
+                &&& (#[trigger] statuses[s]).name == plan[i].name
+                &&& (#[trigger] statuses[t]).name == #[trigger] plan[i].predecessors[k]
+                &&& statuses[t].state == OperationState::Cancelled
+            } ==> is_finished(statuses[s]) || statuses[s].state == OperationState::Cancelled,
+        // Some operation of the plan is neither finished nor Cancelled.
         exists|s: int|
-            0 <= s < statuses.len() && has_operation((#[trigger] statuses[s]).name, plan) && !is_finished(statuses[s]),
+            {
+                &&& 0 <= s < statuses.len()
+                &&& has_operation((#[trigger] statuses[s]).name, plan)
+                &&& !is_finished(statuses[s])
+                &&& statuses[s].state != OperationState::Cancelled
+            },
         // Nothing is held, nothing runs, and at least one session may run.
         holders.len() == 0,
         running_sessions == 0,
@@ -526,35 +654,48 @@ proof fn accepted_plan_with_nothing_held_has_an_operation_that_may_start(
                 &&& statuses[s].state == OperationState::Planned || statuses[s].state == OperationState::Ready
                 &&& spec_predecessors_done(plan[i].predecessors, statuses)
                 &&& spec_free_capacity(
-                    OperationOutputs { name: plan[i].name, outputs: outputs_of(plan[i].name) },
+                    OperationFiles {
+                        name: plan[i].name,
+                        inputs: inputs_of(plan[i].name),
+                        outputs: outputs_of(plan[i].name),
+                    },
                     running_sessions,
                     session_limit,
                     holders,
                 )
             },
 {
+    let is_left = |status: OperationStatus| !is_finished(status) && status.state != OperationState::Cancelled;
     let u = choose|s: int|
-        0 <= s < statuses.len() && has_operation((#[trigger] statuses[s]).name, plan) && !is_finished(statuses[s]);
-    let unfinished = ISet::new(
+        0 <= s < statuses.len() && has_operation((#[trigger] statuses[s]).name, plan) && is_left(statuses[s]);
+    let left = ISet::new(
         |name: Name|
-            exists|s: int|
-                0 <= s < statuses.len() && (#[trigger] statuses[s]).name == name && !is_finished(statuses[s]),
+            exists|s: int| 0 <= s < statuses.len() && (#[trigger] statuses[s]).name == name && is_left(statuses[s]),
     );
     let i = position_of_operation(statuses[u].name, plan);
-    assert(unfinished.contains(plan[i].name));
-    let j = first_chosen_operation(plan, unfinished, i);
+    assert(left.contains(plan[i].name));
+    // The first operation that is left. None of its predecessors is left.
+    let j = first_chosen_operation(plan, left, i);
+    let s = choose|s: int|
+        0 <= s < statuses.len() && (#[trigger] statuses[s]).name == plan[j].name && is_left(statuses[s]);
     let predecessors = plan[j].predecessors;
     predecessors_of_accepted_plan_are_known(plan, j);
     assert forall|k: int| 0 <= k < predecessors.len() implies has_status(#[trigger] predecessors[k], statuses)
         && each_status_is_finished(predecessors[k], statuses) by {
         let e = position_of_name(predecessors, k, plan);
         assert(has_status(plan[e].name, statuses));
-        assert(!unfinished.contains(predecessors[k]));
+        assert(!left.contains(predecessors[k]));
+        // A predecessor that is not left is finished or Cancelled. Cancelled is not possible, because this operation is
+        // left.
+        assert forall|t: int| 0 <= t < statuses.len() && (#[trigger] statuses[t]).name == predecessors[k] implies
+            is_finished(statuses[t]) by {
+            assert(!is_left(statuses[t]));
+            assert(statuses[s].name == plan[j].name);
+            assert(statuses[t].name == plan[j].predecessors[k]);
+        }
         finished_when_no_status_is_unfinished(predecessors[k], statuses);
     }
     predecessors_done_when_each_is(predecessors, statuses);
-    let s = choose|s: int|
-        0 <= s < statuses.len() && (#[trigger] statuses[s]).name == plan[j].name && !is_finished(statuses[s]);
     operation_at_position_is_found(plan, j);
     assert(plan[j].name == statuses[s].name);
 }
@@ -802,7 +943,7 @@ proof fn predecessors_done_when_each_is(predecessors: Seq<Name>, statuses: Seq<O
 // Golden cases: the plan is accepted
 // ---------------------------------------------------------------------------------------------------------------------
 
-// Proposal 0011, "What is proved": "exactly when". OPEN: no operation breaks a rule.
+// Proposal 0011, "What is proved": "exactly when". No operation breaks a rule.
 proof fn golden_empty_plan_is_accepted() {
     assert(spec_plan_accepted(seq![])) by (compute);
 }
@@ -823,7 +964,8 @@ proof fn golden_chain_of_three_is_accepted() {
     ])) by (compute);
 }
 
-// OPEN: the driver sorts the plan, and an unsorted plan is refused. Here each operation comes before its predecessor.
+// Decision 0010: "The driver finds the order, and the proved check only confirms it". An unsorted plan is refused. Here
+// each operation comes before its predecessor.
 proof fn golden_chain_in_reverse_order_is_not_accepted() {
     assert(!spec_plan_accepted(seq![
         PlannedOperation { name: seq![b'c'], predecessors: seq![seq![b'b']] },
@@ -832,7 +974,8 @@ proof fn golden_chain_in_reverse_order_is_not_accepted() {
     ])) by (compute);
 }
 
-// OPEN: the driver sorts the plan, and an unsorted plan is refused. Only `c` comes before its predecessor `b`.
+// Decision 0010: "The driver finds the order, and the proved check only confirms it". An unsorted plan is refused. Only
+// `c` comes before its predecessor `b`.
 proof fn golden_chain_with_last_two_swapped_is_not_accepted() {
     assert(!spec_plan_accepted(seq![
         PlannedOperation { name: seq![b'a'], predecessors: seq![] },
@@ -862,7 +1005,8 @@ proof fn golden_diamond_with_middle_swapped_is_accepted() {
     ])) by (compute);
 }
 
-// OPEN: the driver sorts the plan, and an unsorted plan is refused. This is the diamond from its end to its start.
+// Decision 0010: "The driver finds the order, and the proved check only confirms it". An unsorted plan is refused. This
+// is the diamond from its end to its start.
 proof fn golden_diamond_in_reverse_order_is_not_accepted() {
     assert(!spec_plan_accepted(seq![
         PlannedOperation { name: seq![b'd'], predecessors: seq![seq![b'b'], seq![b'c']] },
@@ -872,7 +1016,8 @@ proof fn golden_diamond_in_reverse_order_is_not_accepted() {
     ])) by (compute);
 }
 
-// OPEN: the driver sorts the plan, and an unsorted plan is refused. The operation `d` comes after `b` and before `c`.
+// Decision 0010: "The driver finds the order, and the proved check only confirms it". An unsorted plan is refused. The
+// operation `d` comes after `b` and before `c`.
 proof fn golden_diamond_with_one_predecessor_too_late_is_not_accepted() {
     assert(!spec_plan_accepted(seq![
         PlannedOperation { name: seq![b'a'], predecessors: seq![] },
@@ -890,7 +1035,7 @@ proof fn golden_two_separate_operations_are_accepted() {
     ])) by (compute);
 }
 
-// Proposal 0011, "What is proved": "exactly when". OPEN: no rule forbids the second name.
+// Proposal 0011, "What is proved": "exactly when". Decision 0010: "Naming the same predecessor twice is harmless".
 proof fn golden_predecessor_named_twice_is_accepted() {
     assert(spec_plan_accepted(seq![
         PlannedOperation { name: seq![b'a'], predecessors: seq![] },
@@ -898,7 +1043,7 @@ proof fn golden_predecessor_named_twice_is_accepted() {
     ])) by (compute);
 }
 
-// Proposal 0011, "What is proved": "exactly when". OPEN: no rule forbids an empty name here. The driver refuses it.
+// Proposal 0011, "What is proved": "exactly when". No rule forbids an empty name here. The driver refuses it.
 proof fn golden_empty_name_is_accepted() {
     assert(spec_plan_accepted(seq![
         PlannedOperation { name: seq![], predecessors: seq![] },
@@ -1049,8 +1194,8 @@ proof fn golden_done_predecessor_that_is_not_merged_is_not_done() {
     )) by (compute);
 }
 
-// Proposal 0011, section 1: "Done **and its commit is in the base branch**". OPEN: it was merged and then reopened, so
-// it is Planned again.
+// Proposal 0011, section 1: "Done **and its commit is in the base branch**". Decision 0010: "A reopened predecessor is
+// no longer finished". It was merged and then reopened, so it is Planned again.
 proof fn golden_reopened_predecessor_with_merged_commit_is_not_done() {
     assert(!spec_predecessors_done(
         seq![seq![b'a']],
@@ -1060,8 +1205,8 @@ proof fn golden_reopened_predecessor_with_merged_commit_is_not_done() {
     )) by (compute);
 }
 
-// Proposal 0011, section 1: "Done **and its commit is in the base branch**". OPEN: a Cancelled operation never becomes
-// Done.
+// Proposal 0011, section 1: "Done **and its commit is in the base branch**". A Cancelled operation never becomes Done.
+// Decision 0010: the driver cancels the operations that wait for it too.
 proof fn golden_cancelled_predecessor_is_not_done() {
     assert(!spec_predecessors_done(
         seq![seq![b'a']],
@@ -1071,8 +1216,8 @@ proof fn golden_cancelled_predecessor_is_not_done() {
     )) by (compute);
 }
 
-// Proposal 0011, section 1: "Done **and its commit is in the base branch**". OPEN: Cancelled is not Done, also with a
-// merged commit.
+// Proposal 0011, section 1: "Done **and its commit is in the base branch**". Cancelled is not Done, also with a merged
+// commit.
 proof fn golden_cancelled_predecessor_with_merged_commit_is_not_done() {
     assert(!spec_predecessors_done(
         seq![seq![b'a']],
@@ -1170,7 +1315,7 @@ proof fn golden_unfinished_operation_that_is_no_predecessor_does_not_matter() {
     )) by (compute);
 }
 
-// Proposal 0011, "What is proved": "each predecessor". OPEN: the second name changes nothing.
+// Proposal 0011, "What is proved": "each predecessor". Decision 0010: "Naming the same predecessor twice is harmless".
 proof fn golden_finished_predecessor_named_twice_is_done() {
     assert(spec_predecessors_done(
         seq![seq![b'a'], seq![b'a']],
@@ -1180,7 +1325,8 @@ proof fn golden_finished_predecessor_named_twice_is_done() {
     )) by (compute);
 }
 
-// Proposal 0011, "What is proved": "each predecessor is Done". OPEN: nothing says that `a` is Done.
+// Proposal 0011, "What is proved": "each predecessor is Done". Decision 0010: "A predecessor whose state is unclear
+// counts as not finished". Nothing says that `a` is Done.
 proof fn golden_predecessor_without_status_is_not_done() {
     assert(!spec_predecessors_done(
         seq![seq![b'a']],
@@ -1190,7 +1336,8 @@ proof fn golden_predecessor_without_status_is_not_done() {
     )) by (compute);
 }
 
-// Proposal 0011, "What is proved": "each predecessor is Done". OPEN: one of the two statuses says that `a` is not.
+// Proposal 0011, "What is proved": "each predecessor is Done". Decision 0010: "A predecessor whose state is unclear
+// counts as not finished". One of the two statuses says that `a` is not Done.
 proof fn golden_predecessor_with_two_different_statuses_is_not_done() {
     assert(!spec_predecessors_done(
         seq![seq![b'a']],
@@ -1201,8 +1348,8 @@ proof fn golden_predecessor_with_two_different_statuses_is_not_done() {
     )) by (compute);
 }
 
-// Proposal 0011, "What is proved": "each predecessor". OPEN: the operation waits for `b`. It does not name `a`, for
-// which `b` waited. The driver reopens `b` together with `a`, so it does not give these statuses.
+// Proposal 0011, "What is proved": "each predecessor". The operation waits for `b`. It does not name `a`, for which `b`
+// waited. The driver reopens `b` together with `a`, so it does not give these statuses.
 proof fn golden_reopened_predecessor_of_predecessor_does_not_matter() {
     assert(spec_predecessors_done(
         seq![seq![b'b']],
@@ -1301,7 +1448,8 @@ proof fn golden_directories_side_by_side_do_not_overlap() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "one of your two merges would conflict". OPEN: the entries are `a` and `a/b`.
+// Proposal 0011, section 2: "one of your two merges would conflict". Decision 0010: "A file and a path below it count
+// as the same place". The entries are `a` and `a/b`.
 proof fn golden_file_overlaps_with_file_below_it() {
     assert(spec_outputs_overlap(
         seq![AllowedOutput::File(seq![seq![b'a']])],
@@ -1309,7 +1457,8 @@ proof fn golden_file_overlaps_with_file_below_it() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "one of your two merges would conflict". OPEN: the same case in the other order.
+// Proposal 0011, section 2: "one of your two merges would conflict". Decision 0010: "A file and a path below it count
+// as the same place". The same case in the other order.
 proof fn golden_file_below_other_file_overlaps_with_it() {
     assert(spec_outputs_overlap(
         seq![AllowedOutput::File(seq![seq![b'a'], seq![b'b']])],
@@ -1317,7 +1466,8 @@ proof fn golden_file_below_other_file_overlaps_with_it() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "one of your two merges would conflict". OPEN: the entries are `a` and `a/`.
+// Proposal 0011, section 2: "one of your two merges would conflict". Decision 0010: "A file and a path below it count
+// as the same place". The entries are `a` and `a/`.
 proof fn golden_file_overlaps_with_directory_of_same_path() {
     assert(spec_outputs_overlap(
         seq![AllowedOutput::File(seq![seq![b'a']])],
@@ -1325,7 +1475,8 @@ proof fn golden_file_overlaps_with_directory_of_same_path() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "one of your two merges would conflict". OPEN: the same case in the other order.
+// Proposal 0011, section 2: "one of your two merges would conflict". Decision 0010: "A file and a path below it count
+// as the same place". The same case in the other order.
 proof fn golden_directory_overlaps_with_file_of_same_path() {
     assert(spec_outputs_overlap(
         seq![AllowedOutput::Directory(seq![seq![b'a']])],
@@ -1333,7 +1484,8 @@ proof fn golden_directory_overlaps_with_file_of_same_path() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "one of your two merges would conflict". OPEN: the entries are `a` and `a/b/`.
+// Proposal 0011, section 2: "one of your two merges would conflict". Decision 0010: "A file and a path below it count
+// as the same place". The entries are `a` and `a/b/`.
 proof fn golden_file_overlaps_with_directory_below_it() {
     assert(spec_outputs_overlap(
         seq![AllowedOutput::File(seq![seq![b'a']])],
@@ -1367,8 +1519,8 @@ proof fn golden_same_name_deeper_in_path_does_not_overlap() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "can contain the same file". OPEN: names are compared as bytes, so `a` and `A` are two
-// files.
+// Proposal 0011, section 2: "can contain the same file". Decision 0010: "Two files, as in git". The names are `a` and
+// `A`.
 proof fn golden_files_in_other_case_do_not_overlap() {
     assert(!spec_outputs_overlap(
         seq![AllowedOutput::File(seq![seq![b'a']])],
@@ -1376,7 +1528,7 @@ proof fn golden_files_in_other_case_do_not_overlap() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "can contain the same file". OPEN: an operation with no outputs writes no file.
+// Proposal 0011, section 2: "can contain the same file". An operation with no outputs writes no file.
 proof fn golden_no_outputs_do_not_overlap() {
     assert(!spec_outputs_overlap(
         seq![],
@@ -1384,7 +1536,7 @@ proof fn golden_no_outputs_do_not_overlap() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "can contain the same file". OPEN: the same case in the other order.
+// Proposal 0011, section 2: "can contain the same file". The same case in the other order.
 proof fn golden_outputs_do_not_overlap_with_no_outputs() {
     assert(!spec_outputs_overlap(
         seq![AllowedOutput::Directory(seq![seq![b'd']])],
@@ -1392,8 +1544,8 @@ proof fn golden_outputs_do_not_overlap_with_no_outputs() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "can contain the same file". OPEN: the first entry has no parts, so it fails closed. The
-// driver refuses it before.
+// Proposal 0011, section 2: "can contain the same file". The first entry has no parts, so it fails closed. The driver
+// refuses it before.
 proof fn golden_directory_with_no_parts_overlaps() {
     assert(spec_outputs_overlap(
         seq![AllowedOutput::Directory(seq![])],
@@ -1401,7 +1553,7 @@ proof fn golden_directory_with_no_parts_overlaps() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "can contain the same file". OPEN: the same case in the other order.
+// Proposal 0011, section 2: "can contain the same file". The same case in the other order.
 proof fn golden_entry_overlaps_with_directory_with_no_parts() {
     assert(spec_outputs_overlap(
         seq![AllowedOutput::File(seq![seq![b'd'], seq![b's'], seq![b'g']])],
@@ -1409,8 +1561,8 @@ proof fn golden_entry_overlaps_with_directory_with_no_parts() {
     )) by (compute);
 }
 
-// Proposal 0011, section 2: "can contain the same file". OPEN: the check does not look at whether a path is valid. Both
-// list `../d/`.
+// Proposal 0011, section 2: "can contain the same file". The check does not look at whether a path is valid. Both list
+// `../d/`.
 proof fn golden_same_invalid_path_overlaps() {
     assert(spec_outputs_overlap(
         seq![AllowedOutput::Directory(seq![seq![b'.', b'.'], seq![b'd']])],
@@ -1455,10 +1607,14 @@ proof fn golden_lists_with_no_shared_file_do_not_overlap() {
 // Golden cases: there is free capacity
 // ---------------------------------------------------------------------------------------------------------------------
 
-// Proposal 0011, "What is proved": "fewer sessions run than the limit".
+// Proposal 0011, "What is proved": "fewer sessions run than the limit". Nothing runs, and nothing is held.
 proof fn golden_no_session_and_no_holder_is_free() {
     assert(spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         0,
         1,
         seq![],
@@ -1468,7 +1624,11 @@ proof fn golden_no_session_and_no_holder_is_free() {
 // Proposal 0011, "What is proved": "fewer sessions run than the limit". One session runs, and the limit is 2.
 proof fn golden_one_session_below_limit_is_free() {
     assert(spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         1,
         2,
         seq![],
@@ -1478,7 +1638,11 @@ proof fn golden_one_session_below_limit_is_free() {
 // Proposal 0011, section 3: "At most this many worker and reviewer sessions run at once".
 proof fn golden_sessions_at_limit_are_not_free() {
     assert(!spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         2,
         2,
         seq![],
@@ -1489,17 +1653,26 @@ proof fn golden_sessions_at_limit_are_not_free() {
 // ran.
 proof fn golden_sessions_above_limit_are_not_free() {
     assert(!spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         3,
         2,
         seq![],
     )) by (compute);
 }
 
-// Proposal 0011, "What is proved": "fewer sessions run than the limit". OPEN: no number of sessions is below 0.
+// Proposal 0011, "What is proved": "fewer sessions run than the limit". No number of sessions is below 0. Decision
+// 0010: "A limit of 0 sessions is a mistake in pdd.toml", so the driver stops before this check.
 proof fn golden_limit_zero_is_never_free() {
     assert(!spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         0,
         0,
         seq![],
@@ -1509,7 +1682,11 @@ proof fn golden_limit_zero_is_never_free() {
 // Proposal 0011, "What is proved": "fewer sessions run than the limit". The numbers are the largest that fit.
 proof fn golden_largest_limit_is_free_just_below_it() {
     assert(spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         0xffff_fffe,
         0xffff_ffff,
         seq![],
@@ -1520,14 +1697,19 @@ proof fn golden_largest_limit_is_free_just_below_it() {
 // waits". No session runs.
 proof fn golden_holder_of_same_file_is_not_free() {
     assert(!spec_free_capacity(
-        OperationOutputs {
+        OperationFiles {
             name: seq![b'a'],
+            inputs: seq![],
             outputs: seq![AllowedOutput::File(seq![seq![b'd'], seq![b's'], seq![b'g']])],
         },
         0,
         2,
         seq![
-            OperationOutputs { name: seq![b'b'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+            },
         ],
     )) by (compute);
 }
@@ -1536,11 +1718,19 @@ proof fn golden_holder_of_same_file_is_not_free() {
 // writes only in `e/`.
 proof fn golden_holder_of_other_files_is_free() {
     assert(spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         1,
         2,
         seq![
-            OperationOutputs { name: seq![b'b'], outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])] },
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])],
+            },
         ],
     )) by (compute);
 }
@@ -1549,79 +1739,344 @@ proof fn golden_holder_of_other_files_is_free() {
 // is reached.
 proof fn golden_holder_of_other_files_at_limit_is_not_free() {
     assert(!spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         1,
         1,
         seq![
-            OperationOutputs { name: seq![b'b'], outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])] },
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])],
+            },
         ],
     )) by (compute);
 }
 
-// Proposal 0011, section 2: an operation holds its files "from its first session until its commit is in the base
-// branch". OPEN: it does not wait for itself.
+// Decision 0010: "the `inputs` of one overlap with the `outputs` of the other". The operation reads `g`, and the holder
+// may write it.
+proof fn golden_read_of_held_output_is_not_free() {
+    assert(!spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
+        0,
+        1,
+        seq![
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+            },
+        ],
+    )) by (compute);
+}
+
+// Decision 0010: "the `inputs` of one overlap with the `outputs` of the other". The other direction: the holder reads
+// `d/x`, and the operation may write it.
+proof fn golden_write_of_file_that_holder_reads_is_not_free() {
+    assert(!spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
+        0,
+        1,
+        seq![
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![AllowedOutput::File(seq![seq![b'd'], seq![b'x']])],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])],
+            },
+        ],
+    )) by (compute);
+}
+
+// Decision 0010: "Two operations that only read the same file do not conflict". Both read `g`.
+proof fn golden_file_that_both_only_read_is_free() {
+    assert(spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
+        0,
+        1,
+        seq![
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])],
+            },
+        ],
+    )) by (compute);
+}
+
+// Decision 0010: "the `inputs` of one overlap with the `outputs` of the other". The operation reads `e/`, and the
+// holder may write `e/x`.
+proof fn golden_read_of_directory_above_held_file_is_not_free() {
+    assert(!spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![AllowedOutput::Directory(seq![seq![b'e']])],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
+        0,
+        1,
+        seq![
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::File(seq![seq![b'e'], seq![b'x']])],
+            },
+        ],
+    )) by (compute);
+}
+
+// Decision 0010: "the `inputs` of one overlap with the `outputs` of the other". The operation reads `e/x`, and the
+// holder may write in `e/`.
+proof fn golden_read_of_file_in_held_directory_is_not_free() {
+    assert(!spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![AllowedOutput::File(seq![seq![b'e'], seq![b'x']])],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
+        0,
+        1,
+        seq![
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])],
+            },
+        ],
+    )) by (compute);
+}
+
+// Decision 0010: "the `inputs` of one overlap with the `outputs` of the other". The operation reads `e/x`, and the
+// holder may write only `e/y`.
+proof fn golden_read_of_file_beside_held_file_is_free() {
+    assert(spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![AllowedOutput::File(seq![seq![b'e'], seq![b'x']])],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
+        0,
+        1,
+        seq![
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::File(seq![seq![b'e'], seq![b'y']])],
+            },
+        ],
+    )) by (compute);
+}
+
+// Decision 0010: "Its own files are free for it".
 proof fn golden_own_files_are_free_for_second_attempt() {
     assert(spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         0,
         1,
         seq![
-            OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+            OperationFiles {
+                name: seq![b'a'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+            },
         ],
     )) by (compute);
 }
 
-// Proposal 0011, "What is proved": "no operation that holds files can write a file that this one can write". OPEN: only
-// its own hold is ignored. The operation `b` holds `d/x`.
-proof fn golden_own_files_do_not_hide_other_holder() {
-    assert(!spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+// Decision 0010: "Its own files are free for it". The operation reads and writes `g`, and it holds both.
+proof fn golden_own_inputs_are_free_for_second_attempt() {
+    assert(spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']]), AllowedOutput::File(seq![seq![b'g']])],
+        },
         0,
         1,
         seq![
-            OperationOutputs { name: seq![b'b'], outputs: seq![AllowedOutput::File(seq![seq![b'd'], seq![b'x']])] },
-            OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+            OperationFiles {
+                name: seq![b'a'],
+                inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'd']]), AllowedOutput::File(seq![seq![b'g']])],
+            },
+        ],
+    )) by (compute);
+}
+
+// Decision 0010: "Its own files are free for it". Only its own hold is ignored: the operation `b` holds `d/x`.
+proof fn golden_own_files_do_not_hide_other_holder() {
+    assert(!spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
+        0,
+        1,
+        seq![
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::File(seq![seq![b'd'], seq![b'x']])],
+            },
+            OperationFiles {
+                name: seq![b'a'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+            },
         ],
     )) by (compute);
 }
 
 // Proposal 0011, "What is proved": "no operation that holds files can write a file that this one can write". Only the
 // first holder writes in `d/`.
-proof fn golden_first_of_two_holders_overlaps_is_not_free() {
+proof fn golden_first_of_two_holders_conflicts_is_not_free() {
     assert(!spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         0,
         1,
         seq![
-            OperationOutputs { name: seq![b'b'], outputs: seq![AllowedOutput::File(seq![seq![b'd'], seq![b'x']])] },
-            OperationOutputs { name: seq![b'c'], outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])] },
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::File(seq![seq![b'd'], seq![b'x']])],
+            },
+            OperationFiles {
+                name: seq![b'c'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])],
+            },
         ],
     )) by (compute);
 }
 
 // Proposal 0011, "What is proved": "no operation that holds files can write a file that this one can write". Only the
 // last holder writes in `d/`.
-proof fn golden_last_of_two_holders_overlaps_is_not_free() {
+proof fn golden_last_of_two_holders_conflicts_is_not_free() {
     assert(!spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         0,
         1,
         seq![
-            OperationOutputs { name: seq![b'c'], outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])] },
-            OperationOutputs { name: seq![b'b'], outputs: seq![AllowedOutput::File(seq![seq![b'd'], seq![b'x']])] },
+            OperationFiles {
+                name: seq![b'c'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])],
+            },
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::File(seq![seq![b'd'], seq![b'x']])],
+            },
         ],
     )) by (compute);
 }
 
-// Proposal 0011, "What is proved": "no operation that holds files can write a file that this one can write". OPEN: an
-// operation with no outputs writes no file.
-proof fn golden_operation_with_no_outputs_is_free() {
-    assert(spec_free_capacity(
-        OperationOutputs { name: seq![b'a'], outputs: seq![] },
+// Decision 0010: "the `inputs` of one overlap with the `outputs` of the other". Only the middle holder may write `g`,
+// which the operation reads.
+proof fn golden_middle_of_three_holders_conflicts_is_not_free() {
+    assert(!spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
         0,
         1,
         seq![
-            OperationOutputs { name: seq![b'b'], outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])] },
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])],
+            },
+            OperationFiles {
+                name: seq![b'c'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+            },
+            OperationFiles {
+                name: seq![b'f'],
+                inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+                outputs: seq![AllowedOutput::File(seq![seq![b'h']])],
+            },
+        ],
+    )) by (compute);
+}
+
+// Decision 0010: "Two operations that only read the same file do not conflict". All read `g`, and each one writes
+// another file.
+proof fn golden_three_holders_without_conflict_are_free() {
+    assert(spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+            outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+        },
+        0,
+        1,
+        seq![
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'e']])],
+            },
+            OperationFiles {
+                name: seq![b'c'],
+                inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+                outputs: seq![AllowedOutput::File(seq![seq![b'i']])],
+            },
+            OperationFiles {
+                name: seq![b'f'],
+                inputs: seq![AllowedOutput::File(seq![seq![b'g']])],
+                outputs: seq![AllowedOutput::File(seq![seq![b'h']])],
+            },
+        ],
+    )) by (compute);
+}
+
+// Proposal 0011, "What is proved": "no operation that holds files can write a file that this one can write". An
+// operation with no inputs and no outputs uses no file.
+proof fn golden_operation_with_no_files_is_free() {
+    assert(spec_free_capacity(
+        OperationFiles {
+            name: seq![b'a'],
+            inputs: seq![],
+            outputs: seq![],
+        },
+        0,
+        1,
+        seq![
+            OperationFiles {
+                name: seq![b'b'],
+                inputs: seq![],
+                outputs: seq![AllowedOutput::Directory(seq![seq![b'd']])],
+            },
         ],
     )) by (compute);
 }

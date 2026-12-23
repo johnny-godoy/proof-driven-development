@@ -293,66 +293,83 @@ pub proof fn predecessors_done_statements_determine_spec(
 // There is free capacity
 // ---------------------------------------------------------------------------------------------------------------------
 
-proof fn one_holder_blocks_when_its_outputs_overlap(operation: OperationOutputs, holder: OperationOutputs)
+/// When neither operation has inputs, only the outputs decide whether the holder blocks the operation.
+proof fn one_holder_without_inputs_blocks_when_outputs_overlap(operation: OperationFiles, holder: OperationFiles)
+    requires
+        operation.inputs.len() == 0,
+        holder.inputs.len() == 0,
     ensures
-        no_other_holder_overlaps(operation, seq![holder]) <==> (holder.name == operation.name
+        operations_conflict(operation, holder) == spec_outputs_overlap(operation.outputs, holder.outputs),
+        no_other_holder_conflicts(operation, seq![holder]) <==> (holder.name == operation.name
             || !spec_outputs_overlap(operation.outputs, holder.outputs)),
 {
-    reveal_with_fuel(no_other_holder_overlaps, 2);
+    reveal_with_fuel(no_other_holder_conflicts, 2);
     assert(seq![holder].drop_last() =~= seq![]);
+    empty_second_list_overlaps_with_nothing(operation.outputs, holder.inputs);
 }
 
-proof fn output_true_means_no_other_holder_overlaps(
-    operation: OperationOutputs,
+proof fn output_true_means_no_other_holder_conflicts(
+    operation: OperationFiles,
     running_sessions: u32,
     session_limit: u32,
-    holders: Seq<OperationOutputs>,
+    holders: Seq<OperationFiles>,
 )
     requires
-        nothing_starts_on_files_that_another_operation_holds(
-            operation,
-            running_sessions,
-            session_limit,
-            holders,
-            true,
-        ),
+        nothing_starts_that_conflicts_with_another_holder(operation, running_sessions, session_limit, holders, true),
     ensures
-        no_other_holder_overlaps(operation, holders),
-    decreases holders.len(), if holders.len() > 0 { operation.outputs.len() + holders.last().outputs.len() } else { 0 },
+        no_other_holder_conflicts(operation, holders),
+    decreases
+        holders.len(),
+        if holders.len() > 0 { operation.inputs.len() + holders.last().inputs.len() } else { 0 },
+        if holders.len() > 0 { operation.outputs.len() + holders.last().outputs.len() } else { 0 },
 {
     if holders.len() > 0 {
         let holder = holders.last();
-        output_true_means_no_other_holder_overlaps(
-            operation,
-            running_sessions,
-            session_limit,
-            holders.drop_last(),
-        );
-        if holder.outputs.len() == 0 {
-            empty_second_list_overlaps_with_nothing(operation.outputs, holder.outputs);
-        } else if holder.name != operation.name && operation.outputs.len() > 0 {
-            let entry = operation.outputs.last();
-            let one = OperationOutputs { name: operation.name, outputs: seq![entry] };
-            let fewer = OperationOutputs { name: operation.name, outputs: operation.outputs.drop_last() };
-            let shorter = OperationOutputs { name: holder.name, outputs: holder.outputs.drop_last() };
-            entries_overlap_exactly_when_shared_parts_agree(entry, holder.outputs.last());
-            one_entry_overlaps_as_its_list_does(entry, shorter.outputs);
-            one_holder_blocks_when_its_outputs_overlap(one, shorter);
-            one_holder_blocks_when_its_outputs_overlap(fewer, holder);
-            output_true_means_no_other_holder_overlaps(one, running_sessions, session_limit, seq![shorter]);
-            output_true_means_no_other_holder_overlaps(fewer, running_sessions, session_limit, seq![holder]);
+        output_true_means_no_other_holder_conflicts(operation, running_sessions, session_limit, holders.drop_last());
+        if holder.name == operation.name {
+        } else if operation.inputs.len() > 0 || holder.inputs.len() > 0 {
+            let writes = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.outputs };
+            let reads = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.inputs };
+            let holder_writes = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.outputs };
+            let holder_reads = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.inputs };
+            one_holder_without_inputs_blocks_when_outputs_overlap(writes, holder_writes);
+            one_holder_without_inputs_blocks_when_outputs_overlap(reads, holder_writes);
+            one_holder_without_inputs_blocks_when_outputs_overlap(writes, holder_reads);
+            output_true_means_no_other_holder_conflicts(writes, running_sessions, session_limit, seq![holder_writes]);
+            output_true_means_no_other_holder_conflicts(reads, running_sessions, session_limit, seq![holder_writes]);
+            output_true_means_no_other_holder_conflicts(writes, running_sessions, session_limit, seq![holder_reads]);
+        } else {
+            one_holder_without_inputs_blocks_when_outputs_overlap(operation, holder);
+            if holder.outputs.len() == 0 {
+                empty_second_list_overlaps_with_nothing(operation.outputs, holder.outputs);
+            } else if operation.outputs.len() > 0 {
+                let entry = operation.outputs.last();
+                let one = OperationFiles { name: operation.name, inputs: seq![], outputs: seq![entry] };
+                let fewer = OperationFiles {
+                    name: operation.name,
+                    inputs: seq![],
+                    outputs: operation.outputs.drop_last(),
+                };
+                let shorter = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.outputs.drop_last() };
+                entries_overlap_exactly_when_shared_parts_agree(entry, holder.outputs.last());
+                one_entry_overlaps_as_its_list_does(entry, shorter.outputs);
+                one_holder_without_inputs_blocks_when_outputs_overlap(one, shorter);
+                one_holder_without_inputs_blocks_when_outputs_overlap(fewer, holder);
+                output_true_means_no_other_holder_conflicts(one, running_sessions, session_limit, seq![shorter]);
+                output_true_means_no_other_holder_conflicts(fewer, running_sessions, session_limit, seq![holder]);
+            }
         }
     }
 }
 
-proof fn output_false_means_limit_reached_or_other_holder_overlaps(
-    operation: OperationOutputs,
+proof fn output_false_means_limit_reached_or_other_holder_conflicts(
+    operation: OperationFiles,
     running_sessions: u32,
     session_limit: u32,
-    holders: Seq<OperationOutputs>,
+    holders: Seq<OperationFiles>,
 )
     requires
-        operation_waits_only_for_the_session_limit_or_another_holder(
+        operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
             operation,
             running_sessions,
             session_limit,
@@ -360,77 +377,90 @@ proof fn output_false_means_limit_reached_or_other_holder_overlaps(
             false,
         ),
     ensures
-        running_sessions >= session_limit || !no_other_holder_overlaps(operation, holders),
-    decreases holders.len(), if holders.len() > 0 { operation.outputs.len() + holders.last().outputs.len() } else { 0 },
+        running_sessions >= session_limit || !no_other_holder_conflicts(operation, holders),
+    decreases
+        holders.len(),
+        if holders.len() > 0 { operation.inputs.len() + holders.last().inputs.len() } else { 0 },
+        if holders.len() > 0 { operation.outputs.len() + holders.last().outputs.len() } else { 0 },
 {
-    if running_sessions < session_limit {
-        let holder = holders.last();
-        if operation_waits_only_for_the_session_limit_or_another_holder(
-            operation,
+    // The statement for a smaller question, with the same sessions.
+    let waits = |smaller: OperationFiles, list: Seq<OperationFiles>|
+        operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
+            smaller,
             running_sessions,
             session_limit,
-            holders.drop_last(),
+            list,
             false,
-        ) {
-            output_false_means_limit_reached_or_other_holder_overlaps(
+        );
+    if running_sessions < session_limit {
+        let holder = holders.last();
+        let before = holders.drop_last();
+        if waits(operation, before) {
+            output_false_means_limit_reached_or_other_holder_conflicts(
                 operation,
                 running_sessions,
                 session_limit,
-                holders.drop_last(),
+                before,
+            );
+        } else if operation.inputs.len() > 0 || holder.inputs.len() > 0 {
+            let writes = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.outputs };
+            let reads = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.inputs };
+            let holder_writes = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.outputs };
+            let holder_reads = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.inputs };
+            // The kind of conflict that the statement gives.
+            let (asked, held) = if waits(writes, seq![holder_writes]) {
+                (writes, holder_writes)
+            } else if waits(reads, seq![holder_writes]) {
+                (reads, holder_writes)
+            } else {
+                (writes, holder_reads)
+            };
+            one_holder_without_inputs_blocks_when_outputs_overlap(asked, held);
+            output_false_means_limit_reached_or_other_holder_conflicts(
+                asked,
+                running_sessions,
+                session_limit,
+                seq![held],
             );
         } else {
             let entry = operation.outputs.last();
-            let one = OperationOutputs { name: operation.name, outputs: seq![entry] };
-            let fewer = OperationOutputs { name: operation.name, outputs: operation.outputs.drop_last() };
-            let shorter = OperationOutputs { name: holder.name, outputs: holder.outputs.drop_last() };
+            let one = OperationFiles { name: operation.name, inputs: seq![], outputs: seq![entry] };
+            let fewer = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.outputs.drop_last() };
+            let shorter = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.outputs.drop_last() };
             entries_overlap_exactly_when_shared_parts_agree(entry, holder.outputs.last());
             one_entry_overlaps_as_its_list_does(entry, shorter.outputs);
-            one_holder_blocks_when_its_outputs_overlap(one, shorter);
-            one_holder_blocks_when_its_outputs_overlap(fewer, holder);
+            one_holder_without_inputs_blocks_when_outputs_overlap(operation, holder);
             if !entries_overlap(entry, holder.outputs.last()) {
-                if operation_waits_only_for_the_session_limit_or_another_holder(
-                    one,
+                let (asked, held) = if waits(one, seq![shorter]) { (one, shorter) } else { (fewer, holder) };
+                one_holder_without_inputs_blocks_when_outputs_overlap(asked, held);
+                output_false_means_limit_reached_or_other_holder_conflicts(
+                    asked,
                     running_sessions,
                     session_limit,
-                    seq![shorter],
-                    false,
-                ) {
-                    output_false_means_limit_reached_or_other_holder_overlaps(
-                        one,
-                        running_sessions,
-                        session_limit,
-                        seq![shorter],
-                    );
-                } else {
-                    output_false_means_limit_reached_or_other_holder_overlaps(
-                        fewer,
-                        running_sessions,
-                        session_limit,
-                        seq![holder],
-                    );
-                }
+                    seq![held],
+                );
             }
         }
     }
 }
 
 pub proof fn free_capacity_statements_determine_spec(
-    operation: OperationOutputs,
+    operation: OperationFiles,
     running_sessions: u32,
     session_limit: u32,
-    holders: Seq<OperationOutputs>,
+    holders: Seq<OperationFiles>,
     out: bool,
 )
     requires
         nothing_starts_at_or_above_the_session_limit(operation, running_sessions, session_limit, holders, out),
-        nothing_starts_on_files_that_another_operation_holds(
+        nothing_starts_that_conflicts_with_another_holder(
             operation,
             running_sessions,
             session_limit,
             holders,
             out,
         ),
-        operation_waits_only_for_the_session_limit_or_another_holder(
+        operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
             operation,
             running_sessions,
             session_limit,
@@ -441,9 +471,9 @@ pub proof fn free_capacity_statements_determine_spec(
         out == spec_free_capacity(operation, running_sessions, session_limit, holders),
 {
     if out {
-        output_true_means_no_other_holder_overlaps(operation, running_sessions, session_limit, holders);
+        output_true_means_no_other_holder_conflicts(operation, running_sessions, session_limit, holders);
     } else {
-        output_false_means_limit_reached_or_other_holder_overlaps(
+        output_false_means_limit_reached_or_other_holder_conflicts(
             operation,
             running_sessions,
             session_limit,
@@ -466,10 +496,10 @@ pub proof fn statements_determine_spec(
     first: Seq<AllowedOutput>,
     second: Seq<AllowedOutput>,
     outputs_overlap: bool,
-    operation: OperationOutputs,
+    operation: OperationFiles,
     running_sessions: u32,
     session_limit: u32,
-    holders: Seq<OperationOutputs>,
+    holders: Seq<OperationFiles>,
     free_capacity: bool,
 )
     requires
@@ -487,14 +517,14 @@ pub proof fn statements_determine_spec(
             holders,
             free_capacity,
         ),
-        nothing_starts_on_files_that_another_operation_holds(
+        nothing_starts_that_conflicts_with_another_holder(
             operation,
             running_sessions,
             session_limit,
             holders,
             free_capacity,
         ),
-        operation_waits_only_for_the_session_limit_or_another_holder(
+        operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
             operation,
             running_sessions,
             session_limit,

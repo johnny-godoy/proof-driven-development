@@ -47,17 +47,18 @@ impl View for ExecOperationStatus {
     }
 }
 
-/// An operation and the files that it may write. See `OperationOutputs`.
-pub struct ExecOperationOutputs {
+/// An operation, the files that it reads and the files that it may write. See `OperationFiles`.
+pub struct ExecOperationFiles {
     pub name: Vec<u8>,
+    pub inputs: Vec<ExecAllowedOutput>,
     pub outputs: Vec<ExecAllowedOutput>,
 }
 
-impl View for ExecOperationOutputs {
-    type V = OperationOutputs;
+impl View for ExecOperationFiles {
+    type V = OperationFiles;
 
-    open spec fn view(&self) -> OperationOutputs {
-        OperationOutputs { name: self.name@, outputs: view_each(self.outputs@) }
+    open spec fn view(&self) -> OperationFiles {
+        OperationFiles { name: self.name@, inputs: view_each(self.inputs@), outputs: view_each(self.outputs@) }
     }
 }
 
@@ -355,21 +356,32 @@ pub fn outputs_overlap(first: &Vec<ExecAllowedOutput>, second: &Vec<ExecAllowedO
 // Check 4: there is free capacity
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The fact "Free capacity": fewer sessions run than the limit, and no other holder has an entry that overlaps.
+/// One of these operations may write a path that the other one may write or reads. The driver also uses it to say what
+/// an operation waits for.
+pub fn operations_conflict(first: &ExecOperationFiles, second: &ExecOperationFiles) -> (r: bool)
+    ensures
+        r == crate::ready::spec::operations_conflict(first@, second@),
+{
+    outputs_overlap(&first.outputs, &second.outputs)
+        || outputs_overlap(&first.inputs, &second.outputs)
+        || outputs_overlap(&first.outputs, &second.inputs)
+}
+
+/// The fact "Free capacity": fewer sessions run than the limit, and no other holder conflicts with the operation.
 pub fn free_capacity(
-    operation: &ExecOperationOutputs,
+    operation: &ExecOperationFiles,
     running_sessions: u32,
     session_limit: u32,
-    holders: &Vec<ExecOperationOutputs>,
+    holders: &Vec<ExecOperationFiles>,
 ) -> (r: bool)
     ensures
         nothing_starts_at_or_above_the_session_limit(
             operation@, running_sessions, session_limit, view_each(holders@), r,
         ),
-        nothing_starts_on_files_that_another_operation_holds(
+        nothing_starts_that_conflicts_with_another_holder(
             operation@, running_sessions, session_limit, view_each(holders@), r,
         ),
-        operation_waits_only_for_the_session_limit_or_another_holder(
+        operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
             operation@, running_sessions, session_limit, view_each(holders@), r,
         ),
 {
@@ -380,21 +392,20 @@ pub fn free_capacity(
         invariant
             all == view_each(holders@),
             i <= holders.len(),
-            free == no_other_holder_overlaps(operation@, all.take(i as int)),
+            free == no_other_holder_conflicts(operation@, all.take(i as int)),
         decreases holders.len() - i,
     {
         proof {
             lemma_take_one_more(all, i as int);
         }
         let holder = &holders[i];
-        free = free
-            && (same_name(&holder.name, &operation.name) || !outputs_overlap(&operation.outputs, &holder.outputs));
+        free = free && (same_name(&holder.name, &operation.name) || !operations_conflict(operation, holder));
         i += 1;
     }
     proof {
         assert(all.take(i as int) =~= all);
-        lemma_nothing_starts_on_files_that_another_operation_holds(operation@, running_sessions, session_limit, all);
-        lemma_operation_waits_only_for_the_session_limit_or_another_holder(
+        lemma_nothing_starts_that_conflicts_with_another_holder(operation@, running_sessions, session_limit, all);
+        lemma_operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
             operation@, running_sessions, session_limit, all,
         );
     }
@@ -641,54 +652,93 @@ proof fn lemma_outputs_overlap_when_one_entry_starts_another(
     }
 }
 
-/// The rule of the spec meets the statement `nothing_starts_on_files_that_another_operation_holds`.
-proof fn lemma_nothing_starts_on_files_that_another_operation_holds(
-    operation: OperationOutputs,
+/// The rule of the spec meets the statement `nothing_starts_that_conflicts_with_another_holder`.
+proof fn lemma_nothing_starts_that_conflicts_with_another_holder(
+    operation: OperationFiles,
     running_sessions: u32,
     session_limit: u32,
-    holders: Seq<OperationOutputs>,
+    holders: Seq<OperationFiles>,
 )
     ensures
-        nothing_starts_on_files_that_another_operation_holds(
+        nothing_starts_that_conflicts_with_another_holder(
             operation,
             running_sessions,
             session_limit,
             holders,
             spec_free_capacity(operation, running_sessions, session_limit, holders),
         ),
-    decreases holders.len(), if holders.len() > 0 { operation.outputs.len() + holders.last().outputs.len() } else { 0 },
+    decreases
+        holders.len(),
+        if holders.len() > 0 { operation.inputs.len() + holders.last().inputs.len() } else { 0 },
+        if holders.len() > 0 { operation.outputs.len() + holders.last().outputs.len() } else { 0 },
 {
     reveal_with_fuel(spec_outputs_overlap, 3);
-    reveal_with_fuel(no_other_holder_overlaps, 3);
+    reveal_with_fuel(no_other_holder_conflicts, 3);
     if holders.len() > 0 && spec_free_capacity(operation, running_sessions, session_limit, holders) {
         let holder = holders.last();
-        lemma_nothing_starts_on_files_that_another_operation_holds(
+        lemma_nothing_starts_that_conflicts_with_another_holder(
             operation,
             running_sessions,
             session_limit,
             holders.drop_last(),
         );
-        if holder.name != operation.name && operation.outputs.len() > 0 && holder.outputs.len() > 0 {
+        if holder.name == operation.name {
+        } else if operation.inputs.len() > 0 || holder.inputs.len() > 0 {
+            let writes = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.outputs };
+            let reads = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.inputs };
+            let holder_writes = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.outputs };
+            let holder_reads = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.inputs };
+            assert(seq![holder_writes].drop_last() =~= seq![]);
+            assert(seq![holder_reads].drop_last() =~= seq![]);
+            lemma_nothing_overlaps_with_no_entries(operation.outputs);
+            lemma_nothing_overlaps_with_no_entries(operation.inputs);
+            assert(spec_free_capacity(writes, running_sessions, session_limit, seq![holder_writes]));
+            lemma_nothing_starts_that_conflicts_with_another_holder(
+                writes,
+                running_sessions,
+                session_limit,
+                seq![holder_writes],
+            );
+            assert(spec_free_capacity(reads, running_sessions, session_limit, seq![holder_writes]));
+            lemma_nothing_starts_that_conflicts_with_another_holder(
+                reads,
+                running_sessions,
+                session_limit,
+                seq![holder_writes],
+            );
+            assert(spec_free_capacity(writes, running_sessions, session_limit, seq![holder_reads]));
+            lemma_nothing_starts_that_conflicts_with_another_holder(
+                writes,
+                running_sessions,
+                session_limit,
+                seq![holder_reads],
+            );
+        } else if operation.outputs.len() > 0 && holder.outputs.len() > 0 {
             let entry = operation.outputs.last();
+            let one = OperationFiles { name: operation.name, inputs: seq![], outputs: seq![entry] };
+            let fewer = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.outputs.drop_last() };
+            let shorter = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.outputs.drop_last() };
             let a = parts_of(entry);
             let b = parts_of(holder.outputs.last());
             assert(a.subrange(0, a.len() as int) =~= a);
             assert(b.subrange(0, b.len() as int) =~= b);
-            assert(!entries_overlap(entry, holder.outputs.last()));
-            let one = OperationOutputs { name: operation.name, outputs: seq![entry] };
-            let fewer = OperationOutputs { name: operation.name, outputs: operation.outputs.drop_last() };
-            let shorter = OperationOutputs { name: holder.name, outputs: holder.outputs.drop_last() };
+            assert(operation.inputs =~= seq![]);
+            assert(holder.inputs =~= seq![]);
             assert(one.outputs.drop_last() =~= seq![]);
             assert(seq![shorter].drop_last() =~= seq![]);
             assert(seq![holder].drop_last() =~= seq![]);
+            lemma_nothing_overlaps_with_no_entries(operation.outputs);
+            lemma_nothing_overlaps_with_no_entries(fewer.outputs);
+            lemma_nothing_overlaps_with_no_entries(one.outputs);
+            assert(!entries_overlap(entry, holder.outputs.last()));
             assert(!spec_outputs_overlap(one.outputs, shorter.outputs));
-            lemma_nothing_starts_on_files_that_another_operation_holds(
+            lemma_nothing_starts_that_conflicts_with_another_holder(
                 one,
                 running_sessions,
                 session_limit,
                 seq![shorter],
             );
-            lemma_nothing_starts_on_files_that_another_operation_holds(
+            lemma_nothing_starts_that_conflicts_with_another_holder(
                 fewer,
                 running_sessions,
                 session_limit,
@@ -698,81 +748,119 @@ proof fn lemma_nothing_starts_on_files_that_another_operation_holds(
     }
 }
 
-/// The rule of the spec meets the statement `operation_waits_only_for_the_session_limit_or_another_holder`.
-proof fn lemma_operation_waits_only_for_the_session_limit_or_another_holder(
-    operation: OperationOutputs,
+/// The rule of the spec meets the statement `operation_waits_only_for_the_session_limit_or_a_conflicting_holder`.
+proof fn lemma_operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
+    operation: OperationFiles,
     running_sessions: u32,
     session_limit: u32,
-    holders: Seq<OperationOutputs>,
+    holders: Seq<OperationFiles>,
 )
     ensures
-        operation_waits_only_for_the_session_limit_or_another_holder(
+        operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
             operation,
             running_sessions,
             session_limit,
             holders,
             spec_free_capacity(operation, running_sessions, session_limit, holders),
         ),
-    decreases holders.len(), if holders.len() > 0 { operation.outputs.len() + holders.last().outputs.len() } else { 0 },
+    decreases
+        holders.len(),
+        if holders.len() > 0 { operation.inputs.len() + holders.last().inputs.len() } else { 0 },
+        if holders.len() > 0 { operation.outputs.len() + holders.last().outputs.len() } else { 0 },
 {
     reveal_with_fuel(spec_outputs_overlap, 3);
-    reveal_with_fuel(no_other_holder_overlaps, 3);
+    reveal_with_fuel(no_other_holder_conflicts, 3);
     if running_sessions < session_limit && !spec_free_capacity(operation, running_sessions, session_limit, holders) {
         let holder = holders.last();
         if !spec_free_capacity(operation, running_sessions, session_limit, holders.drop_last()) {
-            lemma_operation_waits_only_for_the_session_limit_or_another_holder(
+            lemma_operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
                 operation,
                 running_sessions,
                 session_limit,
                 holders.drop_last(),
             );
+        } else if operation.inputs.len() > 0 || holder.inputs.len() > 0 {
+            let writes = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.outputs };
+            let reads = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.inputs };
+            let holder_writes = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.outputs };
+            let holder_reads = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.inputs };
+            assert(seq![holder_writes].drop_last() =~= seq![]);
+            assert(seq![holder_reads].drop_last() =~= seq![]);
+            lemma_nothing_overlaps_with_no_entries(operation.outputs);
+            lemma_nothing_overlaps_with_no_entries(operation.inputs);
+            if spec_outputs_overlap(operation.outputs, holder.outputs) {
+                lemma_operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
+                    writes,
+                    running_sessions,
+                    session_limit,
+                    seq![holder_writes],
+                );
+            } else if spec_outputs_overlap(operation.inputs, holder.outputs) {
+                lemma_operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
+                    reads,
+                    running_sessions,
+                    session_limit,
+                    seq![holder_writes],
+                );
+            } else {
+                assert(spec_outputs_overlap(operation.outputs, holder.inputs));
+                lemma_operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
+                    writes,
+                    running_sessions,
+                    session_limit,
+                    seq![holder_reads],
+                );
+            }
         } else {
+            lemma_nothing_overlaps_with_no_entries(operation.outputs);
+            assert(operation.inputs =~= seq![]);
+            assert(holder.inputs =~= seq![]);
+            assert(holder.outputs.len() == 0 ==> holder.outputs =~= seq![]);
             assert(spec_outputs_overlap(operation.outputs, holder.outputs));
             let entry = operation.outputs.last();
-            let one = OperationOutputs { name: operation.name, outputs: seq![entry] };
-            let fewer = OperationOutputs { name: operation.name, outputs: operation.outputs.drop_last() };
+            let one = OperationFiles { name: operation.name, inputs: seq![], outputs: seq![entry] };
+            let fewer = OperationFiles { name: operation.name, inputs: seq![], outputs: operation.outputs.drop_last() };
+            let shorter = OperationFiles { name: holder.name, inputs: seq![], outputs: holder.outputs.drop_last() };
+            let a = parts_of(entry);
+            let b = parts_of(holder.outputs.last());
+            assert(a.subrange(0, a.len() as int) =~= a);
+            assert(b.subrange(0, b.len() as int) =~= b);
+            assert(operation.inputs =~= seq![]);
+            assert(holder.inputs =~= seq![]);
             assert(one.outputs.drop_last() =~= seq![]);
+            assert(seq![shorter].drop_last() =~= seq![]);
             assert(seq![holder].drop_last() =~= seq![]);
-            if holder.outputs.len() == 0 {
-                lemma_empty_list_overlaps_with_nothing(operation.outputs, holder.outputs);
-            } else if spec_outputs_overlap(fewer.outputs, holder.outputs) {
-                lemma_operation_waits_only_for_the_session_limit_or_another_holder(
+            lemma_nothing_overlaps_with_no_entries(operation.outputs);
+            lemma_nothing_overlaps_with_no_entries(fewer.outputs);
+            lemma_nothing_overlaps_with_no_entries(one.outputs);
+            if spec_outputs_overlap(fewer.outputs, holder.outputs) {
+                lemma_operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
                     fewer,
                     running_sessions,
                     session_limit,
                     seq![holder],
                 );
-            } else {
-                let a = parts_of(entry);
-                let b = parts_of(holder.outputs.last());
-                assert(a.subrange(0, a.len() as int) =~= a);
-                assert(b.subrange(0, b.len() as int) =~= b);
-                if !entries_overlap(entry, holder.outputs.last()) {
-                    let shorter = OperationOutputs { name: holder.name, outputs: holder.outputs.drop_last() };
-                    assert(seq![shorter].drop_last() =~= seq![]);
-                    assert(spec_outputs_overlap(one.outputs, shorter.outputs));
-                    lemma_operation_waits_only_for_the_session_limit_or_another_holder(
-                        one,
-                        running_sessions,
-                        session_limit,
-                        seq![shorter],
-                    );
-                }
+            } else if !entries_overlap(entry, holder.outputs.last()) {
+                assert(spec_outputs_overlap(one.outputs, shorter.outputs));
+                lemma_operation_waits_only_for_the_session_limit_or_a_conflicting_holder(
+                    one,
+                    running_sessions,
+                    session_limit,
+                    seq![shorter],
+                );
             }
         }
     }
 }
 
-/// Entries never overlap with a list that is empty.
-proof fn lemma_empty_list_overlaps_with_nothing(first: Seq<AllowedOutput>, second: Seq<AllowedOutput>)
-    requires
-        second.len() == 0,
+/// No list overlaps with a list that has no entries.
+proof fn lemma_nothing_overlaps_with_no_entries(list: Seq<AllowedOutput>)
     ensures
-        !spec_outputs_overlap(first, second),
-    decreases first.len(),
+        !spec_outputs_overlap(list, seq![]),
+    decreases list.len(),
 {
-    if first.len() > 0 {
-        lemma_empty_list_overlaps_with_nothing(first.drop_last(), second);
+    if list.len() > 0 {
+        lemma_nothing_overlaps_with_no_entries(list.drop_last());
     }
 }
 

@@ -2,7 +2,7 @@
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0011-several-operations-at-once.md, "What is proved": ""Free capacity" is true exactly when fewer sessions run than the limit, and no operation that holds files can write a file that this one can write"
-// pdd-claim: Two lists of outputs overlap only if the path of an entry in one list equals or is the start, in whole parts, of the path of an entry in the other list (depends on the open choices: names are compared as bytes, and an operation with no outputs overlaps with nothing).
+// pdd-claim: Two lists of outputs overlap only if the path of an entry in one list equals or is the start, in whole parts, of the path of an entry in the other list (decision 0010: names that differ only in upper and lower case are different files).
 use vstd::prelude::*;
 use crate::facts::spec::*;
 use crate::ready::spec::*;

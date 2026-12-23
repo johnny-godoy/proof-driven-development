@@ -2,7 +2,7 @@
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0011-several-operations-at-once.md, "What is proved": ""All predecessors Done" is true exactly when each predecessor is Done and its commit is in the base branch"
-// pdd-claim: The predecessors count as not done only if one of the named predecessors has no status, or has a status that is not Done or whose commit is not in the base branch (depends on the open choice: only the predecessors that the operation names count, not the predecessors of those).
+// pdd-claim: The predecessors count as not done only if one of the named predecessors has no status, or has a status that is not Done or whose commit is not in the base branch (decision 0010: a predecessor whose state is unclear counts as not finished).
 use vstd::prelude::*;
 use crate::ready::spec::*;
 
