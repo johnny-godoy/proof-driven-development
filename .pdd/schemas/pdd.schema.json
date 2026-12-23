@@ -18,6 +18,37 @@
         }
       }
     },
+    "humans": {
+      "description": "The people whom the driver asks. Only the owner so far.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "owner": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["time_zone"],
+          "properties": {
+            "time_zone": {
+              "description": "A name of the IANA time zone database. A due date counts in the owner's days. Example: America/Santiago.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_deferral_days": {
+          "description": "The longest time, in days, that a review finding may be deferred.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      }
+    },
     "worker": {
       "description": "How the driver starts a worker session (proposal 0009, step 2).",
       "type": "object",

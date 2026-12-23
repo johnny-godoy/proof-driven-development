@@ -25,6 +25,7 @@
 //! the hashed input.
 
 use crate::config::GateFile;
+use crate::git::{git, git_bytes};
 use crate::start::exec_gate;
 use crate::worker::kill_session;
 use pdd_core::gate_plan::plan::{plan, verdict, ExecGate, ExecGateRun};
@@ -162,7 +163,7 @@ pub fn run_gate(gate: &GateFile, dir: &Path, base: Option<(&str, &Path)>, timeou
 pub struct TempDir(PathBuf);
 
 impl TempDir {
-    fn new(what: &str) -> io::Result<TempDir> {
+    pub(crate) fn new(what: &str) -> io::Result<TempDir> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -188,20 +189,27 @@ impl Drop for TempDir {
 pub fn checkout(repo: &Path, commit: &str) -> Result<TempDir, String> {
     let index = TempDir::new("index").map_err(|e| e.to_string())?;
     let dir = TempDir::new("base").map_err(|e| e.to_string())?;
-    let git = |args: &[&str]| -> Result<(), String> {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
+    let run = |args: &[&str]| -> Result<(), String> {
+        let out = git(repo)
             .args(args)
             .env("GIT_INDEX_FILE", index.path().join("index"))
-            .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("git: {e}"))?;
         if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
     };
-    git(&["read-tree", commit])?;
-    git(&["checkout-index", "--all", &format!("--prefix={}/", dir.path().display())])?;
+    run(&["read-tree", commit])?;
+    run(&["checkout-index", "--all", &format!("--prefix={}/", dir.path().display())])?;
+    Ok(dir)
+}
+
+/// A clone of `repo` at `commit`, in a new directory outside the repository. A gate may need git, and a clone has its own
+/// index, refs and configuration, so nothing that a session hid in its worktree is in it: no ignored file, no change
+/// that `git update-index --assume-unchanged` keeps out of the commit, and no replacement ref.
+pub fn clone_at(repo: &Path, commit: &str) -> Result<TempDir, String> {
+    let dir = TempDir::new("candidate").map_err(|e| e.to_string())?;
+    let target = dir.path().display().to_string();
+    git_bytes(repo, &["clone", "-q", "--shared", "--no-checkout", "--template=", ".", &target])?;
+    git_bytes(dir.path(), &["checkout", "-q", "--detach", commit])?;
     Ok(dir)
 }
 
@@ -423,7 +431,7 @@ pub fn control_results(
 
 /// Where the runner finds its inputs.
 pub struct Places<'a> {
-    /// The directory the gates run in: the candidate, for example the operation's worktree.
+    /// The directory the gates run in: the candidate, for example a clone of the commit that a session made.
     pub candidate: &'a Path,
     /// The repository and the base commit. The controls and `{base}` come from clean checkouts of this commit.
     pub repo: &'a Path,
@@ -507,6 +515,8 @@ pub fn run_kind(gates: &[GateFile], kind: &str, places: &Places) -> Result<KindR
         runs.push(ExecGateRun { name: step.name.clone(), result, control_results });
         outputs.push(output);
     }
+    // The gates ran code of the candidate, which could write the record: put back what the controls really gave.
+    record.save(places.record).map_err(RunError::Record)?;
     let v = verdict(&planned, &runs);
     Ok(KindRun { verdict: v, plan: planned, runs, outputs, controls_rerun })
 }

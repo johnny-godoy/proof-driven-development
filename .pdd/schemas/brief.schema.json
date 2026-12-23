@@ -36,7 +36,7 @@
     "task": { "description": "What the session must do, from the operation file.", "type": "string", "minLength": 1 },
     "inputs": { "description": "The repository paths that the session reads.", "type": "array", "items": { "type": "string" } },
     "outputs": {
-      "description": "The repository paths that the session may change. A path that ends in / is a directory.",
+      "description": "The repository paths that the session may change. A directory stands for every path inside it.",
       "type": "array",
       "minItems": 1,
       "items": { "type": "string", "minLength": 1 }
@@ -48,6 +48,12 @@
     },
     "result_schema": { "description": "The repository path of the result schema.", "type": "string", "minLength": 1 },
     "budget_seconds": { "description": "The time the session may take.", "type": "integer", "minimum": 0 },
+    "change": { "description": "For a reviewer: the path of the diff to review, relative to its checkout.", "type": "string", "minLength": 1 },
+    "decided": {
+      "description": "For a reviewer: each earlier finding that the owner decided, with the decision.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "answer": { "description": "After a block: the owner's answer.", "type": "string" },
     "failure_log": { "description": "For a retry: the failure log of the last attempt.", "type": "string" }
   }
