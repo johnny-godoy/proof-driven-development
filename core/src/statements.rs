@@ -148,6 +148,46 @@ pub use running_moves_to_gating_when_result_valid::*;
 pub mod unlisted_events_ignored_except_reopen_on_active_states;
 pub use unlisted_events_ignored_except_reopen_on_active_states::*;
 
+#[path = "../../statements/ready/accepted_plan_has_unique_names.rs"]
+pub mod accepted_plan_has_unique_names;
+pub use accepted_plan_has_unique_names::*;
+
+#[path = "../../statements/ready/accepted_plan_lists_each_predecessor_earlier.rs"]
+pub mod accepted_plan_lists_each_predecessor_earlier;
+pub use accepted_plan_lists_each_predecessor_earlier::*;
+
+#[path = "../../statements/ready/nothing_starts_at_or_above_the_session_limit.rs"]
+pub mod nothing_starts_at_or_above_the_session_limit;
+pub use nothing_starts_at_or_above_the_session_limit::*;
+
+#[path = "../../statements/ready/nothing_starts_on_files_that_another_operation_holds.rs"]
+pub mod nothing_starts_on_files_that_another_operation_holds;
+pub use nothing_starts_on_files_that_another_operation_holds::*;
+
+#[path = "../../statements/ready/operation_waits_only_for_the_session_limit_or_another_holder.rs"]
+pub mod operation_waits_only_for_the_session_limit_or_another_holder;
+pub use operation_waits_only_for_the_session_limit_or_another_holder::*;
+
+#[path = "../../statements/ready/outputs_overlap_only_if_one_entry_starts_another.rs"]
+pub mod outputs_overlap_only_if_one_entry_starts_another;
+pub use outputs_overlap_only_if_one_entry_starts_another::*;
+
+#[path = "../../statements/ready/outputs_overlap_when_one_entry_starts_another.rs"]
+pub mod outputs_overlap_when_one_entry_starts_another;
+pub use outputs_overlap_when_one_entry_starts_another::*;
+
+#[path = "../../statements/ready/predecessors_are_done_only_if_each_is_done_and_merged.rs"]
+pub mod predecessors_are_done_only_if_each_is_done_and_merged;
+pub use predecessors_are_done_only_if_each_is_done_and_merged::*;
+
+#[path = "../../statements/ready/predecessors_are_not_done_only_if_one_is_unfinished_or_unknown.rs"]
+pub mod predecessors_are_not_done_only_if_one_is_unfinished_or_unknown;
+pub use predecessors_are_not_done_only_if_one_is_unfinished_or_unknown::*;
+
+#[path = "../../statements/ready/refused_plan_repeats_name_or_lists_predecessor_not_earlier.rs"]
+pub mod refused_plan_repeats_name_or_lists_predecessor_not_earlier;
+pub use refused_plan_repeats_name_or_lists_predecessor_not_earlier::*;
+
 #[path = "../../statements/receipts/append_adds_exactly_one_entry.rs"]
 pub mod append_adds_exactly_one_entry;
 pub use append_adds_exactly_one_entry::*;
