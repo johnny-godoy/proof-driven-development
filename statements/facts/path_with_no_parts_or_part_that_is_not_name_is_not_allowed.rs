@@ -1,8 +1,9 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 18d658435e2213eb305140ec5e13c47b7b4ebb9e2d317bb03988375cb1d47f86
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: proposals/0010-driver-runs-a-real-operation.md, section 1: "A change outside `outputs` makes the result invalid, and the operation blocks"
-// pdd-claim: A path is not allowed when it has no parts, or when one of its parts is empty, is `.`, is `..` or holds a byte `/` (depends on the open choices: an empty path, and a path with such a part, is never allowed, even when it would resolve to an allowed place).
+// pdd-source: decisions/0009-review-answers-and-paths.md: "A path with .. or . or an empty part is never allowed"
+// pdd-claim: A path is not allowed when it has no parts, or when one of its parts is empty, is `.`, is `..` or holds a byte `/` (decision 0009: a path with an empty part, `.` or `..` is never allowed, even when it would resolve to an allowed place).
 use vstd::prelude::*;
 use crate::facts::spec::*;
 

@@ -1,8 +1,9 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 00ab8d985cce351de210df35e3c44260885431f4653450ffb80e7688c8ce6b93
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": "A changed path is allowed exactly when it is in `outputs` or below a directory of it"
-// pdd-claim: A path is allowed exactly when it has parts, all of them are names, and an output is that file, or is a directory with at least one part whose parts all start the path, with at least one more part after them (depends on the open choices: an empty path, and a path with an empty part, `.`, `..` or a part that holds `/`, is not allowed; the path of a directory itself is not allowed; no entry allows the whole repository, so `/`, `./` and a directory with no parts allow nothing).
+// pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": "A changed path is allowed exactly when it is in `outputs` or below a directory of it"; and decisions/0009-review-answers-and-paths.md: "A directory entry allows what is inside, not the directory path itself"
+// pdd-claim: A path is allowed exactly when it has parts, all of them are names, and an output is that file, or is a directory with at least one part whose parts all start the path, with at least one more part after them (decision 0009: a path with an empty part, `.` or `..` is never allowed; the path of a directory itself is not allowed; no entry allows the whole repository, so `/`, `./` and a directory with no parts allow nothing).
 use vstd::prelude::*;
 use crate::facts::spec::*;
 
