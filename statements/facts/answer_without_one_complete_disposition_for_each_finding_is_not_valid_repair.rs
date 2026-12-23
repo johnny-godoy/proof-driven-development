@@ -1,4 +1,5 @@
 // pdd-status: frozen
+// pdd-sha256: 8ce06d395afcb5107a029f5b289ea593496f12bc5fad9f7408663cbb3964db70
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": ""Repair valid" is true exactly when the answer names the open block and gives each of its findings exactly one complete disposition"

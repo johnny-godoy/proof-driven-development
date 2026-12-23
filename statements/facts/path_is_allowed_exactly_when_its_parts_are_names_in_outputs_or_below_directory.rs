@@ -1,4 +1,5 @@
 // pdd-status: frozen
+// pdd-sha256: 00ab8d985cce351de210df35e3c44260885431f4653450ffb80e7688c8ce6b93
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": "A changed path is allowed exactly when it is in `outputs` or below a directory of it"; and decisions/0009-review-answers-and-paths.md: "A directory entry allows what is inside, not the directory path itself"

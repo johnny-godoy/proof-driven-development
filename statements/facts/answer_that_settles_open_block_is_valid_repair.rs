@@ -1,4 +1,5 @@
 // pdd-status: frozen
+// pdd-sha256: 31e4694cfa4259275143978c846d91f423a5fb45fedb03fec26de9c38f35ea2d
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": ""Repair valid" is true exactly when the answer names the open block and gives each of its findings exactly one complete disposition"; and decisions/0009-review-answers-and-paths.md: "One decision for a repeated number settles every finding with that number."

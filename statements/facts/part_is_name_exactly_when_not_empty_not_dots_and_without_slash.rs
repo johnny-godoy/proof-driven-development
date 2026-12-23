@@ -1,4 +1,5 @@
 // pdd-status: frozen
+// pdd-sha256: 0229bc0818e4df0da7134af95e28e476bb97c6b51ab2e02993612df59778635f
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: decisions/0009-review-answers-and-paths.md: "A path with .. or . or an empty part is never allowed"

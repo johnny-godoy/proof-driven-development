@@ -1,4 +1,5 @@
 // pdd-status: frozen
+// pdd-sha256: e8eecb1df42cf49255fe2c3d625b9f9f2fe182423b190825d0b3319699d67b9a
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": ""Every finding has a disposition" is true exactly when the reviewer of the live phase gave a valid result with no findings"; and decisions/0009-review-answers-and-paths.md: "With no reviewer there are no findings, so the operation may become Done."
