@@ -143,3 +143,11 @@ Accepting this proposal approves these, and each lands in the pull request that 
 
 - 2026-12-23: Draft.
 - 2026-12-23: Accepted by the owner in chat ("accepted").
+- 2026-12-23: Unit 6 showed three places where the text above is too short. Questionnaire 0011 asks the owner about each,
+  and the decision record settles them:
+  - The driver sorts the plan, and the core checks only that each predecessor comes earlier. It is proved that this
+    refuses every cycle, and that every plan without a cycle has an order that is accepted.
+  - The fourth claim needs conditions: each operation is finished, Planned or Ready, and the limit is at least 1. Without
+    them it is false, for example when an operation is Blocked.
+  - An operation that started gives up its branch and its files when an operation before it is reopened. If it kept its
+    files, the two could wait for each other for ever.
