@@ -2,7 +2,7 @@
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": "A changed path is allowed exactly when it is in `outputs` or below a directory of it"
-// pdd-claim: A path is allowed exactly when it has parts, all of them are names, and an output is that file, or is a directory with at least one part whose parts all start the path, with at least one more part after them (depends on the open choices: an empty path, and a path with an empty part, `.`, `..` or a part that holds `/`, is not allowed; the path of a directory itself is not allowed; a directory with no parts allows nothing).
+// pdd-claim: A path is allowed exactly when it has parts, all of them are names, and an output is that file, or is a directory with at least one part whose parts all start the path, with at least one more part after them (depends on the open choices: an empty path, and a path with an empty part, `.`, `..` or a part that holds `/`, is not allowed; the path of a directory itself is not allowed; no entry allows the whole repository, so `/`, `./` and a directory with no parts allow nothing).
 use vstd::prelude::*;
 use crate::facts::spec::*;
 

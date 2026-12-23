@@ -9,7 +9,7 @@ use crate::facts::spec::*;
 verus! {
 
 // Several dispositions: each one alone. One disposition: drop each finding with another id, until one is left.
-pub open spec fn disposition_for_finding_not_once_in_block_is_not_valid_repair(block: OpenBlock, answer: Answer, today: u32, out: bool) -> bool
+pub open spec fn disposition_for_finding_not_once_in_block_is_not_valid_repair(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32, out: bool) -> bool
     decreases answer.dispositions.len(), block.findings.len(),
 {
     let findings = block.findings;
@@ -19,13 +19,13 @@ pub open spec fn disposition_for_finding_not_once_in_block_is_not_valid_repair(b
     if !out || dispositions.len() == 0 {
         true
     } else if dispositions.len() > 1 {
-        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today, out) && disposition_for_finding_not_once_in_block_is_not_valid_repair(block, Answer { phase: answer.phase, text: answer.text, dispositions: seq![last] }, today, out)
+        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today, max_deferral_days, out) && disposition_for_finding_not_once_in_block_is_not_valid_repair(block, Answer { phase: answer.phase, text: answer.text, dispositions: seq![last] }, today, max_deferral_days, out)
     } else if findings.len() == 0 {
         false
     } else if finding != last.finding {
-        disposition_for_finding_not_once_in_block_is_not_valid_repair(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today, out)
+        disposition_for_finding_not_once_in_block_is_not_valid_repair(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today, max_deferral_days, out)
     } else {
-        findings.len() == 1 || (findings[findings.len() - 2] != last.finding && disposition_for_finding_not_once_in_block_is_not_valid_repair(OpenBlock { phase: block.phase, findings: findings.drop_last().drop_last().push(finding) }, answer, today, out))
+        findings.len() == 1 || (findings[findings.len() - 2] != last.finding && disposition_for_finding_not_once_in_block_is_not_valid_repair(OpenBlock { phase: block.phase, findings: findings.drop_last().drop_last().push(finding) }, answer, today, max_deferral_days, out))
     }
 }
 
@@ -52,11 +52,11 @@ proof fn lemma_drop_finding(id: u32, findings: Seq<u32>)
     });
 }
 
-proof fn lemma_accepts(block: OpenBlock, answer: Answer, today: u32)
+proof fn lemma_accepts(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32)
     requires
         each_disposition_has_one_finding(answer.dispositions, block.findings),
     ensures
-        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, true),
+        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, max_deferral_days, true),
     decreases answer.dispositions.len(), block.findings.len(),
 {
     reveal_with_fuel(each_disposition_has_one_finding, 2);
@@ -66,25 +66,25 @@ proof fn lemma_accepts(block: OpenBlock, answer: Answer, today: u32)
     let last = dispositions.last();
     if dispositions.len() == 0 {
     } else if dispositions.len() > 1 {
-        lemma_accepts(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today);
-        lemma_accepts(block, Answer { phase: answer.phase, text: answer.text, dispositions: seq![last] }, today);
+        lemma_accepts(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today, max_deferral_days);
+        lemma_accepts(block, Answer { phase: answer.phase, text: answer.text, dispositions: seq![last] }, today, max_deferral_days);
     } else if findings.len() == 0 {
     } else if finding != last.finding {
-        lemma_accepts(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today);
+        lemma_accepts(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today, max_deferral_days);
     } else if findings.len() > 1 {
         lemma_drop_finding(last.finding, findings);
         let kept = findings.drop_last().drop_last().push(finding);
         assert(count_findings_with_id(last.finding, kept) >= 1);
-        lemma_accepts(OpenBlock { phase: block.phase, findings: kept }, answer, today);
+        lemma_accepts(OpenBlock { phase: block.phase, findings: kept }, answer, today, max_deferral_days);
     }
 }
 
-proof fn disposition_for_finding_not_once_in_block_is_not_valid_repair_holds(block: OpenBlock, answer: Answer, today: u32)
+proof fn disposition_for_finding_not_once_in_block_is_not_valid_repair_holds(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32)
     ensures
-        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, spec_repair_valid(block, answer, today)),
+        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, max_deferral_days, spec_repair_valid(block, answer, today, max_deferral_days)),
 {
-    if spec_repair_valid(block, answer, today) {
-        lemma_accepts(block, answer, today);
+    if spec_repair_valid(block, answer, today, max_deferral_days) {
+        lemma_accepts(block, answer, today, max_deferral_days);
     }
 }
 

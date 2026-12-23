@@ -9,19 +9,19 @@ verus! {
 // Every finding is disposed, the disposition is complete, the part is a name
 // ---------------------------------------------------------------------------------------------------------------------
 
-pub proof fn every_finding_disposed_statements_determine_spec(end: ReviewEnd, out: bool)
+pub proof fn every_finding_disposed_statements_determine_spec(end: ReviewEnd, live_phase: u32, out: bool)
     requires
-        every_finding_is_disposed_exactly_for_valid_review_without_findings(end, out),
+        every_finding_is_disposed_exactly_for_valid_review_of_live_phase_without_findings(end, live_phase, out),
     ensures
-        out == spec_every_finding_disposed(end),
+        out == spec_every_finding_disposed(end, live_phase),
 {
 }
 
-pub proof fn disposition_complete_statements_determine_spec(disposition: Disposition, today: u32, out: bool)
+pub proof fn disposition_complete_statements_determine_spec(disposition: Disposition, today: u32, max_deferral_days: u32, out: bool)
     requires
-        disposition_is_complete_exactly_with_its_required_content(disposition, today, out),
+        disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range(disposition, today, max_deferral_days, out),
     ensures
-        out == spec_disposition_complete(disposition, today),
+        out == spec_disposition_complete(disposition, today, max_deferral_days),
     decreases
             match disposition {
                 Disposition::Accepted => 0,
@@ -35,14 +35,16 @@ pub proof fn disposition_complete_statements_determine_spec(disposition: Disposi
             disposition_complete_statements_determine_spec(
                 Disposition::Rejected { clause: clause.drop_last() },
                 today,
+                max_deferral_days,
                 out,
             );
         },
-        Disposition::Deferred { reason, due_day } => if due_day >= today && reason.len() > 0 && !(reason.last()
-            > 0x20) {
+        Disposition::Deferred { reason, due_day } => if today <= due_day && due_day - today <= max_deferral_days
+            && reason.len() > 0 && !(reason.last() > 0x20) {
             disposition_complete_statements_determine_spec(
                 Disposition::Deferred { reason: reason.drop_last(), due_day },
                 today,
+                max_deferral_days,
                 out,
             );
         },
@@ -186,7 +188,7 @@ proof fn list_of_one_item_counts_that_item_once(x: u32, findings: Seq<u32>, disp
     reveal_with_fuel(count_dispositions_for, 2);
 }
 
-proof fn recursion_over_findings_equals_quantifier(findings: Seq<u32>, dispositions: Seq<FindingDisposition>, today: u32)
+proof fn recursion_over_findings_equals_quantifier(findings: Seq<u32>, dispositions: Seq<FindingDisposition>, today: u32, max_deferral_days: u32)
     ensures
         each_finding_has_one_disposition(findings, dispositions) <==> (forall|i: int|
             0 <= i < findings.len() ==> count_dispositions_for(#[trigger] findings[i], dispositions) == 1),
@@ -194,7 +196,7 @@ proof fn recursion_over_findings_equals_quantifier(findings: Seq<u32>, dispositi
 {
     if findings.len() > 0 {
         let rest = findings.drop_last();
-        recursion_over_findings_equals_quantifier(rest, dispositions, today);
+        recursion_over_findings_equals_quantifier(rest, dispositions, today, max_deferral_days);
         assert forall|i: int| 0 <= i < rest.len() implies rest[i] == findings[i] by {}
         if each_finding_has_one_disposition(findings, dispositions) {
             assert forall|i: int| 0 <= i < findings.len() implies count_dispositions_for(
@@ -209,17 +211,17 @@ proof fn recursion_over_findings_equals_quantifier(findings: Seq<u32>, dispositi
     }
 }
 
-proof fn recursion_over_dispositions_equals_quantifier(dispositions: Seq<FindingDisposition>, findings: Seq<u32>, today: u32)
+proof fn recursion_over_dispositions_equals_quantifier(dispositions: Seq<FindingDisposition>, findings: Seq<u32>, today: u32, max_deferral_days: u32)
     ensures
         each_disposition_has_one_finding(dispositions, findings) <==> (forall|j: int|
             0 <= j < dispositions.len() ==> count_findings_with_id((#[trigger] dispositions[j]).finding, findings) == 1),
-        each_disposition_is_complete(dispositions, today) <==> (forall|j: int|
-            0 <= j < dispositions.len() ==> spec_disposition_complete((#[trigger] dispositions[j]).disposition, today)),
+        each_disposition_is_complete(dispositions, today, max_deferral_days) <==> (forall|j: int|
+            0 <= j < dispositions.len() ==> spec_disposition_complete((#[trigger] dispositions[j]).disposition, today, max_deferral_days)),
     decreases dispositions.len(),
 {
     if dispositions.len() > 0 {
         let rest = dispositions.drop_last();
-        recursion_over_dispositions_equals_quantifier(rest, findings, today);
+        recursion_over_dispositions_equals_quantifier(rest, findings, today, max_deferral_days);
         assert forall|j: int| 0 <= j < rest.len() implies rest[j] == dispositions[j] by {}
         if each_disposition_has_one_finding(dispositions, findings) {
             assert forall|j: int| 0 <= j < dispositions.len() implies count_findings_with_id(
@@ -231,10 +233,11 @@ proof fn recursion_over_dispositions_equals_quantifier(dispositions: Seq<Finding
                 }
             }
         }
-        if each_disposition_is_complete(dispositions, today) {
+        if each_disposition_is_complete(dispositions, today, max_deferral_days) {
             assert forall|j: int| 0 <= j < dispositions.len() implies spec_disposition_complete(
                 (#[trigger] dispositions[j]).disposition,
                 today,
+                max_deferral_days,
             ) by {
                 if j < rest.len() {
                     assert(rest[j] == dispositions[j]);
@@ -244,9 +247,9 @@ proof fn recursion_over_dispositions_equals_quantifier(dispositions: Seq<Finding
     }
 }
 
-proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: OpenBlock, answer: Answer, today: u32)
+proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32)
     ensures
-        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, true) <==> {
+        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, max_deferral_days, true) <==> {
             &&& answer.phase == block.phase
             &&& has_text(answer.text)
             &&& block.findings.len() <= answer.dispositions.len() ==> forall|i: int|
@@ -264,6 +267,7 @@ proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: 
                     == (#[trigger] answer.dispositions[j]).finding ==> spec_disposition_complete(
                     answer.dispositions[j].disposition,
                     today,
+                    max_deferral_days,
                 )
         },
     decreases
@@ -283,7 +287,7 @@ proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: 
     let m = dispositions.len() as int;
     if answer.text.len() > 0 {
         if !(answer.text.last() > 0x20) {
-            settles_block_statement_accepts_true_exactly_when_lists_pair_up(OpenBlock { phase: block.phase, findings: seq![] }, Answer { phase: answer.phase, text: answer.text.drop_last(), dispositions: seq![] }, today);
+            settles_block_statement_accepts_true_exactly_when_lists_pair_up(OpenBlock { phase: block.phase, findings: seq![] }, Answer { phase: answer.phase, text: answer.text.drop_last(), dispositions: seq![] }, today, max_deferral_days);
         }
     }
     if n == 0 || m == 0 {
@@ -296,13 +300,13 @@ proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: 
             Disposition::Rejected { clause } => if clause.len() > 0 {
                 let less = seq![FindingDisposition { finding: last.finding, disposition: Disposition::Rejected { clause: clause.drop_last() } }];
                 list_of_one_item_counts_that_item_once(finding, findings, less);
-                settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today);
+                settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today, max_deferral_days);
                 assert(less[0].finding == last.finding);
             },
             Disposition::Deferred { reason, due_day } => if reason.len() > 0 {
                 let less = seq![FindingDisposition { finding: last.finding, disposition: Disposition::Deferred { reason: reason.drop_last(), due_day } }];
                 list_of_one_item_counts_that_item_once(finding, findings, less);
-                settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today);
+                settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today, max_deferral_days);
                 assert(less[0].finding == last.finding);
             },
         }
@@ -312,7 +316,7 @@ proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: 
             let kept = dispositions.drop_last();
             list_of_one_item_counts_that_item_once(finding, findings, kept);
             if kept.len() == 1 { list_of_one_item_counts_that_item_once(kept[0].finding, findings, kept); }
-            settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today);
+            settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today, max_deferral_days);
             assert(forall|j: int| 0 <= j < kept.len() ==> kept[j] == dispositions[j]);
         } else {
             let kept = dispositions.drop_last().drop_last().push(last);
@@ -320,7 +324,7 @@ proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: 
             disposition_in_list_is_counted(finding, kept, kept.len() - 1);
             list_of_one_item_counts_that_item_once(finding, findings, kept);
             if kept.len() == 1 { list_of_one_item_counts_that_item_once(kept[0].finding, findings, kept); }
-            settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today);
+            settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today, max_deferral_days);
             assert(forall|j: int| 0 <= j < m - 2 ==> kept[j] == dispositions[j]);
             assert(kept[m - 2] == dispositions[m - 1]);
         }
@@ -330,7 +334,7 @@ proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: 
             let kept = findings.drop_last();
             list_of_one_item_counts_that_item_once(last.finding, kept, dispositions);
             if kept.len() == 1 { list_of_one_item_counts_that_item_once(kept[0], kept, dispositions); }
-            settles_block_statement_accepts_true_exactly_when_lists_pair_up(OpenBlock { phase: block.phase, findings: kept }, answer, today);
+            settles_block_statement_accepts_true_exactly_when_lists_pair_up(OpenBlock { phase: block.phase, findings: kept }, answer, today, max_deferral_days);
             assert(forall|i: int| 0 <= i < kept.len() ==> kept[i] == findings[i]);
         } else {
             let kept = findings.drop_last().drop_last().push(finding);
@@ -338,7 +342,7 @@ proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: 
             finding_in_list_is_counted(last.finding, kept, kept.len() - 1);
             list_of_one_item_counts_that_item_once(last.finding, kept, dispositions);
             if kept.len() == 1 { list_of_one_item_counts_that_item_once(kept[0], kept, dispositions); }
-            settles_block_statement_accepts_true_exactly_when_lists_pair_up(OpenBlock { phase: block.phase, findings: kept }, answer, today);
+            settles_block_statement_accepts_true_exactly_when_lists_pair_up(OpenBlock { phase: block.phase, findings: kept }, answer, today, max_deferral_days);
             assert(forall|i: int| 0 <= i < n - 2 ==> kept[i] == findings[i]);
             assert(kept[n - 2] == findings[n - 1]);
         }
@@ -346,8 +350,8 @@ proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: 
         if n <= m {
             let rest = findings.drop_last();
             let one = seq![finding];
-            settles_block_statement_accepts_true_exactly_when_lists_pair_up(OpenBlock { phase: block.phase, findings: rest }, answer, today);
-            settles_block_statement_accepts_true_exactly_when_lists_pair_up(OpenBlock { phase: block.phase, findings: one }, answer, today);
+            settles_block_statement_accepts_true_exactly_when_lists_pair_up(OpenBlock { phase: block.phase, findings: rest }, answer, today, max_deferral_days);
+            settles_block_statement_accepts_true_exactly_when_lists_pair_up(OpenBlock { phase: block.phase, findings: one }, answer, today, max_deferral_days);
             assert(forall|i: int| 0 <= i < n - 1 ==> rest[i] == findings[i]);
             assert(one[0] == findings[n - 1]);
             assert forall|i: int| 0 <= i < n implies #[trigger] findings[i] == (if i < n - 1 { rest[i] } else { one[0] }) by {}
@@ -355,8 +359,8 @@ proof fn settles_block_statement_accepts_true_exactly_when_lists_pair_up(block: 
         if m <= n {
             let rest = dispositions.drop_last();
             let one = seq![last];
-            settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: rest }, today);
-            settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: one }, today);
+            settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: rest }, today, max_deferral_days);
+            settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, Answer { phase: answer.phase, text: answer.text, dispositions: one }, today, max_deferral_days);
             assert(forall|j: int| 0 <= j < m - 1 ==> rest[j] == dispositions[j]);
             assert(one[0] == dispositions[m - 1]);
             assert forall|j: int| 0 <= j < m implies #[trigger] dispositions[j] == (if j < m - 1 { rest[j] } else { one[0] }) by {}
@@ -384,19 +388,21 @@ proof fn settles_block_statement_with_equal_lengths_accepts_true_exactly_when_sp
     block: OpenBlock,
     answer: Answer,
     today: u32,
+    max_deferral_days: u32,
 )
     requires
         block.findings.len() == answer.dispositions.len(),
     ensures
-        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, true) == spec_repair_valid(block, answer, today),
+        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, max_deferral_days, true) == spec_repair_valid(block, answer, today, max_deferral_days),
 {
-    settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, answer, today);
-    recursion_over_findings_equals_quantifier(block.findings, answer.dispositions, today);
-    recursion_over_dispositions_equals_quantifier(answer.dispositions, block.findings, today);
-    if answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, true) {
+    settles_block_statement_accepts_true_exactly_when_lists_pair_up(block, answer, today, max_deferral_days);
+    recursion_over_findings_equals_quantifier(block.findings, answer.dispositions, today, max_deferral_days);
+    recursion_over_dispositions_equals_quantifier(answer.dispositions, block.findings, today, max_deferral_days);
+    if answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, max_deferral_days, true) {
         assert forall|j: int| 0 <= j < answer.dispositions.len() implies spec_disposition_complete(
             (#[trigger] answer.dispositions[j]).disposition,
             today,
+            max_deferral_days,
         ) by {
             let i = counted_finding_is_in_list(answer.dispositions[j].finding, block.findings);
         }
@@ -492,9 +498,10 @@ proof fn finding_once_in_block_statement_with_true_gives_one_finding_for_each_di
     block: OpenBlock,
     answer: Answer,
     today: u32,
+    max_deferral_days: u32,
 )
     requires
-        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, true),
+        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, max_deferral_days, true),
     ensures
         each_disposition_has_one_finding(answer.dispositions, block.findings),
     decreases answer.dispositions.len(), block.findings.len(),
@@ -507,17 +514,17 @@ proof fn finding_once_in_block_statement_with_true_gives_one_finding_for_each_di
     if dispositions.len() == 0 {
     } else if dispositions.len() > 1 {
         let one = seq![last];
-        finding_once_in_block_statement_with_true_gives_one_finding_for_each_disposition(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today);
-        finding_once_in_block_statement_with_true_gives_one_finding_for_each_disposition(block, Answer { phase: answer.phase, text: answer.text, dispositions: one }, today);
+        finding_once_in_block_statement_with_true_gives_one_finding_for_each_disposition(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today, max_deferral_days);
+        finding_once_in_block_statement_with_true_gives_one_finding_for_each_disposition(block, Answer { phase: answer.phase, text: answer.text, dispositions: one }, today, max_deferral_days);
         assert(one.last() == last);
     } else if finding != last.finding {
-        finding_once_in_block_statement_with_true_gives_one_finding_for_each_disposition(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today);
+        finding_once_in_block_statement_with_true_gives_one_finding_for_each_disposition(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today, max_deferral_days);
     } else if findings.len() == 1 {
         list_of_one_item_counts_that_item_once(last.finding, findings, dispositions);
     } else {
         let kept = findings.drop_last().drop_last().push(finding);
         dropping_last_finding_but_one_lowers_count_if_it_matches(last.finding, findings);
-        finding_once_in_block_statement_with_true_gives_one_finding_for_each_disposition(OpenBlock { phase: block.phase, findings: kept }, answer, today);
+        finding_once_in_block_statement_with_true_gives_one_finding_for_each_disposition(OpenBlock { phase: block.phase, findings: kept }, answer, today, max_deferral_days);
     }
 }
 
@@ -526,9 +533,10 @@ proof fn one_complete_disposition_statement_with_true_gives_one_disposition_for_
     block: OpenBlock,
     answer: Answer,
     today: u32,
+    max_deferral_days: u32,
 )
     requires
-        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, true),
+        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, max_deferral_days, true),
     ensures
         each_finding_has_one_disposition(block.findings, answer.dispositions),
     decreases block.findings.len(), answer.dispositions.len(),
@@ -541,39 +549,39 @@ proof fn one_complete_disposition_statement_with_true_gives_one_disposition_for_
     if findings.len() == 0 {
     } else if findings.len() > 1 {
         let one = seq![finding];
-        one_complete_disposition_statement_with_true_gives_one_disposition_for_each_finding(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today);
-        one_complete_disposition_statement_with_true_gives_one_disposition_for_each_finding(OpenBlock { phase: block.phase, findings: one }, answer, today);
+        one_complete_disposition_statement_with_true_gives_one_disposition_for_each_finding(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today, max_deferral_days);
+        one_complete_disposition_statement_with_true_gives_one_disposition_for_each_finding(OpenBlock { phase: block.phase, findings: one }, answer, today, max_deferral_days);
         assert(one.last() == finding);
     } else if last.finding != finding {
-        one_complete_disposition_statement_with_true_gives_one_disposition_for_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today);
+        one_complete_disposition_statement_with_true_gives_one_disposition_for_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today, max_deferral_days);
     } else if dispositions.len() == 1 {
         list_of_one_item_counts_that_item_once(finding, findings, dispositions);
     } else {
         let kept = dispositions.drop_last().drop_last().push(last);
         dropping_last_disposition_but_one_lowers_count_if_it_matches(finding, dispositions);
-        one_complete_disposition_statement_with_true_gives_one_disposition_for_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today);
+        one_complete_disposition_statement_with_true_gives_one_disposition_for_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today, max_deferral_days);
     }
 }
 
-pub proof fn repair_valid_statements_determine_spec(block: OpenBlock, answer: Answer, today: u32, out: bool)
+pub proof fn repair_valid_statements_determine_spec(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32, out: bool)
     requires
-        answer_to_another_phase_is_not_valid_repair(block, answer, today, out),
-        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, out),
-        answer_with_blank_text_is_not_valid_repair(block, answer, today, out),
-        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, out),
-        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, out),
+        answer_to_another_phase_is_not_valid_repair(block, answer, today, max_deferral_days, out),
+        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, max_deferral_days, out),
+        answer_with_blank_text_is_not_valid_repair(block, answer, today, max_deferral_days, out),
+        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, max_deferral_days, out),
+        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, max_deferral_days, out),
     ensures
-        out == spec_repair_valid(block, answer, today),
+        out == spec_repair_valid(block, answer, today, max_deferral_days),
 {
     if block.findings.len() == answer.dispositions.len() {
-        settles_block_statement_with_equal_lengths_accepts_true_exactly_when_spec_is_true(block, answer, today);
+        settles_block_statement_with_equal_lengths_accepts_true_exactly_when_spec_is_true(block, answer, today, max_deferral_days);
     } else {
-        if spec_repair_valid(block, answer, today) {
+        if spec_repair_valid(block, answer, today, max_deferral_days) {
             lists_that_match_one_to_one_have_equal_length(block.findings, answer.dispositions);
         }
         if out {
-            one_complete_disposition_statement_with_true_gives_one_disposition_for_each_finding(block, answer, today);
-            finding_once_in_block_statement_with_true_gives_one_finding_for_each_disposition(block, answer, today);
+            one_complete_disposition_statement_with_true_gives_one_disposition_for_each_finding(block, answer, today, max_deferral_days);
+            finding_once_in_block_statement_with_true_gives_one_finding_for_each_disposition(block, answer, today, max_deferral_days);
             lists_that_match_one_to_one_have_equal_length(block.findings, answer.dispositions);
         }
     }
@@ -585,10 +593,12 @@ pub proof fn repair_valid_statements_determine_spec(block: OpenBlock, answer: An
 
 pub proof fn statements_determine_spec(
     end: ReviewEnd,
+    live_phase: u32,
     disposition: Disposition,
     block: OpenBlock,
     answer: Answer,
     today: u32,
+    max_deferral_days: u32,
     part: Seq<u8>,
     path: Path,
     outputs: Seq<AllowedOutput>,
@@ -599,26 +609,26 @@ pub proof fn statements_determine_spec(
     path_allowed_out: bool,
 )
     requires
-        every_finding_is_disposed_exactly_for_valid_review_without_findings(end, every_finding_disposed_out),
-        disposition_is_complete_exactly_with_its_required_content(disposition, today, disposition_complete_out),
-        answer_to_another_phase_is_not_valid_repair(block, answer, today, repair_valid_out),
-        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, repair_valid_out),
-        answer_with_blank_text_is_not_valid_repair(block, answer, today, repair_valid_out),
-        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, repair_valid_out),
-        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, repair_valid_out),
+        every_finding_is_disposed_exactly_for_valid_review_of_live_phase_without_findings(end, live_phase, every_finding_disposed_out),
+        disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range(disposition, today, max_deferral_days, disposition_complete_out),
+        answer_to_another_phase_is_not_valid_repair(block, answer, today, max_deferral_days, repair_valid_out),
+        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, max_deferral_days, repair_valid_out),
+        answer_with_blank_text_is_not_valid_repair(block, answer, today, max_deferral_days, repair_valid_out),
+        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, max_deferral_days, repair_valid_out),
+        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, max_deferral_days, repair_valid_out),
         part_is_name_exactly_when_not_empty_not_dots_and_without_slash(part, part_is_name_out),
         path_is_allowed_exactly_when_its_parts_are_names_in_outputs_or_below_directory(path, outputs, path_allowed_out),
         path_with_no_parts_or_part_that_is_not_name_is_not_allowed(path, outputs, path_allowed_out),
     ensures
-        every_finding_disposed_out == spec_every_finding_disposed(end),
-        disposition_complete_out == spec_disposition_complete(disposition, today),
-        repair_valid_out == spec_repair_valid(block, answer, today),
+        every_finding_disposed_out == spec_every_finding_disposed(end, live_phase),
+        disposition_complete_out == spec_disposition_complete(disposition, today, max_deferral_days),
+        repair_valid_out == spec_repair_valid(block, answer, today, max_deferral_days),
         part_is_name_out == spec_part_is_name(part),
         path_allowed_out == spec_path_allowed(path, outputs),
 {
-    every_finding_disposed_statements_determine_spec(end, every_finding_disposed_out);
-    disposition_complete_statements_determine_spec(disposition, today, disposition_complete_out);
-    repair_valid_statements_determine_spec(block, answer, today, repair_valid_out);
+    every_finding_disposed_statements_determine_spec(end, live_phase, every_finding_disposed_out);
+    disposition_complete_statements_determine_spec(disposition, today, max_deferral_days, disposition_complete_out);
+    repair_valid_statements_determine_spec(block, answer, today, max_deferral_days, repair_valid_out);
     part_is_name_statements_determine_spec(part, part_is_name_out);
     path_allowed_statements_determine_spec(path, outputs, path_allowed_out);
 }

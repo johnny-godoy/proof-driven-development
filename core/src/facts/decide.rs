@@ -14,12 +14,12 @@ verus! {
 // Types
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// How the reviewer session of the live phase ended. See `ReviewEnd`.
+/// How the reviewer session of the operation ended. See `ReviewEnd`.
 pub enum ExecReviewEnd {
     NoReviewer,
     TimedOut,
     NoValidResult,
-    ValidResult { findings: Vec<u32> },
+    ValidResult { phase: u32, findings: Vec<u32> },
 }
 
 impl View for ExecReviewEnd {
@@ -30,7 +30,10 @@ impl View for ExecReviewEnd {
             ExecReviewEnd::NoReviewer => ReviewEnd::NoReviewer,
             ExecReviewEnd::TimedOut => ReviewEnd::TimedOut,
             ExecReviewEnd::NoValidResult => ReviewEnd::NoValidResult,
-            ExecReviewEnd::ValidResult { findings } => ReviewEnd::ValidResult { findings: findings@ },
+            ExecReviewEnd::ValidResult { phase, findings } => ReviewEnd::ValidResult {
+                phase: *phase,
+                findings: findings@,
+            },
         }
     }
 }
@@ -127,15 +130,15 @@ pub open spec fn view_each<T: View>(items: Seq<T>) -> Seq<T::V> {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// The fact "every review finding has a disposition".
-pub fn every_finding_disposed(end: &ExecReviewEnd) -> (r: bool)
+pub fn every_finding_disposed(end: &ExecReviewEnd, live_phase: u32) -> (r: bool)
     ensures
-        every_finding_is_disposed_exactly_for_valid_review_without_findings(end@, r),
+        every_finding_is_disposed_exactly_for_valid_review_of_live_phase_without_findings(end@, live_phase, r),
 {
     match end {
         ExecReviewEnd::NoReviewer => false,
         ExecReviewEnd::TimedOut => false,
         ExecReviewEnd::NoValidResult => false,
-        ExecReviewEnd::ValidResult { findings } => findings.len() == 0,
+        ExecReviewEnd::ValidResult { phase, findings } => *phase == live_phase && findings.len() == 0,
     }
 }
 
@@ -167,18 +170,21 @@ fn text_is_not_blank(text: &Vec<u8>) -> (r: bool)
 }
 
 /// The disposition has all the content that it needs.
-pub fn disposition_complete(disposition: &ExecDisposition, today: u32) -> (r: bool)
+pub fn disposition_complete(disposition: &ExecDisposition, today: u32, max_deferral_days: u32) -> (r: bool)
     ensures
-        disposition_is_complete_exactly_with_its_required_content(disposition@, today, r),
-        r == spec_disposition_complete(disposition@, today),
+        disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range(disposition@, today, max_deferral_days, r),
+        r == spec_disposition_complete(disposition@, today, max_deferral_days),
 {
     proof {
-        lemma_disposition_complete_meets_statement(disposition@, today);
+        lemma_disposition_complete_meets_statement(disposition@, today, max_deferral_days);
     }
     match disposition {
         ExecDisposition::Accepted => true,
         ExecDisposition::Rejected { clause } => text_is_not_blank(clause),
-        ExecDisposition::Deferred { reason, due_day } => text_is_not_blank(reason) && today <= *due_day,
+        ExecDisposition::Deferred { reason, due_day } => {
+            // The test `today <= *due_day` comes first, so the subtraction cannot overflow.
+            text_is_not_blank(reason) && today <= *due_day && *due_day - today <= max_deferral_days
+        },
     }
 }
 
@@ -262,11 +268,13 @@ fn dispositions_are_complete_for_one_finding(
     dispositions: &Vec<ExecFindingDisposition>,
     findings: &Vec<u32>,
     today: u32,
+    max_deferral_days: u32,
 ) -> (r: bool)
     ensures
         r == (each_disposition_has_one_finding(view_each(dispositions@), findings@) && each_disposition_is_complete(
             view_each(dispositions@),
             today,
+            max_deferral_days,
         )),
 {
     let ghost all = view_each(dispositions@);
@@ -279,6 +287,7 @@ fn dispositions_are_complete_for_one_finding(
             valid == (each_disposition_has_one_finding(all.take(i as int), findings@) && each_disposition_is_complete(
                 all.take(i as int),
                 today,
+                max_deferral_days,
             )),
         decreases dispositions.len() - i,
     {
@@ -286,7 +295,7 @@ fn dispositions_are_complete_for_one_finding(
             lemma_take_one_more(all, i as int);
         }
         let item = &dispositions[i];
-        valid = valid && count_findings(item.finding, findings) == 1 && disposition_complete(&item.disposition, today);
+        valid = valid && count_findings(item.finding, findings) == 1 && disposition_complete(&item.disposition, today, max_deferral_days);
         i += 1;
     }
     assert(all.take(i as int) =~= all);
@@ -294,20 +303,20 @@ fn dispositions_are_complete_for_one_finding(
 }
 
 /// The fact "repair valid": the answer settles the open block.
-pub fn repair_valid(block: &ExecOpenBlock, answer: &ExecAnswer, today: u32) -> (r: bool)
+pub fn repair_valid(block: &ExecOpenBlock, answer: &ExecAnswer, today: u32, max_deferral_days: u32) -> (r: bool)
     ensures
-        answer_to_another_phase_is_not_valid_repair(block@, answer@, today, r),
-        answer_with_blank_text_is_not_valid_repair(block@, answer@, today, r),
-        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block@, answer@, today, r),
-        disposition_for_finding_not_once_in_block_is_not_valid_repair(block@, answer@, today, r),
-        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block@, answer@, today, r),
+        answer_to_another_phase_is_not_valid_repair(block@, answer@, today, max_deferral_days, r),
+        answer_with_blank_text_is_not_valid_repair(block@, answer@, today, max_deferral_days, r),
+        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block@, answer@, today, max_deferral_days, r),
+        disposition_for_finding_not_once_in_block_is_not_valid_repair(block@, answer@, today, max_deferral_days, r),
+        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block@, answer@, today, max_deferral_days, r),
 {
     let valid = answer.phase == block.phase
         && text_is_not_blank(&answer.text)
         && findings_have_one_disposition(&block.findings, &answer.dispositions)
-        && dispositions_are_complete_for_one_finding(&answer.dispositions, &block.findings, today);
+        && dispositions_are_complete_for_one_finding(&answer.dispositions, &block.findings, today, max_deferral_days);
     proof {
-        lemma_repair_valid_meets_statements(block@, answer@, today);
+        lemma_repair_valid_meets_statements(block@, answer@, today, max_deferral_days);
     }
     valid
 }
@@ -505,12 +514,13 @@ proof fn lemma_take_one_more<T>(items: Seq<T>, i: int)
 // The proofs below show that the decision of the spec meets the statements. They are copies of the proofs in
 // `statements/facts/`, which are private to their files.
 
-proof fn lemma_disposition_complete_meets_statement(disposition: Disposition, today: u32)
+proof fn lemma_disposition_complete_meets_statement(disposition: Disposition, today: u32, max_deferral_days: u32)
     ensures
-        disposition_is_complete_exactly_with_its_required_content(
+        disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range(
             disposition,
             today,
-            spec_disposition_complete(disposition, today),
+            max_deferral_days,
+            spec_disposition_complete(disposition, today, max_deferral_days),
         ),
     decreases
             match disposition {
@@ -525,20 +535,22 @@ proof fn lemma_disposition_complete_meets_statement(disposition: Disposition, to
             lemma_disposition_complete_meets_statement(
                 Disposition::Rejected { clause: clause.drop_last() },
                 today,
+                max_deferral_days,
             );
         },
         Disposition::Deferred { reason, due_day } => if reason.len() > 0 {
             lemma_disposition_complete_meets_statement(
                 Disposition::Deferred { reason: reason.drop_last(), due_day },
                 today,
+                max_deferral_days,
             );
         },
     }
 }
 
-proof fn lemma_blank_text_is_refused(block: OpenBlock, answer: Answer, today: u32)
+proof fn lemma_blank_text_is_refused(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32)
     ensures
-        answer_with_blank_text_is_not_valid_repair(block, answer, today, spec_repair_valid(block, answer, today)),
+        answer_with_blank_text_is_not_valid_repair(block, answer, today, max_deferral_days, spec_repair_valid(block, answer, today, max_deferral_days)),
     decreases answer.text.len(),
 {
     if answer.text.len() > 0 {
@@ -546,6 +558,7 @@ proof fn lemma_blank_text_is_refused(block: OpenBlock, answer: Answer, today: u3
             block,
             Answer { phase: answer.phase, text: answer.text.drop_last(), dispositions: answer.dispositions },
             today,
+            max_deferral_days,
         );
     }
 }
@@ -631,7 +644,7 @@ proof fn lemma_count_in_list_of_one(x: u32, findings: Seq<u32>, dispositions: Se
     reveal_with_fuel(count_dispositions_for, 2);
 }
 
-proof fn lemma_findings_rule_by_index(findings: Seq<u32>, dispositions: Seq<FindingDisposition>, today: u32)
+proof fn lemma_findings_rule_by_index(findings: Seq<u32>, dispositions: Seq<FindingDisposition>, today: u32, max_deferral_days: u32)
     ensures
         each_finding_has_one_disposition(findings, dispositions) <==> (forall|i: int|
             0 <= i < findings.len() ==> count_dispositions_for(#[trigger] findings[i], dispositions) == 1),
@@ -639,7 +652,7 @@ proof fn lemma_findings_rule_by_index(findings: Seq<u32>, dispositions: Seq<Find
 {
     if findings.len() > 0 {
         let rest = findings.drop_last();
-        lemma_findings_rule_by_index(rest, dispositions, today);
+        lemma_findings_rule_by_index(rest, dispositions, today, max_deferral_days);
         assert forall|i: int| 0 <= i < rest.len() implies rest[i] == findings[i] by {}
         if each_finding_has_one_disposition(findings, dispositions) {
             assert forall|i: int| 0 <= i < findings.len() implies count_dispositions_for(
@@ -654,17 +667,17 @@ proof fn lemma_findings_rule_by_index(findings: Seq<u32>, dispositions: Seq<Find
     }
 }
 
-proof fn lemma_dispositions_rules_by_index(dispositions: Seq<FindingDisposition>, findings: Seq<u32>, today: u32)
+proof fn lemma_dispositions_rules_by_index(dispositions: Seq<FindingDisposition>, findings: Seq<u32>, today: u32, max_deferral_days: u32)
     ensures
         each_disposition_has_one_finding(dispositions, findings) <==> (forall|j: int|
             0 <= j < dispositions.len() ==> count_findings_with_id((#[trigger] dispositions[j]).finding, findings) == 1),
-        each_disposition_is_complete(dispositions, today) <==> (forall|j: int|
-            0 <= j < dispositions.len() ==> spec_disposition_complete((#[trigger] dispositions[j]).disposition, today)),
+        each_disposition_is_complete(dispositions, today, max_deferral_days) <==> (forall|j: int|
+            0 <= j < dispositions.len() ==> spec_disposition_complete((#[trigger] dispositions[j]).disposition, today, max_deferral_days)),
     decreases dispositions.len(),
 {
     if dispositions.len() > 0 {
         let rest = dispositions.drop_last();
-        lemma_dispositions_rules_by_index(rest, findings, today);
+        lemma_dispositions_rules_by_index(rest, findings, today, max_deferral_days);
         assert forall|j: int| 0 <= j < rest.len() implies rest[j] == dispositions[j] by {}
         if each_disposition_has_one_finding(dispositions, findings) {
             assert forall|j: int| 0 <= j < dispositions.len() implies count_findings_with_id(
@@ -676,10 +689,11 @@ proof fn lemma_dispositions_rules_by_index(dispositions: Seq<FindingDisposition>
                 }
             }
         }
-        if each_disposition_is_complete(dispositions, today) {
+        if each_disposition_is_complete(dispositions, today, max_deferral_days) {
             assert forall|j: int| 0 <= j < dispositions.len() implies spec_disposition_complete(
                 (#[trigger] dispositions[j]).disposition,
                 today,
+                max_deferral_days,
             ) by {
                 if j < rest.len() {
                     assert(rest[j] == dispositions[j]);
@@ -689,9 +703,9 @@ proof fn lemma_dispositions_rules_by_index(dispositions: Seq<FindingDisposition>
     }
 }
 
-proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u32)
+proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32)
     ensures
-        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, true) <==> {
+        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, max_deferral_days, true) <==> {
             &&& answer.phase == block.phase
             &&& has_text(answer.text)
             &&& block.findings.len() <= answer.dispositions.len() ==> forall|i: int|
@@ -709,6 +723,7 @@ proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u
                     == (#[trigger] answer.dispositions[j]).finding ==> spec_disposition_complete(
                     answer.dispositions[j].disposition,
                     today,
+                    max_deferral_days,
                 )
         },
     decreases
@@ -728,7 +743,7 @@ proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u
     let m = dispositions.len() as int;
     if answer.text.len() > 0 {
         if !(answer.text.last() > 0x20) {
-            lemma_settled_block_by_index(OpenBlock { phase: block.phase, findings: seq![] }, Answer { phase: answer.phase, text: answer.text.drop_last(), dispositions: seq![] }, today);
+            lemma_settled_block_by_index(OpenBlock { phase: block.phase, findings: seq![] }, Answer { phase: answer.phase, text: answer.text.drop_last(), dispositions: seq![] }, today, max_deferral_days);
         }
     }
     if n == 0 || m == 0 {
@@ -741,13 +756,13 @@ proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u
             Disposition::Rejected { clause } => if clause.len() > 0 {
                 let less = seq![FindingDisposition { finding: last.finding, disposition: Disposition::Rejected { clause: clause.drop_last() } }];
                 lemma_count_in_list_of_one(finding, findings, less);
-                lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today);
+                lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today, max_deferral_days);
                 assert(less[0].finding == last.finding);
             },
             Disposition::Deferred { reason, due_day } => if reason.len() > 0 {
                 let less = seq![FindingDisposition { finding: last.finding, disposition: Disposition::Deferred { reason: reason.drop_last(), due_day } }];
                 lemma_count_in_list_of_one(finding, findings, less);
-                lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today);
+                lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today, max_deferral_days);
                 assert(less[0].finding == last.finding);
             },
         }
@@ -757,7 +772,7 @@ proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u
             let kept = dispositions.drop_last();
             lemma_count_in_list_of_one(finding, findings, kept);
             if kept.len() == 1 { lemma_count_in_list_of_one(kept[0].finding, findings, kept); }
-            lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today);
+            lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today, max_deferral_days);
             assert(forall|j: int| 0 <= j < kept.len() ==> kept[j] == dispositions[j]);
         } else {
             let kept = dispositions.drop_last().drop_last().push(last);
@@ -765,7 +780,7 @@ proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u
             lemma_disposition_at_index_counts(finding, kept, kept.len() - 1);
             lemma_count_in_list_of_one(finding, findings, kept);
             if kept.len() == 1 { lemma_count_in_list_of_one(kept[0].finding, findings, kept); }
-            lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today);
+            lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today, max_deferral_days);
             assert(forall|j: int| 0 <= j < m - 2 ==> kept[j] == dispositions[j]);
             assert(kept[m - 2] == dispositions[m - 1]);
         }
@@ -775,7 +790,7 @@ proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u
             let kept = findings.drop_last();
             lemma_count_in_list_of_one(last.finding, kept, dispositions);
             if kept.len() == 1 { lemma_count_in_list_of_one(kept[0], kept, dispositions); }
-            lemma_settled_block_by_index(OpenBlock { phase: block.phase, findings: kept }, answer, today);
+            lemma_settled_block_by_index(OpenBlock { phase: block.phase, findings: kept }, answer, today, max_deferral_days);
             assert(forall|i: int| 0 <= i < kept.len() ==> kept[i] == findings[i]);
         } else {
             let kept = findings.drop_last().drop_last().push(finding);
@@ -783,7 +798,7 @@ proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u
             lemma_finding_at_index_counts(last.finding, kept, kept.len() - 1);
             lemma_count_in_list_of_one(last.finding, kept, dispositions);
             if kept.len() == 1 { lemma_count_in_list_of_one(kept[0], kept, dispositions); }
-            lemma_settled_block_by_index(OpenBlock { phase: block.phase, findings: kept }, answer, today);
+            lemma_settled_block_by_index(OpenBlock { phase: block.phase, findings: kept }, answer, today, max_deferral_days);
             assert(forall|i: int| 0 <= i < n - 2 ==> kept[i] == findings[i]);
             assert(kept[n - 2] == findings[n - 1]);
         }
@@ -791,8 +806,8 @@ proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u
         if n <= m {
             let rest = findings.drop_last();
             let one = seq![finding];
-            lemma_settled_block_by_index(OpenBlock { phase: block.phase, findings: rest }, answer, today);
-            lemma_settled_block_by_index(OpenBlock { phase: block.phase, findings: one }, answer, today);
+            lemma_settled_block_by_index(OpenBlock { phase: block.phase, findings: rest }, answer, today, max_deferral_days);
+            lemma_settled_block_by_index(OpenBlock { phase: block.phase, findings: one }, answer, today, max_deferral_days);
             assert(forall|i: int| 0 <= i < n - 1 ==> rest[i] == findings[i]);
             assert(one[0] == findings[n - 1]);
             assert forall|i: int| 0 <= i < n implies #[trigger] findings[i] == (if i < n - 1 { rest[i] } else { one[0] }) by {}
@@ -800,8 +815,8 @@ proof fn lemma_settled_block_by_index(block: OpenBlock, answer: Answer, today: u
         if m <= n {
             let rest = dispositions.drop_last();
             let one = seq![last];
-            lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: rest }, today);
-            lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: one }, today);
+            lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: rest }, today, max_deferral_days);
+            lemma_settled_block_by_index(block, Answer { phase: answer.phase, text: answer.text, dispositions: one }, today, max_deferral_days);
             assert(forall|j: int| 0 <= j < m - 1 ==> rest[j] == dispositions[j]);
             assert(one[0] == dispositions[m - 1]);
             assert forall|j: int| 0 <= j < m implies #[trigger] dispositions[j] == (if j < m - 1 { rest[j] } else { one[0] }) by {}
@@ -824,29 +839,30 @@ proof fn lemma_counted_finding_exists(id: u32, findings: Seq<u32>) -> (index: in
     }
 }
 
-proof fn lemma_equal_lengths_statement_is_met(block: OpenBlock, answer: Answer, today: u32)
+proof fn lemma_equal_lengths_statement_is_met(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32)
     ensures
-        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, spec_repair_valid(block, answer, today)),
+        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, max_deferral_days, spec_repair_valid(block, answer, today, max_deferral_days)),
 {
-    lemma_settled_block_by_index(block, answer, today);
-    lemma_findings_rule_by_index(block.findings, answer.dispositions, today);
-    lemma_dispositions_rules_by_index(answer.dispositions, block.findings, today);
-    if block.findings.len() == answer.dispositions.len() && answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, true) {
+    lemma_settled_block_by_index(block, answer, today, max_deferral_days);
+    lemma_findings_rule_by_index(block.findings, answer.dispositions, today, max_deferral_days);
+    lemma_dispositions_rules_by_index(answer.dispositions, block.findings, today, max_deferral_days);
+    if block.findings.len() == answer.dispositions.len() && answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, max_deferral_days, true) {
         assert forall|j: int| 0 <= j < answer.dispositions.len() implies spec_disposition_complete(
             (#[trigger] answer.dispositions[j]).disposition,
             today,
+            max_deferral_days,
         ) by {
             let i = lemma_counted_finding_exists(answer.dispositions[j].finding, block.findings);
         }
     }
 }
 
-proof fn lemma_valid_repair_disposes_each_finding(block: OpenBlock, answer: Answer, today: u32)
+proof fn lemma_valid_repair_disposes_each_finding(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32)
     requires
         each_finding_has_one_disposition(block.findings, answer.dispositions),
-        each_disposition_is_complete(answer.dispositions, today),
+        each_disposition_is_complete(answer.dispositions, today, max_deferral_days),
     ensures
-        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, true),
+        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, max_deferral_days, true),
     decreases block.findings.len(), answer.dispositions.len(), match answer.dispositions.last().disposition {
     Disposition::Accepted => 0,
     Disposition::Rejected { clause } => clause.len(),
@@ -861,39 +877,39 @@ proof fn lemma_valid_repair_disposes_each_finding(block: OpenBlock, answer: Answ
     let last = dispositions.last();
     if findings.len() == 0 {
     } else if findings.len() > 1 {
-        lemma_valid_repair_disposes_each_finding(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today);
-        lemma_valid_repair_disposes_each_finding(OpenBlock { phase: block.phase, findings: seq![finding] }, answer, today);
+        lemma_valid_repair_disposes_each_finding(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today, max_deferral_days);
+        lemma_valid_repair_disposes_each_finding(OpenBlock { phase: block.phase, findings: seq![finding] }, answer, today, max_deferral_days);
     } else if dispositions.len() == 0 {
     } else if last.finding != finding {
-        lemma_valid_repair_disposes_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today);
+        lemma_valid_repair_disposes_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today, max_deferral_days);
     } else if dispositions.len() > 1 {
         lemma_drop_last_disposition_but_one(finding, dispositions);
         let kept = dispositions.drop_last().drop_last().push(last);
         assert(kept.drop_last() =~= dispositions.drop_last().drop_last());
         assert(count_dispositions_for(finding, kept) >= 1);
-        lemma_valid_repair_disposes_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today);
+        lemma_valid_repair_disposes_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: kept }, today, max_deferral_days);
     } else {
         match last.disposition {
             Disposition::Accepted => {},
             Disposition::Rejected { clause } => if !(clause.last() > 0x20) {
                 let less = seq![FindingDisposition { finding: last.finding, disposition: Disposition::Rejected { clause: clause.drop_last() } }];
                 reveal_with_fuel(count_dispositions_for, 2);
-                lemma_valid_repair_disposes_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today);
+                lemma_valid_repair_disposes_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today, max_deferral_days);
             },
             Disposition::Deferred { reason, due_day } => if !(reason.last() > 0x20) {
                 let less = seq![FindingDisposition { finding: last.finding, disposition: Disposition::Deferred { reason: reason.drop_last(), due_day } }];
                 reveal_with_fuel(count_dispositions_for, 2);
-                lemma_valid_repair_disposes_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today);
+                lemma_valid_repair_disposes_each_finding(block, Answer { phase: answer.phase, text: answer.text, dispositions: less }, today, max_deferral_days);
             },
         }
     }
 }
 
-proof fn lemma_valid_repair_has_only_block_findings(block: OpenBlock, answer: Answer, today: u32)
+proof fn lemma_valid_repair_has_only_block_findings(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32)
     requires
         each_disposition_has_one_finding(answer.dispositions, block.findings),
     ensures
-        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, true),
+        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, max_deferral_days, true),
     decreases answer.dispositions.len(), block.findings.len(),
 {
     reveal_with_fuel(each_disposition_has_one_finding, 2);
@@ -903,33 +919,33 @@ proof fn lemma_valid_repair_has_only_block_findings(block: OpenBlock, answer: An
     let last = dispositions.last();
     if dispositions.len() == 0 {
     } else if dispositions.len() > 1 {
-        lemma_valid_repair_has_only_block_findings(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today);
-        lemma_valid_repair_has_only_block_findings(block, Answer { phase: answer.phase, text: answer.text, dispositions: seq![last] }, today);
+        lemma_valid_repair_has_only_block_findings(block, Answer { phase: answer.phase, text: answer.text, dispositions: dispositions.drop_last() }, today, max_deferral_days);
+        lemma_valid_repair_has_only_block_findings(block, Answer { phase: answer.phase, text: answer.text, dispositions: seq![last] }, today, max_deferral_days);
     } else if findings.len() == 0 {
     } else if finding != last.finding {
-        lemma_valid_repair_has_only_block_findings(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today);
+        lemma_valid_repair_has_only_block_findings(OpenBlock { phase: block.phase, findings: findings.drop_last() }, answer, today, max_deferral_days);
     } else if findings.len() > 1 {
         lemma_drop_last_finding_but_one(last.finding, findings);
         let kept = findings.drop_last().drop_last().push(finding);
         assert(count_findings_with_id(last.finding, kept) >= 1);
-        lemma_valid_repair_has_only_block_findings(OpenBlock { phase: block.phase, findings: kept }, answer, today);
+        lemma_valid_repair_has_only_block_findings(OpenBlock { phase: block.phase, findings: kept }, answer, today, max_deferral_days);
     }
 }
 
 /// The decision of the spec meets each statement about a valid repair.
-proof fn lemma_repair_valid_meets_statements(block: OpenBlock, answer: Answer, today: u32)
+proof fn lemma_repair_valid_meets_statements(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32)
     ensures
-        answer_to_another_phase_is_not_valid_repair(block, answer, today, spec_repair_valid(block, answer, today)),
-        answer_with_blank_text_is_not_valid_repair(block, answer, today, spec_repair_valid(block, answer, today)),
-        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, spec_repair_valid(block, answer, today)),
-        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, spec_repair_valid(block, answer, today)),
-        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, spec_repair_valid(block, answer, today)),
+        answer_to_another_phase_is_not_valid_repair(block, answer, today, max_deferral_days, spec_repair_valid(block, answer, today, max_deferral_days)),
+        answer_with_blank_text_is_not_valid_repair(block, answer, today, max_deferral_days, spec_repair_valid(block, answer, today, max_deferral_days)),
+        answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, max_deferral_days, spec_repair_valid(block, answer, today, max_deferral_days)),
+        disposition_for_finding_not_once_in_block_is_not_valid_repair(block, answer, today, max_deferral_days, spec_repair_valid(block, answer, today, max_deferral_days)),
+        answer_with_as_many_dispositions_as_findings_is_valid_exactly_when_it_settles_block(block, answer, today, max_deferral_days, spec_repair_valid(block, answer, today, max_deferral_days)),
 {
-    lemma_blank_text_is_refused(block, answer, today);
-    lemma_equal_lengths_statement_is_met(block, answer, today);
-    if spec_repair_valid(block, answer, today) {
-        lemma_valid_repair_disposes_each_finding(block, answer, today);
-        lemma_valid_repair_has_only_block_findings(block, answer, today);
+    lemma_blank_text_is_refused(block, answer, today, max_deferral_days);
+    lemma_equal_lengths_statement_is_met(block, answer, today, max_deferral_days);
+    if spec_repair_valid(block, answer, today, max_deferral_days) {
+        lemma_valid_repair_disposes_each_finding(block, answer, today, max_deferral_days);
+        lemma_valid_repair_has_only_block_findings(block, answer, today, max_deferral_days);
     }
 }
 

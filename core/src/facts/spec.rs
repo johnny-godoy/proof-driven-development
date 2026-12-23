@@ -31,32 +31,38 @@ pub open spec fn has_text(text: Seq<u8>) -> bool
 // Check 1: every finding has a disposition
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// How the reviewer session of the live phase ended. The driver hands in the end of the live phase only: it never hands
-/// in the review of an earlier phase.
+/// How the reviewer session of the operation ended.
 pub enum ReviewEnd {
-    /// No reviewer session ran in the live phase.
+    /// No reviewer session ran.
     NoReviewer,
     /// The session ran out of time.
     TimedOut,
     /// The session ended with no result file, or with one that fails its schema.
     NoValidResult,
-    /// The session gave a valid result file. `findings` holds the id of each finding in it.
-    ValidResult { findings: Seq<u32> },
+    /// The session gave a valid result file. `phase` is the phase of the operation in which the driver started this
+    /// session. `findings` holds the id of each finding in the file.
+    ValidResult { phase: u32, findings: Seq<u32> },
 }
 
-/// The fact "every review finding has a disposition".
+/// The fact "Every finding has a disposition".
 ///
 /// Proposal 0010, "What is proved": it "is true exactly when the reviewer of the live phase gave a valid result with no
-/// findings". Section 4: with "one or more findings, an invalid result or a timeout: the fact is false".
+/// findings". Section 4: "One or more findings, an invalid result or a timeout: the fact is false".
 ///
-/// OPEN: section 4 does not name the case in which no reviewer ran. Here the fact is false, because "exactly when the
-/// reviewer gave a valid result" does not hold.
-pub open spec fn spec_every_finding_disposed(end: ReviewEnd) -> bool {
+/// `live_phase` is the phase that the operation is in now. A valid result of any other phase does not count, because
+/// it is about another attempt.
+///
+/// OPEN: section 4 does not name the case in which no reviewer ran. Here the fact is false, because no reviewer "gave a
+/// valid result".
+pub open spec fn spec_every_finding_disposed(end: ReviewEnd, live_phase: u32) -> bool {
     match end {
         ReviewEnd::NoReviewer => false,
         ReviewEnd::TimedOut => false,
         ReviewEnd::NoValidResult => false,
-        ReviewEnd::ValidResult { findings } => findings.len() == 0,
+        ReviewEnd::ValidResult { phase, findings } => {
+            &&& phase == live_phase
+            &&& findings.len() == 0
+        },
     }
 }
 
@@ -69,10 +75,14 @@ pub open spec fn spec_every_finding_disposed(end: ReviewEnd) -> bool {
 /// OPEN: the answer file also names its operation (proposal 0010, section 5). This check does not see that name. The
 /// driver must look up the block by the operation that the answer names.
 pub struct OpenBlock {
-    /// The phase that blocked.
+    /// The phase that the block opened. The answer must name it. It is never the phase of the review, because each step
+    /// that acts opens a new phase.
     pub phase: u32,
-    /// The id of each review finding of that phase. It is empty when something else blocked, such as a gate or a
+    /// The id of each finding of the review that led to this block. The driver keeps them until an answer settles them,
+    /// also when the operation blocks again before that. It is empty when something else blocked, such as a gate or a
     /// timeout.
+    ///
+    /// The driver numbers the findings 1, 2, 3 and so on when it reads the review, so the ids are distinct.
     pub findings: Seq<u32>,
 }
 
@@ -103,14 +113,27 @@ pub struct Answer {
 
 /// The disposition is complete: it has all the content that proposal 0010, section 5, asks for.
 ///
+/// Method, "The review loop": "The due date is at most the limit that `pdd.toml` sets". That limit is
+/// `max_deferral_days`, a number of days after today.
+///
+/// `today` is the current day in the time zone of the owner, which `pdd.toml` gives, not in UTC. It uses the same count
+/// as `due_day`. The driver hands in `today` and `max_deferral_days`.
+///
 /// OPEN: the source does not say whether a due date in the past is complete. Here it is not, because the deferral would
-/// be overdue at once. A due date of today is complete, because the date has not passed ("when the due date passes").
-/// `today` is the current day in the same count as `due_day`; the driver hands it in.
-pub open spec fn spec_disposition_complete(disposition: Disposition, today: u32) -> bool {
+/// be overdue at once.
+///
+/// OPEN: both ends of the range of due dates are accepted. A due date of today is complete, because the date has not
+/// passed ("When the due date passes"). A due date exactly `max_deferral_days` after today is complete too ("at most").
+pub open spec fn spec_disposition_complete(disposition: Disposition, today: u32, max_deferral_days: u32) -> bool {
     match disposition {
         Disposition::Accepted => true,
         Disposition::Rejected { clause } => has_text(clause),
-        Disposition::Deferred { reason, due_day } => has_text(reason) && today <= due_day,
+        Disposition::Deferred { reason, due_day } => {
+            &&& has_text(reason)
+            &&& today <= due_day
+            // The subtraction is in `int`, so it cannot overflow.
+            &&& due_day - today <= max_deferral_days
+        },
     }
 }
 
@@ -162,8 +185,8 @@ pub open spec fn each_finding_has_one_disposition(findings: Seq<u32>, dispositio
 /// answer is invalid, because the owner answered something that this block did not ask.
 ///
 /// OPEN: the source does not say that finding ids are distinct. Here a block that repeats an id has no valid answer:
-/// the count is 2, because one disposition would then answer two findings. The driver must number the findings of a
-/// block.
+/// the count is 2, because one disposition would then answer two findings. The driver numbers the findings 1, 2, 3 and
+/// so on, so such a block does not occur.
 pub open spec fn each_disposition_has_one_finding(dispositions: Seq<FindingDisposition>, findings: Seq<u32>) -> bool
     decreases dispositions.len(),
 {
@@ -174,23 +197,36 @@ pub open spec fn each_disposition_has_one_finding(dispositions: Seq<FindingDispo
 }
 
 /// Each of these dispositions is complete.
-pub open spec fn each_disposition_is_complete(dispositions: Seq<FindingDisposition>, today: u32) -> bool
+pub open spec fn each_disposition_is_complete(
+    dispositions: Seq<FindingDisposition>,
+    today: u32,
+    max_deferral_days: u32,
+) -> bool
     decreases dispositions.len(),
 {
     dispositions.len() == 0 || {
-        &&& spec_disposition_complete(dispositions.last().disposition, today)
-        &&& each_disposition_is_complete(dispositions.drop_last(), today)
+        &&& spec_disposition_complete(dispositions.last().disposition, today, max_deferral_days)
+        &&& each_disposition_is_complete(dispositions.drop_last(), today, max_deferral_days)
     }
 }
 
-/// The fact "repair valid".
+/// The fact "Repair valid".
 ///
 /// Proposal 0010, "What is proved": it "is true exactly when the answer names the open block and gives each of its
 /// findings exactly one complete disposition".
 ///
 /// OPEN: the source does not describe the answer to a block with no findings. Here it needs the phase and the text and
 /// no disposition, so the owner can answer a block that a gate or a timeout caused.
-pub open spec fn spec_repair_valid(block: OpenBlock, answer: Answer, today: u32) -> bool {
+///
+/// OPEN: the answer text is required even when each finding has a disposition. Section 5 lists "the answer text" as a
+/// part of the file, but "What is proved" does not mention it.
+///
+/// The driver runs this check before it hands the event "Answer or repair applied" to the state machine. When the check
+/// is false, the driver reports the mistake and hands over no event, so a wrong file changes nothing. When it is true,
+/// the driver tags the event with `answer.phase`.
+///
+/// See `spec_disposition_complete` for `today` and `max_deferral_days`.
+pub open spec fn spec_repair_valid(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32) -> bool {
     // "names the open block". Section 5: "an answer to an old block is dropped".
     &&& answer.phase == block.phase
     // Section 5: the answer file has "the answer text". See the OPEN note of `has_text`.
@@ -200,7 +236,7 @@ pub open spec fn spec_repair_valid(block: OpenBlock, answer: Answer, today: u32)
     // "its findings": the answer has no disposition for anything else.
     &&& each_disposition_has_one_finding(answer.dispositions, block.findings)
     // "complete".
-    &&& each_disposition_is_complete(answer.dispositions, today)
+    &&& each_disposition_is_complete(answer.dispositions, today, max_deferral_days)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -218,7 +254,11 @@ pub type Path = Seq<Seq<u8>>;
 ///
 /// OPEN: the source does not say how an entry shows that it is a directory. Here the final `/` shows it, as in the
 /// example `outputs = ["driver/"]`. The driver removes that one `/`, then splits: `driver/` is `Directory([driver])`.
-/// An entry with no final `/` is a `File`.
+/// An entry with no final `/` is a `File`. The entry `/` leaves an empty text, which splits into one empty part, so it
+/// is `Directory([""])`. The driver never makes an entry with no parts.
+///
+/// The driver refuses an entry with a part that is not a name (`spec_part_is_name`) when it reads the operation file,
+/// before a session starts.
 pub enum AllowedOutput {
     File(Path),
     Directory(Path),
@@ -252,16 +292,24 @@ pub open spec fn each_part_is_name(path: Path) -> bool
 
 /// The session may change this path: the last entry of `outputs` allows it, or an earlier one does.
 ///
-/// Proposal 0010, "What is proved": "a changed path is allowed exactly when it is in `outputs` or below a directory of
-/// it". Section 1: "a change outside `outputs` makes the result invalid". The driver asks this for each changed path.
+/// Proposal 0010, "What is proved": "A changed path is allowed exactly when it is in `outputs` or below a directory of
+/// it". Section 1: "A change outside `outputs` makes the result invalid". The driver asks this for each changed path.
+///
+/// The changed paths are all paths that differ between the base commit of the operation (not the start of the last
+/// attempt) and the candidate commit. The driver lists them with no rename detection, so a rename is a delete and an
+/// add, and both paths are checked. It takes the raw bytes of each path, not the quoted form that git prints.
+///
+/// The driver refuses each change that adds or changes a symbolic link or a submodule, wherever it is. This check sees
+/// only the path of the link, not where it points.
 ///
 /// OPEN: the source does not mention an empty path. Here it is never allowed.
 ///
 /// OPEN: a directory entry allows what is below it, not the path of the directory itself. A change at that path means
 /// that a file or a symbolic link replaced the directory.
 ///
-/// OPEN: a directory entry with no parts (from `/`) allows nothing. The other reading allows the whole repository.
-/// An entry with `.`, `..` or an empty part allows nothing either, because an allowed path never has such a part.
+/// OPEN: no entry allows the whole repository. An entry with `.`, `..` or an empty part allows nothing, because an
+/// allowed path never has such a part; `/` and `./` are such entries. A directory entry with no parts, which the driver
+/// does not make, allows nothing either.
 pub open spec fn spec_path_allowed(path: Path, outputs: Seq<AllowedOutput>) -> bool
     decreases outputs.len(),
 {
@@ -287,58 +335,72 @@ pub open spec fn spec_path_allowed(path: Path, outputs: Seq<AllowedOutput>) -> b
 // Golden cases: every finding has a disposition
 // ---------------------------------------------------------------------------------------------------------------------
 
-// Proposal 0010, section 4: "No findings and a valid result: the fact is true".
+// In each case, the live phase is 3.
+
+// Proposal 0010, section 4: "No findings and a valid result: the fact "every finding has a disposition" is true".
 proof fn golden_valid_review_with_no_findings_is_disposed() {
-    assert(spec_every_finding_disposed(ReviewEnd::ValidResult { findings: seq![] })) by (compute);
+    assert(spec_every_finding_disposed(ReviewEnd::ValidResult { phase: 3, findings: seq![] }, 3)) by (compute);
 }
 
-// Proposal 0010, section 4: "One or more findings: the fact is false".
+// Proposal 0010, section 4: "One or more findings, an invalid result or a timeout: the fact is false".
 proof fn golden_review_with_one_finding_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::ValidResult { findings: seq![0] })) by (compute);
+    assert(!spec_every_finding_disposed(ReviewEnd::ValidResult { phase: 3, findings: seq![1] }, 3)) by (compute);
 }
 
-// Proposal 0010, section 4: "One or more findings: the fact is false".
+// Proposal 0010, section 4: "One or more findings, an invalid result or a timeout: the fact is false".
 proof fn golden_review_with_two_findings_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::ValidResult { findings: seq![0, 1] })) by (compute);
+    assert(!spec_every_finding_disposed(ReviewEnd::ValidResult { phase: 3, findings: seq![1, 2] }, 3)) by (compute);
 }
 
-// Proposal 0010, section 4: "an invalid result: the fact is false".
+// Proposal 0010, section 4: "an invalid result or a timeout: the fact is false".
 proof fn golden_invalid_review_result_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::NoValidResult)) by (compute);
+    assert(!spec_every_finding_disposed(ReviewEnd::NoValidResult, 3)) by (compute);
 }
 
 // Proposal 0010, section 4: "a timeout: the fact is false".
 proof fn golden_review_timeout_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::TimedOut)) by (compute);
+    assert(!spec_every_finding_disposed(ReviewEnd::TimedOut, 3)) by (compute);
 }
 
-// Proposal 0010, "What is proved": true exactly when the reviewer gave a valid result. OPEN: no reviewer.
+// Proposal 0010, "What is proved": "gave a valid result". OPEN: no reviewer.
 proof fn golden_no_reviewer_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::NoReviewer)) by (compute);
+    assert(!spec_every_finding_disposed(ReviewEnd::NoReviewer, 3)) by (compute);
+}
+
+// Proposal 0010, "What is proved": "the reviewer of the live phase". The result is from an earlier phase.
+proof fn golden_valid_review_of_older_phase_is_not_disposed() {
+    assert(!spec_every_finding_disposed(ReviewEnd::ValidResult { phase: 2, findings: seq![] }, 3)) by (compute);
+}
+
+// Proposal 0010, "What is proved": "the reviewer of the live phase". A later phase is not the live phase either.
+proof fn golden_valid_review_of_later_phase_is_not_disposed() {
+    assert(!spec_every_finding_disposed(ReviewEnd::ValidResult { phase: 4, findings: seq![] }, 3)) by (compute);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Golden cases: the disposition is complete
 // ---------------------------------------------------------------------------------------------------------------------
 
+// Where a case does not say otherwise, today is day 100 and the limit of a deferral is 30 days.
+
 // Proposal 0010, section 5: "one disposition for each review finding: accepted".
 proof fn golden_accepted_finding_is_complete() {
-    assert(spec_disposition_complete(Disposition::Accepted, 100)) by (compute);
+    assert(spec_disposition_complete(Disposition::Accepted, 100, 30)) by (compute);
 }
 
 // Proposal 0010, section 5: "rejected with the clause that allows the behavior".
 proof fn golden_rejected_with_clause_is_complete() {
-    assert(spec_disposition_complete(Disposition::Rejected { clause: seq![b'o', b'k'] }, 100)) by (compute);
+    assert(spec_disposition_complete(Disposition::Rejected { clause: seq![b'o', b'k'] }, 100, 30)) by (compute);
 }
 
 // Proposal 0010, section 5: "rejected with the clause". OPEN: an empty clause.
 proof fn golden_rejected_with_empty_clause_is_not_complete() {
-    assert(!spec_disposition_complete(Disposition::Rejected { clause: seq![] }, 100)) by (compute);
+    assert(!spec_disposition_complete(Disposition::Rejected { clause: seq![] }, 100, 30)) by (compute);
 }
 
 // Proposal 0010, section 5: "rejected with the clause". OPEN: a blank clause.
 proof fn golden_rejected_with_blank_clause_is_not_complete() {
-    assert(!spec_disposition_complete(Disposition::Rejected { clause: seq![b' ', b'\n'] }, 100)) by (compute);
+    assert(!spec_disposition_complete(Disposition::Rejected { clause: seq![b' ', b'\n'] }, 100, 30)) by (compute);
 }
 
 // Proposal 0010, section 5: "deferred with a reason and a due date".
@@ -346,27 +408,93 @@ proof fn golden_deferred_with_reason_and_future_date_is_complete() {
     assert(spec_disposition_complete(
         Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 101 },
         100,
+        30,
     )) by (compute);
 }
 
 // Proposal 0010, section 5: "deferred with a reason". OPEN: an empty reason.
 proof fn golden_deferred_with_empty_reason_is_not_complete() {
-    assert(!spec_disposition_complete(Disposition::Deferred { reason: seq![], due_day: 101 }, 100)) by (compute);
+    assert(!spec_disposition_complete(Disposition::Deferred { reason: seq![], due_day: 101 }, 100, 30)) by (compute);
 }
 
-// Method, "The review loop": "when the due date passes". OPEN: a due date of today.
+// Method, "The review loop": "When the due date passes". OPEN: a due date of today.
 proof fn golden_deferred_until_today_is_complete() {
     assert(spec_disposition_complete(
         Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 100 },
         100,
+        30,
     )) by (compute);
 }
 
-// Method, "The review loop": "when the due date passes". OPEN: a due date in the past.
+// Method, "The review loop": "When the due date passes". OPEN: a due date in the past.
 proof fn golden_deferred_until_yesterday_is_not_complete() {
     assert(!spec_disposition_complete(
         Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 99 },
         100,
+        30,
+    )) by (compute);
+}
+
+// Method, "The review loop": "The due date is at most the limit". OPEN: a due date at the limit.
+proof fn golden_deferred_until_limit_is_complete() {
+    assert(spec_disposition_complete(
+        Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 130 },
+        100,
+        30,
+    )) by (compute);
+}
+
+// Method, "The review loop": "The due date is at most the limit".
+proof fn golden_deferred_until_day_after_limit_is_not_complete() {
+    assert(!spec_disposition_complete(
+        Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 131 },
+        100,
+        30,
+    )) by (compute);
+}
+
+// Method, "The review loop": "The due date is at most the limit". A limit of 0 days accepts only today.
+proof fn golden_deferred_until_today_with_limit_zero_is_complete() {
+    assert(spec_disposition_complete(
+        Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 100 },
+        100,
+        0,
+    )) by (compute);
+}
+
+// Method, "The review loop": "The due date is at most the limit". A limit of 0 days accepts only today.
+proof fn golden_deferred_until_tomorrow_with_limit_zero_is_not_complete() {
+    assert(!spec_disposition_complete(
+        Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 101 },
+        100,
+        0,
+    )) by (compute);
+}
+
+// Method, "The review loop": "The due date is at most the limit". `today` plus the limit exceeds the largest `u32`.
+proof fn golden_deferred_until_largest_day_is_complete() {
+    assert(spec_disposition_complete(
+        Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 0xffff_ffff },
+        0xffff_fff0,
+        30,
+    )) by (compute);
+}
+
+// Method, "The review loop": "The due date is at most the limit". The due day is the largest `u32`.
+proof fn golden_deferred_until_day_after_limit_near_largest_day_is_not_complete() {
+    assert(!spec_disposition_complete(
+        Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 0xffff_ffff },
+        0xffff_fff0,
+        14,
+    )) by (compute);
+}
+
+// Method, "The review loop": "The due date is at most the limit". The days do not wrap around to 0.
+proof fn golden_deferred_until_small_day_near_largest_day_is_not_complete() {
+    assert(!spec_disposition_complete(
+        Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 5 },
+        0xffff_fff0,
+        30,
     )) by (compute);
 }
 
@@ -374,7 +502,7 @@ proof fn golden_deferred_until_yesterday_is_not_complete() {
 // Golden cases: the repair is valid
 // ---------------------------------------------------------------------------------------------------------------------
 
-// In each case, today is day 100.
+// Where a case does not say otherwise, today is day 100 and the limit of a deferral is 30 days.
 
 // Proposal 0010, section 5: "one disposition for each review finding: accepted".
 proof fn golden_accepted_finding_is_valid_repair() {
@@ -386,6 +514,7 @@ proof fn golden_accepted_finding_is_valid_repair() {
             dispositions: seq![FindingDisposition { finding: 7, disposition: Disposition::Accepted }],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -401,6 +530,7 @@ proof fn golden_rejected_with_clause_is_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -416,6 +546,7 @@ proof fn golden_rejected_with_empty_clause_is_not_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -431,6 +562,7 @@ proof fn golden_rejected_with_blank_clause_is_not_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -449,6 +581,7 @@ proof fn golden_deferred_with_reason_and_future_date_is_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -464,10 +597,11 @@ proof fn golden_deferred_with_empty_reason_is_not_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
-// Method, "The review loop": "when the due date passes". OPEN: a due date of today.
+// Method, "The review loop": "When the due date passes". OPEN: a due date of today.
 proof fn golden_deferred_until_today_is_valid_repair() {
     assert(spec_repair_valid(
         OpenBlock { phase: 3, findings: seq![7] },
@@ -482,10 +616,11 @@ proof fn golden_deferred_until_today_is_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
-// Method, "The review loop": "when the due date passes". OPEN: a due date in the past.
+// Method, "The review loop": "When the due date passes". OPEN: a due date in the past.
 proof fn golden_deferred_until_yesterday_is_not_valid_repair() {
     assert(!spec_repair_valid(
         OpenBlock { phase: 3, findings: seq![7] },
@@ -500,6 +635,7 @@ proof fn golden_deferred_until_yesterday_is_not_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -509,6 +645,7 @@ proof fn golden_answer_to_old_phase_is_not_valid_repair() {
         OpenBlock { phase: 3, findings: seq![] },
         Answer { phase: 2, text: seq![b'o', b'k'], dispositions: seq![] },
         100,
+        30,
     )) by (compute);
 }
 
@@ -518,6 +655,7 @@ proof fn golden_answer_to_later_phase_is_not_valid_repair() {
         OpenBlock { phase: 3, findings: seq![] },
         Answer { phase: 4, text: seq![b'o', b'k'], dispositions: seq![] },
         100,
+        30,
     )) by (compute);
 }
 
@@ -527,6 +665,7 @@ proof fn golden_empty_answer_text_is_not_valid_repair() {
         OpenBlock { phase: 3, findings: seq![] },
         Answer { phase: 3, text: seq![], dispositions: seq![] },
         100,
+        30,
     )) by (compute);
 }
 
@@ -536,6 +675,7 @@ proof fn golden_blank_answer_text_is_not_valid_repair() {
         OpenBlock { phase: 3, findings: seq![] },
         Answer { phase: 3, text: seq![b' ', b'\n'], dispositions: seq![] },
         100,
+        30,
     )) by (compute);
 }
 
@@ -545,6 +685,7 @@ proof fn golden_text_alone_answers_block_with_no_findings() {
         OpenBlock { phase: 3, findings: seq![] },
         Answer { phase: 3, text: seq![b'o', b'k'], dispositions: seq![] },
         100,
+        30,
     )) by (compute);
 }
 
@@ -561,6 +702,7 @@ proof fn golden_two_findings_answered_in_other_order_is_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -574,6 +716,7 @@ proof fn golden_finding_without_disposition_is_not_valid_repair() {
             dispositions: seq![FindingDisposition { finding: 7, disposition: Disposition::Accepted }],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -590,6 +733,7 @@ proof fn golden_two_dispositions_for_one_finding_is_not_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -606,6 +750,7 @@ proof fn golden_one_incomplete_disposition_of_two_is_not_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -622,6 +767,7 @@ proof fn golden_disposition_for_unknown_finding_is_not_valid_repair() {
             ],
         },
         100,
+        30,
     )) by (compute);
 }
 
@@ -635,6 +781,121 @@ proof fn golden_block_that_repeats_finding_id_has_no_valid_repair() {
             dispositions: seq![FindingDisposition { finding: 7, disposition: Disposition::Accepted }],
         },
         100,
+        30,
+    )) by (compute);
+}
+
+// Proposal 0010, section 5: "the answer text". OPEN: the text is empty, and each finding has a complete disposition.
+proof fn golden_empty_answer_text_with_complete_dispositions_is_not_valid_repair() {
+    assert(!spec_repair_valid(
+        OpenBlock { phase: 3, findings: seq![7] },
+        Answer {
+            phase: 3,
+            text: seq![],
+            dispositions: seq![FindingDisposition { finding: 7, disposition: Disposition::Accepted }],
+        },
+        100,
+        30,
+    )) by (compute);
+}
+
+// Method, "The review loop": "The due date is at most the limit". OPEN: a due date at the limit.
+proof fn golden_deferred_until_limit_is_valid_repair() {
+    assert(spec_repair_valid(
+        OpenBlock { phase: 3, findings: seq![7] },
+        Answer {
+            phase: 3,
+            text: seq![b'o', b'k'],
+            dispositions: seq![
+                FindingDisposition {
+                    finding: 7,
+                    disposition: Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 130 },
+                },
+            ],
+        },
+        100,
+        30,
+    )) by (compute);
+}
+
+// Method, "The review loop": "The due date is at most the limit". The rest of the answer is valid.
+proof fn golden_deferred_until_day_after_limit_is_not_valid_repair() {
+    assert(!spec_repair_valid(
+        OpenBlock { phase: 3, findings: seq![7, 8] },
+        Answer {
+            phase: 3,
+            text: seq![b'o', b'k'],
+            dispositions: seq![
+                FindingDisposition { finding: 7, disposition: Disposition::Accepted },
+                FindingDisposition {
+                    finding: 8,
+                    disposition: Disposition::Deferred { reason: seq![b'o', b'k'], due_day: 131 },
+                },
+            ],
+        },
+        100,
+        30,
+    )) by (compute);
+}
+
+// Proposal 0010, section 5: "After a valid answer the operation goes to Ready". The first answer forgets finding 8 and
+// is refused. The block keeps its phase and its findings, so the corrected answer is valid.
+proof fn golden_corrected_answer_after_refused_answer_is_valid_repair() {
+    assert(!spec_repair_valid(
+        OpenBlock { phase: 3, findings: seq![7, 8] },
+        Answer {
+            phase: 3,
+            text: seq![b'o', b'k'],
+            dispositions: seq![FindingDisposition { finding: 7, disposition: Disposition::Accepted }],
+        },
+        100,
+        30,
+    )) by (compute);
+    assert(spec_repair_valid(
+        OpenBlock { phase: 3, findings: seq![7, 8] },
+        Answer {
+            phase: 3,
+            text: seq![b'o', b'k'],
+            dispositions: seq![
+                FindingDisposition { finding: 7, disposition: Disposition::Accepted },
+                FindingDisposition { finding: 8, disposition: Disposition::Accepted },
+            ],
+        },
+        100,
+        30,
+    )) by (compute);
+}
+
+// Proposal 0010, "What is proved": "names the open block and gives each of its findings exactly one". The operation
+// blocked again before an answer settled the findings: the block has a new phase and the same findings.
+proof fn golden_answer_to_second_block_with_same_findings_is_valid_repair() {
+    assert(spec_repair_valid(
+        OpenBlock { phase: 4, findings: seq![7, 8] },
+        Answer {
+            phase: 4,
+            text: seq![b'o', b'k'],
+            dispositions: seq![
+                FindingDisposition { finding: 7, disposition: Disposition::Accepted },
+                FindingDisposition { finding: 8, disposition: Disposition::Accepted },
+            ],
+        },
+        100,
+        30,
+    )) by (compute);
+}
+
+// Proposal 0010, "What is proved": "each of its findings". The text alone does not settle the findings that the second
+// block keeps.
+proof fn golden_text_alone_does_not_answer_second_block_with_same_findings() {
+    assert(!spec_repair_valid(
+        OpenBlock { phase: 4, findings: seq![7, 8] },
+        Answer {
+            phase: 4,
+            text: seq![b'o', b'k'],
+            dispositions: seq![],
+        },
+        100,
+        30,
     )) by (compute);
 }
 
@@ -735,7 +996,7 @@ proof fn golden_directory_name_deeper_in_path_is_not_allowed() {
     )) by (compute);
 }
 
-// Proposal 0010, section 1: "a change outside `outputs` makes the result invalid". `driver/src` is not `driver/a.rs`.
+// Proposal 0010, section 1: "A change outside `outputs` makes the result invalid". `driver/src` is not `driver/a.rs`.
 proof fn golden_file_next_to_listed_file_is_not_allowed() {
     assert(!spec_path_allowed(
         seq![seq![b'd', b'r', b'i', b'v', b'e', b'r'], seq![b's', b'r', b'c']],
@@ -759,7 +1020,7 @@ proof fn golden_path_of_directory_itself_is_not_allowed() {
     )) by (compute);
 }
 
-// Proposal 0010, section 1: "a change outside `outputs`". With no outputs, each change is outside.
+// Proposal 0010, section 1: "A change outside `outputs`". With no outputs, each change is outside.
 proof fn golden_empty_outputs_allow_nothing() {
     assert(!spec_path_allowed(
         seq![seq![b'd', b'r', b'i', b'v', b'e', b'r']],
@@ -823,7 +1084,15 @@ proof fn golden_part_with_slash_is_not_allowed() {
     )) by (compute);
 }
 
-// OPEN: the output `/` is a directory with no parts, and allows nothing.
+// OPEN: the output `/` is a directory with one empty part. It does not mean the whole repository, and allows nothing.
+proof fn golden_root_directory_allows_nothing() {
+    assert(!spec_path_allowed(
+        seq![seq![b'd', b'r', b'i', b'v', b'e', b'r'], seq![b'a', b'.', b'r', b's']],
+        seq![AllowedOutput::Directory(seq![seq![]])],
+    )) by (compute);
+}
+
+// OPEN: a directory with no parts allows nothing. The driver does not make this value.
 proof fn golden_directory_with_no_parts_allows_nothing() {
     assert(!spec_path_allowed(
         seq![seq![b'd', b'r', b'i', b'v', b'e', b'r'], seq![b'a', b'.', b'r', b's']],
