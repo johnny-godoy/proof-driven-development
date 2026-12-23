@@ -33,6 +33,11 @@ functions (not to proof blocks, specs or contracts):
     first-number  f: 0              ->  f: 1
     variant       E::A { f: ... }   ->  E::B { f: ... }, for each other variant B of the spec's enum E
                                         with the same field names, outside match patterns
+    and-or        a && b            ->  a || b, outside the conditions of loops
+    or-and        a || b            ->  a && b, outside the conditions of loops
+    value-test    a == b, a != b, a <= b, a < b or a > b in a value, not in the condition of `if` or `while`
+                                    ->  the other comparison, or the bound moved by one
+    add-step      i += 1            ->  i += 2
 
 For each mutant the script applies the change to a copy of the repository and
 runs the pinned Verus with --no-cheating, as stage 0's mutant gate does. A
@@ -185,9 +190,31 @@ def sequence_sites(text):
             for v in ENUMS.get(m.group(1), []):
                 if v != m.group(2) and FIELDS.get((m.group(1), v)) == FIELDS.get((m.group(1), m.group(2))):
                     found.append(("variant", m.start(2), m.end(2), v))
+    for m in re.finditer(r" (&&|\|\|) ", text):
+        if not in_condition(text, m.start(), "while"):
+            other = "||" if m.group(1) == "&&" else "&&"
+            found.append(("and-or" if other == "||" else "or-and", m.start(1), m.end(1), other))
+    for m in re.finditer(r" (<=|<|>) | (==|!=) (?!0\b)|(?<!\.len\(\)) (==|!=) 0\b", text):
+        k = m.lastindex
+        if not in_condition(text, m.start(), "if|while"):
+            other = {"==": "!=", "!=": "==", "<=": "<", "<": "<=", ">": ">="}[m.group(k)]
+            found.append(("value-test", m.start(k), m.end(k), other))
+    for m in re.finditer(r"\b(\w+) \+= 1;", text):
+        found.append(("add-step", m.start(), m.end(), f"{m.group(1)} += 2;"))
+    contracts = [(m.start(), m.end()) for m in re.finditer(r"^\s+(?:invariant|decreases|ensures|requires)\b.*?\n\s*\{\n",
+                                                           text, re.M | re.S)]
+    ghost = contracts + [(m.start(), m.end()) for m in re.finditer(r"\b(?:assert\s*\(|let ghost ).*?;\n", text, re.S)]
+    seen = set()
     for op, i, j, repl in found:
-        if inside(i):
+        if inside(i) and not any(a <= i < b for a, b in ghost) and (i, j, repl) not in seen:
+            seen.add((i, j, repl))
             yield op, i, j, repl
+
+
+def in_condition(text, pos, keywords):
+    """True when pos is in the condition of one of these keywords, on the same line."""
+    line = text[text.rfind("\n", 0, pos) + 1:text.find("\n", pos)]
+    return re.match(rf"\s*(?:\}} else )?(?:{keywords}) ", line) is not None
 
 
 def enum_variants(spec, name):

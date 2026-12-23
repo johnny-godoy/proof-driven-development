@@ -8,5 +8,6 @@ pub mod machine;
 pub mod receipts;
 pub mod gate_plan;
 pub mod events;
+pub mod facts;
 
 } // verus!
