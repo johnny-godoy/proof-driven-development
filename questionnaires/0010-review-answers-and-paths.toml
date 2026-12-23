@@ -1,0 +1,167 @@
+# Questionnaire 0010: what the spec of the review, the answer and the changed paths leaves open.
+# The source of questionnaires/0010-review-answers-and-paths.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0010-review-answers-and-paths.toml
+# House style (CLAUDE.md): each question has a plain title, an example, and "Yes" as the recommended answer.
+
+id = "0010"
+title = "Questionnaire 0010"
+subtitle = "Reviews, answers and changed paths: the choices the source leaves open"
+method_commit = "f0cddff61fa0960351b840cf38e5a6e3c682df2e"
+source = "proposals/0010-driver-runs-a-real-operation.md, core/src/facts/spec.rs"
+intro = "Unit 5 decides three facts that the driver hands to the state machine. First: does the review leave nothing open, so that the operation may become Done? Second: does your answer settle the blocked operation, so that a new session may start? Third: may the session change this path? The accepted proposal says what each fact means. It leaves some details open, and the spec writer chose the strict reading for each one. The statements rest on these choices, so a No changes the statements that use it before they freeze. A reviewer read the first version of this unit, and this version has the questions that the review added. Every question recommends \"Yes\". A question you do not answer takes the recommended answer."
+
+[[section]]
+id = "review"
+title = "When a review leaves nothing open"
+
+[[section]]
+id = "answer"
+title = "When your answer settles a block"
+
+[[section]]
+id = "paths"
+title = "Which paths a session may change"
+
+[[question]]
+id = "no-reviewer-means-not-reviewed"
+section = "review"
+title = "With no reviewer, the review does not count as clean"
+question = "Should an operation whose reviewer never started be treated like one whose reviewer failed: not reviewed, so it cannot become Done by itself?"
+example = "The gates pass, but the reviewer session cannot start. No reviewer reported a finding, so one could say \"every finding is settled\". The recommended answer says no: the operation blocks and asks you to look."
+default = "Yes. No reviewer means not reviewed."
+alternatives = ["No. With no reviewer there are no findings, so the operation may become Done."]
+
+[[question]]
+id = "every-answer-needs-a-text"
+section = "answer"
+title = "Every answer needs a text, also when each finding has a decision"
+question = "One part of the proposal lists the answer text as a part of the file. Another part says that an answer is valid when it names the block and decides each finding, and does not mention the text. Should the text always be required?"
+example = "You accept finding 1 and leave the text empty. The answer is refused. With the text \"Fix it in the parser, not in the caller\", it is valid, and the next session reads that text."
+default = "Yes. Every answer needs a text."
+alternatives = ["No. The text is needed only when the block has no findings."]
+
+[[question]]
+id = "blank-text-is-missing-text"
+section = "answer"
+title = "A blank text counts as a missing text"
+question = "A rejected finding needs the clause that allows the behavior, and a deferred finding needs a reason. Should a clause, a reason or an answer text with only spaces, tabs and line ends count as missing?"
+example = "You reject a finding with clause = \"  \". The answer is refused, and you must name the clause. A text that only looks blank because of an unusual Unicode space still counts as text, because the check looks at bytes and does not decode Unicode."
+default = "Yes. Blank counts as missing."
+alternatives = ["No. Only a text of length zero counts as missing."]
+
+[[question]]
+id = "due-day-from-today-to-the-limit"
+section = "answer"
+title = "A deferral is due today or later, and not after the limit in pdd.toml"
+question = "The method says that pdd.toml sets the longest deferral, 30 days in its example. Should the answer be refused when a due date is before today or more than that number of days after today, with both end days accepted?"
+example = "On 22 December, with a limit of 30 days, you may defer a finding to any day from 22 December to 21 January. 21 December and 22 January are refused."
+default = "Yes. From today to the limit, both included."
+alternatives = ["No. The due date must be after today.", "No. The last accepted day is one day before the limit."]
+
+[[question]]
+id = "today-is-the-day-of-the-owner"
+section = "answer"
+title = "Today is the day in your time zone"
+question = "Should the driver take the current day from the time zone that pdd.toml gives for the owner, and not from UTC?"
+example = "At 21:30 on 22 December in Santiago, it is already 23 December in UTC. A deferral that is due on 22 December is still accepted, because your day has not ended."
+default = "Yes. Use the time zone of the owner."
+alternatives = ["No. Use UTC."]
+
+[[question]]
+id = "a-finding-is-decided-only-once"
+section = "answer"
+title = "Two decisions for one finding make the answer invalid"
+question = "Should the whole answer be refused when it decides one finding twice, even with the same decision?"
+example = "The answer accepts finding 1 in two places. It is refused, because the second one is probably a typing error for finding 2."
+default = "Yes. Refuse the answer."
+alternatives = ["No. Two equal decisions count as one."]
+
+[[question]]
+id = "a-decision-for-an-unknown-finding-is-refused"
+section = "answer"
+title = "A decision for a finding that the block does not have makes the answer invalid"
+question = "Should the whole answer be refused when it decides a finding that is not in the block?"
+example = "The block has findings 1 and 2, and the answer decides 1, 2 and 3. It is refused, and nothing changes until you correct the file."
+default = "Yes. Refuse the answer."
+alternatives = ["No. Ignore the decision for the unknown finding."]
+
+[[question]]
+id = "a-refused-answer-changes-nothing"
+section = "answer"
+title = "A refused answer file changes nothing"
+question = "Should \"pdd answer\" run the proved check before it hands the answer to the state machine, so that a mistake in the file only prints an error? Without this, a mistake would count as a new block, and the block number that you must write in the file would change."
+example = "Block 6 has two findings, and you forget one. \"pdd answer\" says which one is missing. You add it and run the command again, still with block number 6."
+default = "Yes. Check first, and change nothing on a mistake."
+alternatives = ["No. A mistake counts as a new block, with a new number."]
+
+[[question]]
+id = "repeated-finding-number-has-no-valid-answer"
+section = "answer"
+title = "If a review uses one finding number twice, no answer fits, so the driver must number the findings itself"
+question = "The check cannot tell which of two findings with the same number you mean, so it accepts no answer to such a block. Should it stay that strict, with the driver giving the findings the numbers 1, 2, 3 and so on when it reads the review?"
+example = "A reviewer writes two findings that are both numbered 7. The driver stores them as 1 and 2, and you answer 1 and 2. Without the driver's numbering, you could never answer that block."
+default = "Yes. The check is strict, and the driver numbers the findings."
+alternatives = ["No. One decision for a repeated number settles every finding with that number."]
+
+[[question]]
+id = "block-without-findings-needs-only-a-text"
+section = "answer"
+title = "A block with no review findings needs only your text"
+question = "Many blocks have no findings: a gate failed, a session timed out, or a session asked for information. Should an answer to such a block be valid when it names the current block and has a text?"
+example = "A session asks \"Which date format should the log use?\" You answer \"ISO 8601\", with no decisions on findings. The operation goes back to Ready, and the next session gets your text."
+default = "Yes. The text is enough."
+alternatives = ["No. Such a block also needs something else, and I will say what."]
+
+[[question]]
+id = "driver-finds-the-block-of-the-answer"
+section = "answer"
+title = "The driver, not the proved check, matches the operation name in your answer"
+question = "Your answer file names an operation and the number of the block. The driver uses the name to find the block, and the proved check compares the number. Should the comparison of the name stay in the driver, where tests cover it but no proof does?"
+example = "The file says operation \"receipt-tool-versions\", block 6. The driver opens the record of that operation. If its open block is now 8, the answer is for an old block and changes nothing."
+default = "Yes. The driver looks up the operation by name."
+alternatives = ["No. The proved check must compare the operation name too."]
+
+[[question]]
+id = "final-slash-marks-a-directory"
+section = "paths"
+title = "A final / marks a directory"
+question = "In the outputs of an operation, should \"driver/\" allow every path inside the directory, and \"driver\" allow only one file with that name?"
+example = "With outputs = [\"driver/\"], a session may change driver/src/main.rs, but not driver-old/main.rs. With outputs = [\"driver\"], it may change only a file named \"driver\"."
+default = "Yes. A final / marks a directory."
+alternatives = ["No. The driver checks on disk whether an entry is a directory."]
+
+[[question]]
+id = "a-directory-entry-does-not-allow-the-directory-itself"
+section = "paths"
+title = "A directory entry allows what is inside, not the directory path itself"
+question = "Should outputs = [\"driver/\"] refuse a change to the path \"driver\" itself?"
+example = "A session deletes the directory driver/ and puts a file named \"driver\" in its place. The deleted files are inside the directory, but the new file is at the path \"driver\", so the change is refused."
+default = "Yes. Refuse it."
+alternatives = ["No. The entry allows that path too."]
+
+[[question]]
+id = "unusual-paths-are-never-allowed"
+section = "paths"
+title = "A path with .. or . or an empty part is never allowed"
+question = "Should a changed path that is empty, starts with \"/\", or has a part that is empty, \".\" or \"..\" always be refused, even when the outputs list exactly that path?"
+example = "driver/../statements/x.rs seems to be inside driver/, but it leads to the statements. It is refused. Git never reports such a path, so an honest session never notices this rule."
+default = "Yes. Always refuse them."
+alternatives = ["No. Resolve the path first, then check the result."]
+
+[[question]]
+id = "no-entry-allows-the-whole-repository"
+section = "paths"
+title = "No entry can allow the whole repository"
+question = "Should the outputs \"/\" and \"./\" allow nothing, so that an operation must always name the files and directories that it may change? The driver would refuse such an entry when it reads the operation file, before a session starts."
+example = "An operation file has outputs = [\"./\"]. \"pdd run\" stops at once and says that the entry names no file or directory."
+default = "Yes. Name each file or directory."
+alternatives = ["No. \"./\" allows every path in the repository."]
+
+[[question]]
+id = "no-new-links-or-submodules"
+section = "paths"
+title = "A session may not add or change a symbolic link or a submodule"
+question = "A link or a submodule inside an allowed directory can point to something outside it, and the path check sees only its own path. Should the driver refuse every change that adds or changes one, wherever it is?"
+example = "With outputs = [\"driver/\"], a session adds the link driver/x that points to ../statements. The path driver/x is allowed, but the change is refused, because it is a link."
+default = "Yes. Refuse links and submodules."
+alternatives = ["No. Allow them inside the allowed directories."]

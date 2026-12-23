@@ -63,6 +63,14 @@ jobs:
             implementations: >-
               --implementation core/src/events/filter.rs phase_after
               --implementation core/src/events/filter.rs filtered_step
+          - unit: facts
+            code: core/src/facts/decide.rs
+            implementations: >-
+              --implementation core/src/facts/decide.rs every_finding_disposed
+              --implementation core/src/facts/decide.rs disposition_complete
+              --implementation core/src/facts/decide.rs repair_valid
+              --implementation core/src/facts/decide.rs part_is_name
+              --implementation core/src/facts/decide.rs path_allowed
     env:
       UNIT: ${{ matrix.unit }}
       CODE: ${{ matrix.code }}
