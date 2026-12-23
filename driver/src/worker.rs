@@ -55,7 +55,7 @@ pub struct Brief {
     /// For a reviewer: the path of the diff to review, relative to its checkout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<String>,
-    /// For a reviewer: each earlier finding that the owner decided, with the decision.
+    /// Each earlier finding that the owner decided, with the decision. The reviewer checks that an accepted one is fixed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decided: Vec<String>,
 }
