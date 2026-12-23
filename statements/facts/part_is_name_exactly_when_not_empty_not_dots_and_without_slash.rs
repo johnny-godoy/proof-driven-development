@@ -1,8 +1,8 @@
-// pdd-status: red
+// pdd-status: frozen
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": "A changed path is allowed exactly when it is in `outputs` or below a directory of it"
-// pdd-claim: A part of a path is a name exactly when it is not empty, is not `.`, is not `..` and holds no byte `/` (depends on the open choice: an empty part, `.` and `..` are never names, and a part with `/` was split wrongly).
+// pdd-source: decisions/0009-review-answers-and-paths.md: "A path with .. or . or an empty part is never allowed"
+// pdd-claim: A part of a path is a name exactly when it is not empty, is not `.`, is not `..` and holds no byte `/`, because a part with `/` was split wrongly (decision 0009: a path with an empty part, `.` or `..` is never allowed).
 use vstd::prelude::*;
 use crate::facts::spec::*;
 

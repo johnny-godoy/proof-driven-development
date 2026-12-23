@@ -1,8 +1,8 @@
-// pdd-status: red
+// pdd-status: frozen
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
-// pdd-source: proposals/0010-driver-runs-a-real-operation.md, section 5: "one disposition for each review finding: accepted, rejected with the clause that allows the behavior, or deferred with a reason and a due date"; and docs/method.md, "The review loop": "The due date is at most the limit that `pdd.toml` sets"
-// pdd-claim: A disposition is complete exactly when it is accepted, or rejected with a clause that is not blank, or deferred with a reason that is not blank and a due day from today to today plus max_deferral_days, both included (depends on the open choices: both ends of the range of due days are accepted, today and today plus max_deferral_days; a due day before today is not complete; a text with only bytes up to 0x20 is blank and does not count).
+// pdd-source: proposals/0010-driver-runs-a-real-operation.md, section 5: "one disposition for each review finding: accepted, rejected with the clause that allows the behavior, or deferred with a reason and a due date"; and decisions/0009-review-answers-and-paths.md: "A deferral is due today or later, and not after the limit in pdd.toml"
+// pdd-claim: A disposition is complete exactly when it is accepted, or rejected with a clause that is not blank, or deferred with a reason that is not blank and a due day from today to today plus max_deferral_days, both included (decision 0009: a blank text, with only bytes up to 0x20, counts as missing; a due day from today to the limit is accepted, both included).
 use vstd::prelude::*;
 use crate::facts::spec::*;
 

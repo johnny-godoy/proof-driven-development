@@ -1,8 +1,8 @@
-// pdd-status: red
+// pdd-status: frozen
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": ""Repair valid" is true exactly when the answer names the open block and gives each of its findings exactly one complete disposition"
-// pdd-claim: An answer is not a valid repair when a finding of the block does not have exactly one disposition, or when that disposition is not complete: a rejection needs a clause that is not blank, and a deferral needs a reason that is not blank and a due day from today to today plus max_deferral_days, both included (depends on the open choices: two equal dispositions for one finding are not valid; both ends of the range of due days are accepted, today and today plus max_deferral_days; a due day before today is not complete; a text with only bytes up to 0x20 is blank and does not count).
+// pdd-claim: An answer is not a valid repair when a finding of the block does not have exactly one disposition, or when that disposition is not complete: a rejection needs a clause that is not blank, and a deferral needs a reason that is not blank and a due day from today to today plus max_deferral_days, both included (decision 0009: two dispositions for one finding make the answer invalid, also when they are equal; a blank text, with only bytes up to 0x20, counts as missing; a due day from today to the limit is accepted, both included).
 use vstd::prelude::*;
 use crate::facts::spec::*;
 
@@ -64,8 +64,7 @@ proof fn lemma_drop_disposition(finding: u32, dispositions: Seq<FindingDispositi
 
 proof fn lemma_accepts(block: OpenBlock, answer: Answer, today: u32, max_deferral_days: u32)
     requires
-        each_finding_has_one_disposition(block.findings, answer.dispositions),
-        each_disposition_is_complete(answer.dispositions, today, max_deferral_days),
+        each_finding_has_one_complete_disposition(block.findings, answer.dispositions, today, max_deferral_days),
     ensures
         answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair(block, answer, today, max_deferral_days, true),
     decreases block.findings.len(), answer.dispositions.len(), match answer.dispositions.last().disposition {
@@ -74,8 +73,8 @@ proof fn lemma_accepts(block: OpenBlock, answer: Answer, today: u32, max_deferra
     Disposition::Deferred { reason, due_day } => reason.len(),
 },
 {
-    reveal_with_fuel(each_finding_has_one_disposition, 2);
-    reveal_with_fuel(each_disposition_is_complete, 3);
+    reveal_with_fuel(each_finding_has_one_complete_disposition, 2);
+    reveal_with_fuel(each_disposition_for_finding_is_complete, 3);
     let findings = block.findings;
     let dispositions = answer.dispositions;
     let finding = findings.last();
