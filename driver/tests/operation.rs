@@ -630,6 +630,8 @@ fn an_answer_to_the_findings_starts_a_session_with_the_answer_and_a_review_with_
     assert_eq!(answer(&dir, 4, "Give the reason.", ACCEPT_1), Ok(AnswerEnd::Applied { ignored: vec![] }));
     assert_eq!((record(&dir).state.as_str(), record(&dir).phase), ("Ready", 5));
     assert!(record(&dir).findings.is_empty());
+    // The next reviewer gets the decision, and its prompt says to check the fix of an accepted finding.
+    assert!(record(&dir).decided[0].contains("Decision: accepted"), "{:?}", record(&dir).decided);
     // The stub's second review is clean only when its brief lists the decision.
     assert!(matches!(run(&dir, "pass/findings-once"), RunEnd::Done { .. }));
     let brief = fs::read_to_string(dir.join(".pdd/work/op1-6/.pdd/brief.json")).unwrap();
