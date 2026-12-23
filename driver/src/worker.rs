@@ -10,6 +10,7 @@
 //! but leaves no valid result file has none.
 
 use crate::config::Problem;
+use crate::git::git;
 use pdd_core::machine::spec::Event;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -94,19 +95,21 @@ pub enum WorkerEnd {
     Result(ResultFile),
     /// The session ended without a result file, or with one that fails its schema. The problems say which.
     NoValidResult(Vec<Problem>),
+    /// The command did not start, so there was no session.
+    NotStarted(Problem),
     /// The session ran longer than its timeout, and the driver killed it.
     TimedOut,
 }
 
 /// The machine event and the "Schema valid" fact for a session end (decision 0008: one event per result,
 /// need-info first). Result that goes to the orchestrator -> (NeedInfo, true); other Result -> (ResultFileWritten, true);
-/// NoValidResult -> (ResultFileWritten, false), which the machine treats as an error; TimedOut ->
+/// NoValidResult and NotStarted -> (ResultFileWritten, false), which the machine treats as an error; TimedOut ->
 /// (TimeoutOrBudgetSpent, false).
 pub fn event_of(end: &WorkerEnd) -> (Event, bool) {
     match end {
         WorkerEnd::Result(r) if r.goes_to_orchestrator() => (Event::NeedInfo, true),
         WorkerEnd::Result(_) => (Event::ResultFileWritten, true),
-        WorkerEnd::NoValidResult(_) => (Event::ResultFileWritten, false),
+        WorkerEnd::NoValidResult(_) | WorkerEnd::NotStarted(_) => (Event::ResultFileWritten, false),
         WorkerEnd::TimedOut => (Event::TimeoutOrBudgetSpent, false),
     }
 }
@@ -116,13 +119,10 @@ pub fn event_of(end: &WorkerEnd) -> (Event, bool) {
 pub fn create_worktree(repo: &Path, operation: &str, phase: u32, commit: &str) -> Result<PathBuf, String> {
     let path = repo.join(".pdd").join("work").join(format!("{operation}-{phase}"));
     let branch = format!("pdd/{operation}/{phase}");
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let output = git(repo)
         .args(["worktree", "add", "-b", &branch])
         .arg(&path)
         .arg(commit)
-        .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("cannot run git: {e}"))?;
     if output.status.success() {
@@ -134,6 +134,19 @@ pub fn create_worktree(repo: &Path, operation: &str, phase: u32, commit: &str) -
             String::from_utf8_lossy(&output.stderr).trim()
         ))
     }
+}
+
+/// Remove a worktree and its branch that `create_worktree` made for this phase and that a crash left half done.
+pub fn remove_worktree(repo: &Path, operation: &str, phase: u32) -> Result<(), String> {
+    let path = repo.join(".pdd").join("work").join(format!("{operation}-{phase}"));
+    if path.exists() {
+        fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    let branch = format!("pdd/{operation}/{phase}");
+    let _ = git(repo).args(["worktree", "prune"]).output();
+    // The branch may not exist yet: creating the worktree again reports any real problem.
+    let _ = git(repo).args(["branch", "-D", &branch]).output();
+    Ok(())
 }
 
 fn problem(file: &Path, reason: impl Into<String>) -> Problem {
@@ -254,7 +267,7 @@ pub fn run_worker(command: &[String], worktree: &Path, brief_path: &Path, brief:
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
-            return WorkerEnd::NoValidResult(vec![problem(Path::new(program), format!("cannot start the session: {e}"))]);
+            return WorkerEnd::NotStarted(problem(Path::new(program), format!("cannot start the session: {e}")));
         }
     };
     let deadline = Instant::now() + timeout;

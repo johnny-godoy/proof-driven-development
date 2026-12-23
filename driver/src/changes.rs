@@ -3,35 +3,35 @@
 //! The core decides whether a path is allowed (`pdd_core::facts::decide::path_allowed`, PROVEN ON CODE). This module is
 //! the I/O around it (SAMPLED ON CODE): it asks git for the changed paths and splits them into parts.
 
+use crate::git::{entry_type, git_bytes};
 use pdd_core::facts::decide::{part_is_name, path_allowed, ExecAllowedOutput};
 use std::path::Path;
-use std::process::Command;
-
-/// The modes of a tree entry that point somewhere else. The path check sees only the path of the entry.
-const SYMLINK: &str = "120000";
-const SUBMODULE: &str = "160000";
 
 fn parts(path: &[u8]) -> Vec<Vec<u8>> {
     path.split(|b| *b == b'/').map(|p| p.to_vec()).collect()
 }
 
-/// The entries of `outputs`, as the core reads them: a final `/` marks a directory. An entry with a part that is not a
-/// name, such as `./`, `/` or `a//b`, would allow nothing, so it is an error here, before a session starts.
-pub fn allowed_outputs(entries: &[String]) -> Result<Vec<ExecAllowedOutput>, String> {
-    entries
-        .iter()
-        .map(|entry| {
-            let (path, directory) = match entry.strip_suffix('/') {
-                Some(path) => (path, true),
-                None => (entry.as_str(), false),
-            };
-            let path = parts(path.as_bytes());
-            if !path.iter().all(part_is_name) {
-                return Err(format!("the output '{entry}' does not name a file or a directory of the repository"));
-            }
-            Ok(if directory { ExecAllowedOutput::Directory(path) } else { ExecAllowedOutput::File(path) })
-        })
-        .collect()
+/// The entries of `outputs`, as the core reads them. The commit `base`, where the operation starts, says whether an entry
+/// is a directory (decision 0009). For a path that does not exist there, a final `/` says that it will be one.
+///
+/// An entry with a part that is not a name, such as `./`, `/` or `a//b`, would allow nothing, and an entry such as
+/// `file.rs/` contradicts the repository. Both are errors here, before a session starts.
+pub fn allowed_outputs(repo: &Path, base: &str, entries: &[String]) -> Result<Vec<ExecAllowedOutput>, String> {
+    let mut outputs = Vec::new();
+    for entry in entries {
+        let name = entry.strip_suffix('/').unwrap_or(entry);
+        let path = parts(name.as_bytes());
+        if !path.iter().all(part_is_name) {
+            return Err(format!("the output '{entry}' does not name a file or a directory of the repository"));
+        }
+        let directory = match entry_type(repo, base, name)?.map(|kind| kind == "tree") {
+            Some(false) if name != entry => return Err(format!("the output '{entry}' ends in /, but {name} is not a directory")),
+            Some(directory) => directory,
+            None => name != entry,
+        };
+        outputs.push(if directory { ExecAllowedOutput::Directory(path) } else { ExecAllowedOutput::File(path) });
+    }
+    Ok(outputs)
 }
 
 /// Each change between the commits `base` and `candidate` that `outputs` does not allow, in plain words. `base` must be
@@ -39,35 +39,23 @@ pub fn allowed_outputs(entries: &[String]) -> Result<Vec<ExecAllowedOutput>, Str
 /// attempt counts too.
 ///
 /// Renames are not detected, so a rename is a delete and an add, and both paths are checked. Replacement refs are
-/// ignored: a session can write them, and they would show git another content for `base`.
+/// ignored: a session can write them, and they would show git another content for `base`. A symbolic link or a submodule
+/// follows the same rule as a file: the check sees its own path, not where it points (decision 0009).
 pub fn forbidden_changes(
     repo: &Path,
     base: &str,
     candidate: &str,
     outputs: &Vec<ExecAllowedOutput>,
 ) -> Result<Vec<String>, String> {
-    let out = Command::new("git")
-        .args(["--no-replace-objects", "diff-tree", "-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none"])
-        .args([base, candidate, "--"])
-        .current_dir(repo)
-        .output()
-        .map_err(|e| format!("git diff-tree: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("git diff-tree: {}", String::from_utf8_lossy(&out.stderr).trim()));
-    }
+    let how = ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none", base, candidate, "--"];
+    let out = git_bytes(repo, &how)?;
     let mut forbidden = Vec::new();
-    let mut fields = out.stdout.split(|b| *b == 0);
+    let mut fields = out.split(|b| *b == 0);
     // Each change is two fields: ":<old mode> <new mode> <old hash> <new hash> <letter>", then the raw path.
-    while let Some(info) = fields.next().filter(|f| !f.is_empty()) {
-        let info = String::from_utf8_lossy(info).into_owned();
+    while fields.next().is_some_and(|info| !info.is_empty()) {
         let path = fields.next().ok_or("git diff-tree gives a change with no path")?;
-        let mode = info.split(' ').nth(1).ok_or("git diff-tree gives a change with no mode")?;
-        let shown = String::from_utf8_lossy(path);
-        if mode == SYMLINK || mode == SUBMODULE {
-            let what = if mode == SYMLINK { "a symbolic link" } else { "a submodule" };
-            forbidden.push(format!("{shown} is {what}, and an operation may not add or change one"));
-        } else if !path_allowed(&parts(path), outputs) {
-            forbidden.push(format!("{shown} is not in the outputs of the operation"));
+        if !path_allowed(&parts(path), outputs) {
+            forbidden.push(format!("{} is not in the outputs of the operation", String::from_utf8_lossy(path)));
         }
     }
     Ok(forbidden)

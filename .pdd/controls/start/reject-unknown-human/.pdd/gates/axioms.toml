@@ -1,0 +1,7 @@
+name = "axioms"
+kinds = ["proof"]
+when = "every-commit"
+cost_rank = 30
+command = ["python3", "stage0/run.py"]
+inputs = ["core/**/*.rs"]
+negative_controls = ["uses-admit"]

@@ -199,13 +199,13 @@ fn a_result_path_outside_the_worktree_is_no_valid_result() {
 }
 
 #[test]
-fn a_command_that_cannot_start_is_no_valid_result() {
+fn a_command_that_cannot_start_is_no_session() {
     let repo = fresh_repo("no-program");
     let b = brief(1);
     let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
     let end = run_worker(&["/nonexistent/claude".to_string()], &wt, &brief_path, &b, LONG);
-    assert!(matches!(end, WorkerEnd::NoValidResult(_)), "got {end:?}");
+    assert!(matches!(end, WorkerEnd::NotStarted(_)), "got {end:?}");
 }
 
 #[test]

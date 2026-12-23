@@ -7,7 +7,7 @@
 //! - `pdd answer FILE [REPO]`: hand the owner's answer to the blocked operation that FILE names (proposal 0010, part 5).
 //!
 //! Exit code 0 when the check passes, the operation is Done or the answer settles the block, 1 when the driver must stop or the operation is
-//! Blocked or Cancelled, 2 on a usage error.
+//! Blocked or Cancelled, 2 on a usage error, 3 when the operation is Done and nobody reviewed the change.
 
 use pdd_driver::answer::{read_answer, OwnerRules};
 use pdd_driver::operation::{answer_operation, run_operation, AnswerEnd, RunEnd, Settings};
@@ -46,8 +46,12 @@ fn run(repo: &Path, operation: &str) -> ExitCode {
         model: worker.command.first().cloned().unwrap_or_default(),
     };
     let (json, code) = match run_operation(repo, &config, operation, &settings) {
-        Ok(RunEnd::Done { commit }) => {
-            (serde_json::json!({ "end": "done", "commit": commit, "next": "review this commit and merge it" }), 0)
+        Ok(RunEnd::Done { commit, no_reviewer: None }) => {
+            (serde_json::json!({ "end": "done", "commit": commit, "next": "read this commit and merge it" }), 0)
+        }
+        Ok(RunEnd::Done { commit, no_reviewer: Some(why) }) => {
+            let warning = format!("NOBODY REVIEWED THIS CHANGE: {why}");
+            (serde_json::json!({ "end": "done", "commit": commit, "warning": warning, "next": "review this commit yourself" }), 3)
         }
         Ok(RunEnd::Blocked { phase }) => {
             (serde_json::json!({ "end": "blocked", "phase": phase, "pending": "plan/pending.jsonl" }), 1)
@@ -70,8 +74,13 @@ fn answer(repo: &Path, file: &Path) -> ExitCode {
         }
     };
     let (json, code) = match answer_operation(repo, &OwnerRules::read(&config.project), &answer) {
-        Ok(AnswerEnd::Applied) => {
-            (serde_json::json!({ "answer": "applied", "next": format!("pdd run {}", answer.operation) }), 0)
+        Ok(AnswerEnd::Applied { ignored }) => {
+            let warnings: Vec<String> = ignored
+                .iter()
+                .map(|n| format!("the block has no finding {n}: the decision for it was ignored"))
+                .collect();
+            let next = format!("pdd run {}", answer.operation);
+            (serde_json::json!({ "answer": "applied", "warnings": warnings, "next": next }), 0)
         }
         Ok(AnswerEnd::NotValid(mistakes)) => {
             (serde_json::json!({ "answer": "not valid, nothing changed", "mistakes": mistakes }), 1)

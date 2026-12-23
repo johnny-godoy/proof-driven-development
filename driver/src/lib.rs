@@ -5,6 +5,7 @@ pub mod answer;
 pub mod changes;
 pub mod config;
 pub mod gates;
+pub(crate) mod git;
 pub mod operation;
 pub mod receipts;
 pub mod review;

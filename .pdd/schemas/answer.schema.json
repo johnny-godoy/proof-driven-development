@@ -9,9 +9,9 @@
   "properties": {
     "operation": { "description": "The id of the blocked operation.", "type": "string", "minLength": 1 },
     "block": { "description": "The number of the block, as `pdd run` prints it. An answer to an older block changes nothing.", "type": "integer", "minimum": 0, "maximum": 4294967295 },
-    "text": { "description": "The answer. The next session reads it.", "type": "string" },
+    "text": { "description": "The answer. The next session reads it. It may be empty only when the block has findings.", "type": "string" },
     "findings": {
-      "description": "One decision for each finding of the block.",
+      "description": "One decision for each finding of the block. A decision for any other number is ignored, with a warning.",
       "type": "array",
       "items": {
         "oneOf": [

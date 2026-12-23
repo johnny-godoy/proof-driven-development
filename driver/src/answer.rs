@@ -32,7 +32,8 @@ pub enum Decision {
     Deferred { number: u32, reason: String, due: String },
 }
 
-/// Read an answer file and check it against its schema.
+/// Read an answer file and check its form: the schema, and that each due date is a date. The form counts for the whole
+/// file, also for a decision that the core later ignores.
 pub fn read_answer(path: &Path) -> Result<Answer, Vec<Problem>> {
     let problem = |reason: String| vec![Problem { file: path.display().to_string(), reason }];
     let text = fs::read_to_string(path).map_err(|e| problem(format!("cannot read: {e}")))?;
@@ -112,7 +113,7 @@ fn exec(d: &Decision) -> Result<ExecFindingDisposition, String> {
 /// The core's answer to "does this answer settle the open block?". `findings` holds the numbers of the findings of the
 /// review that led to the block.
 pub fn settles(block: u32, findings: Vec<u32>, answer: &Answer, owner: &OwnerRules) -> Result<bool, String> {
-    let defers = answer.findings.iter().any(|d| matches!(d, Decision::Deferred { .. }));
+    let defers = answer.findings.iter().any(|d| matches!(d, Decision::Deferred { .. }) && findings.contains(&d.number()));
     // Without a deferral the core never reads the two numbers.
     let (today, max_deferral_days) = if defers { owner.deferral()? } else { (0, 0) };
     let dispositions = answer.findings.iter().map(exec).collect::<Result<Vec<_>, _>>()?;
@@ -138,10 +139,7 @@ pub fn mistakes(findings: &[Finding], answer: &Answer, owner: &OwnerRules) -> Ve
             n => out.push(format!("finding {} has {n} decisions", f.number)),
         }
     }
-    for d in &answer.findings {
-        if !findings.iter().any(|f| f.number == d.number()) {
-            out.push(format!("the block has no finding {}", d.number()));
-        }
+    for d in answer.findings.iter().filter(|d| findings.iter().any(|f| f.number == d.number())) {
         let complete = match (exec(d), owner.deferral()) {
             (Ok(e), Ok((today, max))) => disposition_complete(&e.disposition, today, max),
             (Ok(e), Err(_)) => disposition_complete(&e.disposition, 0, 0),
@@ -159,27 +157,30 @@ pub fn mistakes(findings: &[Finding], answer: &Answer, owner: &OwnerRules) -> Ve
         }
     }
     if out.is_empty() {
-        out.push("the text of the answer is empty".into());
+        out.push("the block has no findings, so the answer needs a text".into());
     }
     out
 }
 
-/// Each decision with the finding that it is about, in plain words, for the next sessions.
+/// The numbers in the answer that no finding of the block has. The core ignores their decisions (decision 0009).
+pub fn unknown_findings(findings: &[Finding], answer: &Answer) -> Vec<u32> {
+    let known = |n: u32| findings.iter().any(|f| f.number == n);
+    answer.findings.iter().map(Decision::number).filter(|n| !known(*n)).collect()
+}
+
+/// Each finding of the block with its decision, in plain words, for the next sessions.
 pub fn decisions(findings: &[Finding], answer: &Answer) -> Vec<String> {
-    let text = |n: u32| findings.iter().find(|f| f.number == n).map(|f| f.text.as_str()).unwrap_or_default();
-    answer
-        .findings
-        .iter()
-        .map(|d| match d {
-            Decision::Accepted { number } => format!("Finding: {} Decision: accepted, fix it.", text(*number)),
-            Decision::Rejected { number, clause } => {
-                format!("Finding: {} Decision: rejected, because of this clause: {clause}", text(*number))
-            }
-            Decision::Deferred { number, reason, due } => {
-                format!("Finding: {} Decision: deferred until {due}, do not fix it now: {reason}", text(*number))
-            }
-        })
-        .collect()
+    let mut out = Vec::new();
+    for f in findings {
+        let decision = match answer.findings.iter().find(|d| d.number() == f.number) {
+            Some(Decision::Accepted { .. }) => "accepted, fix it.".to_string(),
+            Some(Decision::Rejected { clause, .. }) => format!("rejected, because of this clause: {clause}"),
+            Some(Decision::Deferred { reason, due, .. }) => format!("deferred until {due}, do not fix it now: {reason}"),
+            None => continue,
+        };
+        out.push(format!("Finding: {} Decision: {decision}", f.text));
+    }
+    out
 }
 
 #[cfg(test)]

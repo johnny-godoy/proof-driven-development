@@ -231,6 +231,15 @@ pub fn append_record(path: &Path, content: &Value) -> Result<String, Problem> {
     Ok(line)
 }
 
+/// The content of each entry of the log, from the first.
+pub(crate) fn log_contents(path: &Path) -> Result<Vec<Value>, Problem> {
+    let log = read_log(path)?;
+    log.entries
+        .iter()
+        .map(|e| serde_json::from_slice(&e.content).map_err(|e| problem(path, format!("content: {e}"))))
+        .collect()
+}
+
 /// Check a receipt, as JSON, against the receipt schema. Reports every problem.
 pub fn check_receipt(value: &Value, source: &Path) -> Result<Receipt, Vec<Problem>> {
     let schema: Value = serde_json::from_str(RECEIPT_SCHEMA).expect("the committed schema is valid JSON");
