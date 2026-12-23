@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-23), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e` |
@@ -142,3 +142,4 @@ Accepting this proposal approves these, and each lands in the pull request that 
 ## Change History
 
 - 2026-12-23: Draft.
+- 2026-12-23: Accepted by the owner in chat ("accepted").
