@@ -367,6 +367,18 @@ def two_unit_controls():
     report(("flip-arm", "true", "false") in found and ("move-bound", "<=", "<") in found
            and {repl for op, _, repl in found if op == "drop-side"} == {"is_name(xs)", "day <= due"},
            "a match arm flips, a bound moves, and each side of `&&` is dropped", found)
+    block = """pub open spec fn mutant_all(xs: Seq<u8>) -> bool
+    decreases xs.len(),
+{
+    xs.len() == 0 || {
+        &&& xs.last() > 0
+        &&& mutant_all(xs.drop_last())
+    }
+}
+"""
+    found = [(op, block[i:j], repl) for op, i, j, repl, _ in mutate_spec.sequence_sites(block, {})]
+    report([x for x in found if x[0] == "skip-check"] == [("skip-check", "xs.len() == 0", "true")],
+           "a comparison before `|| {` is skipped without its `{`, so the mutant compiles", found)
     return failures
 
 
