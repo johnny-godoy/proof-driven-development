@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: d66b58ab8122c7302297b1cbab22f999a90791599a2f4870f876d6383f6d130d
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: decisions/0010-what-may-start.md, "Answers": "**A file and a path below it count as the same place:** Yes. The second one waits."

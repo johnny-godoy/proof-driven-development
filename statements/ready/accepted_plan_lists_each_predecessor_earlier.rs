@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: b81aded3ac6c649fc721ff414735840f676d6394c627380374c8026ddea036a1
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0011-several-operations-at-once.md, section 1: "It stops before any session when the plan names an unknown operation or has a cycle."

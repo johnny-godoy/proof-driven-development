@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 476c7569c95f80734a3631b7bceb4311d78ce3acb558c022a9efbcb715e36b46
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: decisions/0010-what-may-start.md, "What follows": "Two operations conflict when one of them may write a path that the other one may write or reads: their `outputs` overlap, or the `inputs` of one overlap with the `outputs` of the other."

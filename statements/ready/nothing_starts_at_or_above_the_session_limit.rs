@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: bc8db2216580ebb5bbbd997fb552e2f6edab6346a68f8c87dceb09e6b1e284a2
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0011-several-operations-at-once.md, section 3: "At most this many worker and reviewer sessions run at once."

@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 6f1c2620f0584696170eaa2c4ce9fc7ac27248186036992188bf14c5e1205025
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0011-several-operations-at-once.md, "What is proved": "A plan is accepted exactly when each name is unique, each predecessor exists, and there is no cycle"

@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 0dd2c0e3d7f0cc738b43c6e1a1290793a8196bcc4732773a3e69ff2e0296bcb4
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: decisions/0010-what-may-start.md, "What follows": "Two operations that only read the same file do not conflict."

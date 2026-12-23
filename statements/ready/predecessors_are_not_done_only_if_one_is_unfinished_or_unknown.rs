@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: d9a3fd4ef3a989c70658b747f067691bdd65914050848098fd3d2ae41d1c9f9c
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0011-several-operations-at-once.md, "What is proved": ""All predecessors Done" is true exactly when each predecessor is Done and its commit is in the base branch"
