@@ -170,3 +170,6 @@ Accepting this proposal approves these, and each lands in the pull request that 
 - 2026-12-23: Decision 0009 changes four points, by the owner's answers to questionnaire 0010. An operation with no
   reviewer may become Done. An answer needs a text only when the block has no findings. The base commit, not a final `/`,
   says whether an output is a directory. A link or a submodule is allowed inside an allowed directory.
+- 2026-12-23: The owner approved, in chat, two settings that the list of changes to the trusted base did not name:
+  `[humans.owner] time_zone` and `[review] max_deferral_days` in `.pdd/schemas/pdd.schema.json` ("approved and merged").
+  Parts 1 to 4 of the order are merged. Part 5, the real run, is open.
