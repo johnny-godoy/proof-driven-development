@@ -31,10 +31,15 @@ pub struct Brief {
     pub phase: u32,
     /// The position of the session, for example "implementer".
     pub position: String,
-    /// The repository path of the position's prompt, for example "prompts/loop/implementer.md".
+    /// The repository path of the position's prompt, for example ".claude/agents/implementer.md".
     pub agent_file: String,
+    /// What the session must do, from the operation file.
+    pub task: String,
     /// The repository paths that the session reads.
     pub inputs: Vec<String>,
+    /// The repository paths that the session may change (proposal 0010, part 1). The check of the changed paths comes
+    /// with unit 5; until then the driver only tells the session.
+    pub outputs: Vec<String>,
     /// The path, relative to the worktree, where the session writes its result file.
     pub result_file: String,
     /// The repository path of the result schema.
@@ -43,6 +48,9 @@ pub struct Brief {
     /// For a retry: the failure log of the last attempt. The schema has no `null`, so an absent log is no field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_log: Option<String>,
+    /// After a block: the owner's answer (proposal 0010, part 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
 }
 
 /// The result file of one worker session, after its schema check.
@@ -99,7 +107,7 @@ pub fn event_of(end: &WorkerEnd) -> (Event, bool) {
 
 /// `git worktree add -b pdd/<operation>/<phase> <repo>/.pdd/work/<operation>-<phase> HEAD`. The phase is in the path
 /// and the branch, so data of an old session never passes for the live one (review finding H3).
-pub fn create_worktree(repo: &Path, operation: &str, phase: u32) -> Result<PathBuf, String> {
+pub fn create_worktree(repo: &Path, operation: &str, phase: u32, commit: &str) -> Result<PathBuf, String> {
     let path = repo.join(".pdd").join("work").join(format!("{operation}-{phase}"));
     let branch = format!("pdd/{operation}/{phase}");
     let output = Command::new("git")
@@ -107,7 +115,7 @@ pub fn create_worktree(repo: &Path, operation: &str, phase: u32) -> Result<PathB
         .arg(repo)
         .args(["worktree", "add", "-b", &branch])
         .arg(&path)
-        .arg("HEAD")
+        .arg(commit)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("cannot run git: {e}"))?;
@@ -192,13 +200,13 @@ fn kill_group(pgid: u32) {
 
 /// Kill the session and every process it started. The session runs in its own process group, so one signal to the
 /// group reaches the processes it started too, and none of them writes to the worktree after the timeout.
-fn kill_session(child: &mut std::process::Child) {
+pub(crate) fn kill_session(child: &mut std::process::Child) {
     kill_group(child.id());
     let _ = child.kill();
     let _ = child.wait();
 }
 
-/// Run `command` in `worktree` with one more argument, the prompt "Read <brief path> and do exactly what it says.",
+/// Run `command` in `worktree` with one more argument, the prompt "Read <brief path> and do exactly what it says. ...",
 /// kill it after `timeout`, then read `<worktree>/<brief.result_file>`. A timeout gives TimedOut, a missing or
 /// invalid result file gives NoValidResult, whatever the exit code.
 ///
@@ -221,7 +229,10 @@ pub fn run_worker(command: &[String], worktree: &Path, brief_path: &Path, brief:
     let Some((program, args)) = command.split_first() else {
         return WorkerEnd::NoValidResult(vec![problem(worktree, "the worker command is empty")]);
     };
-    let prompt = format!("Read {} and do exactly what it says.", brief_path.display());
+    let prompt = format!(
+        "Read {} and do exactly what it says. The file that its agent_file field names tells you how to work.",
+        brief_path.display()
+    );
     let mut cmd = Command::new(program);
     cmd.args(args)
         .arg(prompt)

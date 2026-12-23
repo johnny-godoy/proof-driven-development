@@ -3,8 +3,12 @@
   "kind": "code",
   "phase": 3,
   "position": "implementer",
+  "task": "Make example() return the sum.",
   "inputs": [
     "statements/example.md",
+    "core/src/example.rs"
+  ],
+  "outputs": [
     "core/src/example.rs"
   ],
   "result_file": ".pdd/result.json",

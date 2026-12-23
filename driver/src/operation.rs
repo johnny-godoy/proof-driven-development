@@ -22,14 +22,14 @@
 //!   error: the operation blocks, and the pending entry asks the owner to review the branch and merge it. The driver
 //!   never merges in this slice.
 //! - No read isolation: the session's worktree sits inside the repository, and nothing stops a session from writing
-//!   outside it. The driver detects it instead: it hashes `plan/` and the main checkout's `git status` before and
-//!   after the session, and a change makes the result invalid, which blocks. A sandbox comes in a later slice.
+//!   outside it. The driver detects it instead: it hashes `plan/`, the main checkout's commit and `git status`,
+//!   and the shared git configuration and hooks before and after the session, and a change makes the result invalid, which blocks. A sandbox comes in a later slice.
 //! - A session that outlives a crash of the driver is not killed on restart; the new session gets a new result file
 //!   name, so the old one's result never counts. The receipt's `model` is the worker command and `tool_versions` is
 //!   empty until the driver can ask the tools.
 
-use crate::config::{Config, Problem};
-use crate::gates::{file_sha256, result_name, run_kind, Places};
+use crate::config::{read_operation, Config, Operation, Problem};
+use crate::gates::{file_sha256, input_sha256, result_name, run_kind, Places};
 use crate::receipts::{append_record, write_receipt, Receipt};
 use crate::start::check;
 use crate::receipts::verify_log;
@@ -60,6 +60,9 @@ pub struct OpRecord {
     pub failure_log: Option<String>,
     /// The worktree of the live session, once one started.
     pub worktree: Option<String>,
+    /// The commit that the live session started from. The gates and their controls come from it, not from the
+    /// session's branch (proposal 0010, part 2). A hash names one content, so no session can change what it holds.
+    pub base: Option<String>,
     /// The block the owner must answer, set by the step that routes it, so a restart can write the pending entry
     /// again.
     pub pending: Option<Pending>,
@@ -95,11 +98,6 @@ pub struct Settings {
     pub worker_timeout: Duration,
     /// The longest time one gate command may run.
     pub gate_timeout: Duration,
-    /// The position of the worker and its prompt file, written into the brief.
-    pub position: String,
-    pub agent_file: String,
-    /// The inputs of the operation, by repository path.
-    pub inputs: Vec<String>,
     /// The `model` field of each receipt.
     pub model: String,
 }
@@ -317,11 +315,27 @@ fn write_pending(repo: &Path, record: &OpRecord) -> Result<(), String> {
     writeln!(file, "{line}").map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// What a session could change outside its worktree: the hash of every file under `plan/` and the main checkout's
-/// `git status`. The driver writes neither while the session runs.
+/// The first line that a git command prints.
+fn git_line(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .map_err(|e| format!("git {args:?}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default().to_string())
+}
+
+/// What a session could change outside its worktree: the hash of every file under `plan/`, the main checkout's commit
+/// and `git status`, and the git configuration, attributes and hooks, which every worktree shares with the main checkout. The driver writes neither while the session runs.
 fn outside_state(repo: &Path) -> Result<Vec<String>, String> {
     let mut seen = Vec::new();
-    let mut dirs = vec![repo.join("plan")];
+    let git_dir = repo.join(git_line(repo, &["rev-parse", "--git-common-dir"])?);
+    let mut dirs = vec![repo.join("plan"), git_dir.join("hooks"), git_dir.join("info")];
+    seen.push(format!("config {}", file_sha256(&git_dir.join("config")).unwrap_or_default()));
+    seen.push(format!("HEAD {}", git_line(repo, &["rev-parse", "HEAD"])?));
     while let Some(dir) = dirs.pop() {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
@@ -346,6 +360,11 @@ fn outside_state(repo: &Path) -> Result<Vec<String>, String> {
 /// Commit what the worktree holds on its branch, so the gates run on a commit and the branch exists for the owner.
 /// The brief and the result files are left out. Nothing to commit is no error.
 fn commit_worktree(worktree: &Path, operation: &str, phase: u32) -> Result<(), String> {
+    // A session can delete the worktree's `.git` file. Git would then find the main checkout, one level up.
+    let top = git_line(worktree, &["rev-parse", "--show-toplevel"])?;
+    if fs::canonicalize(&top).ok() != fs::canonicalize(worktree).ok() {
+        return Err(format!("{} is no longer a git worktree", worktree.display()));
+    }
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(["-c", "user.name=pdd", "-c", "user.email=pdd@invalid"])
@@ -367,25 +386,36 @@ fn commit_worktree(worktree: &Path, operation: &str, phase: u32) -> Result<(), S
 }
 
 /// Run the worker session of the live phase and return its event, tagged with the phase the session started in.
-fn run_session(repo: &Path, record: &mut OpRecord, s: &Settings) -> Result<(u32, Event, bool), String> {
+fn run_session(repo: &Path, op: &Operation, record: &mut OpRecord, s: &Settings) -> Result<(u32, Event, bool), String> {
     let phase = record.phase;
     let worktree = repo.join(".pdd").join("work").join(format!("{}-{phase}", record.operation));
     // A restart in Running finds the worktree of the live phase, and runs the session in it again (H4).
-    let worktree = if worktree.is_dir() { worktree } else { create_worktree(repo, &record.operation, phase)? };
+    let worktree = match &record.base {
+        Some(_) if worktree.is_dir() => worktree,
+        _ => {
+            let base = git_line(repo, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+            let path = create_worktree(repo, &record.operation, phase, &base)?;
+            record.base = Some(base);
+            path
+        }
+    };
     record.worktree = Some(worktree.display().to_string());
     store_record(repo, record)?;
     let brief = Brief {
         operation: record.operation.clone(),
         kind: record.kind.clone(),
         phase,
-        position: s.position.clone(),
-        agent_file: s.agent_file.clone(),
-        inputs: s.inputs.clone(),
+        position: op.position.clone(),
+        agent_file: format!(".claude/agents/{}.md", op.position),
+        task: op.task.clone(),
+        inputs: op.inputs.clone(),
+        outputs: op.outputs.clone(),
         // A new name on every start, so the result of a session that outlived a crash never counts.
         result_file: format!(".pdd/result-{phase}-{}.json", nonce()),
         result_schema: ".pdd/schemas/result.schema.json".into(),
         budget_seconds: s.worker_timeout.as_secs(),
         failure_log: record.failure_log.clone(),
+        answer: None,
     };
     let brief_path = write_brief(&worktree, &brief).map_err(|ps| {
         ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; ")
@@ -396,7 +426,7 @@ fn run_session(repo: &Path, record: &mut OpRecord, s: &Settings) -> Result<(u32,
     if outside_state(repo)? != before && !matches!(ev, Event::TimeoutOrBudgetSpent) {
         // The session wrote the driver's state or the main checkout: its result does not count.
         record.failure_log =
-            Some("The session changed files outside its worktree (plan/ or the main checkout).".into());
+            Some("The session changed files outside its worktree (plan/, the main checkout, or the git configuration).".into());
         store_record(repo, record)?;
         return Ok((phase, Event::ResultFileWritten, false));
     }
@@ -419,16 +449,17 @@ fn run_gates(repo: &Path, config: &Config, record: &mut OpRecord, s: &Settings) 
     append_record(&log_path(repo), &entry).map_err(|p| format!("{}: {}", p.file, p.reason))?;
     let places = Places {
         candidate: &worktree,
-        controls_root: &repo.join(".pdd").join("controls"),
+        repo,
+        commit: record.base.as_deref().ok_or("Gating with no base commit")?,
         record: &repo.join("plan").join("controls.json"),
         timeout: s.gate_timeout,
     };
     let run = run_kind(&config.gates, &record.kind, &places).map_err(|e| e.to_string())?;
     let mut failed = Vec::new();
-    for g in &run.runs {
+    for (g, output) in run.runs.iter().zip(&run.outputs) {
         let name = String::from_utf8_lossy(&g.name).into_owned();
         let file = config.gates.iter().find(|f| f.name == name).ok_or("a gate of the run has no file")?;
-        let input_hashes = file.inputs.iter().filter_map(|i| file_sha256(&worktree.join(i))).collect();
+        let input_hashes = file.inputs.iter().filter_map(|i| input_sha256(&worktree.join(i))).collect();
         let receipt = Receipt {
             gate: name.clone(),
             input_hashes,
@@ -440,7 +471,15 @@ fn run_gates(repo: &Path, config: &Config, record: &mut OpRecord, s: &Settings) 
         write_receipt(&log_path(repo), &receipt)
             .map_err(|ps| ps.iter().map(|p| p.reason.clone()).collect::<Vec<_>>().join("; "))?;
         if result_name(&g.result) != "pass" {
-            failed.push(format!("{name}: {}", result_name(&g.result)));
+            failed.push(format!("{name}: {}\n{output}", result_name(&g.result)));
+        }
+        for (control, r) in file.negative_controls.iter().zip(&g.control_results) {
+            if result_name(r) != "fail" {
+                failed.push(format!(
+                    "{name}: the gate is broken: its negative control {control} gives {}, not fail",
+                    result_name(r)
+                ));
+            }
         }
     }
     record.failure_log = if failed.is_empty() { None } else { Some(failed.join("\n")) };
@@ -450,6 +489,22 @@ fn run_gates(repo: &Path, config: &Config, record: &mut OpRecord, s: &Settings) 
         Verdict::Fail => Event::GateFails,
     };
     Ok((phase, ev))
+}
+
+/// Read `plan/operations/<id>.toml` from the commit `HEAD` of the main checkout. The working tree does not count, so a
+/// session cannot write its own task: a task becomes real only when someone commits it on the base branch.
+fn committed_operation(repo: &Path, id: &str) -> Result<Operation, String> {
+    let path = format!("plan/operations/{id}.toml");
+    let out = std::process::Command::new("git")
+        .args(["show", &format!("HEAD:{path}")])
+        .current_dir(repo)
+        .output()
+        .map_err(|e| format!("git show: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("{path} is not in the commit HEAD: write the operation file and commit it"));
+    }
+    read_operation(Path::new(&path), &String::from_utf8_lossy(&out.stdout))
+        .map_err(|ps| ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "))
 }
 
 /// `plan/lock`, held while a driver runs, so two drivers never step the same records. A crash leaves the file; the
@@ -476,12 +531,16 @@ impl Drop for Lock {
     }
 }
 
-/// Run `operation` of `kind` until it is Done, Blocked or Cancelled, or the driver must stop. A stored record is
+/// Run `operation`, which its committed operation file describes, until it is Done, Blocked or Cancelled, or the driver must stop. A stored record is
 /// picked up where it stopped.
-pub fn run_operation(repo: &Path, config: &Config, operation: &str, kind: &str, s: &Settings) -> Result<RunEnd, String> {
+pub fn run_operation(repo: &Path, config: &Config, operation: &str, s: &Settings) -> Result<RunEnd, String> {
     if !valid_operation(operation) {
         return Err(format!("the operation id '{operation}' must be letters, digits, '-', '_' and '.' only"));
     }
+    // The session and the gates run in other directories, so every path that they get must be absolute.
+    let repo = &fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
+    let op = committed_operation(repo, operation)?;
+    let kind = op.kind.as_str();
     fs::create_dir_all(repo.join("plan")).map_err(|e| e.to_string())?;
     let _lock = Lock::take(repo)?;
     let log = log_path(repo);
@@ -517,6 +576,7 @@ pub fn run_operation(repo: &Path, config: &Config, operation: &str, kind: &str, 
                 phase: 0,
                 failure_log: None,
                 worktree: None,
+                base: None,
                 pending: None,
             };
             store_record(repo, &r)?;
@@ -530,7 +590,7 @@ pub fn run_operation(repo: &Path, config: &Config, operation: &str, kind: &str, 
             "Planned" => (record.phase, Event::PredecessorFinished, facts(false)),
             "Ready" => (record.phase, Event::SlotAssigned, facts(false)),
             "Running" => {
-                let (tag, ev, valid) = run_session(repo, &mut record, s)?;
+                let (tag, ev, valid) = run_session(repo, &op, &mut record, s)?;
                 (tag, ev, facts(valid))
             }
             "Gating" => {

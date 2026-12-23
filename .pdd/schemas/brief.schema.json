@@ -11,7 +11,9 @@
     "phase",
     "position",
     "agent_file",
+    "task",
     "inputs",
+    "outputs",
     "result_file",
     "result_schema",
     "budget_seconds"
@@ -27,11 +29,18 @@
     },
     "position": { "description": "The position of the session. Example: implementer.", "type": "string", "minLength": 1 },
     "agent_file": {
-      "description": "The repository path of the position's prompt. Example: prompts/loop/implementer.md.",
+      "description": "The repository path of the position's prompt. Example: .claude/agents/implementer.md.",
       "type": "string",
       "minLength": 1
     },
+    "task": { "description": "What the session must do, from the operation file.", "type": "string", "minLength": 1 },
     "inputs": { "description": "The repository paths that the session reads.", "type": "array", "items": { "type": "string" } },
+    "outputs": {
+      "description": "The repository paths that the session may change. A path that ends in / is a directory.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
     "result_file": {
       "description": "The path, relative to the worktree, where the session writes its result file.",
       "type": "string",
@@ -39,6 +48,7 @@
     },
     "result_schema": { "description": "The repository path of the result schema.", "type": "string", "minLength": 1 },
     "budget_seconds": { "description": "The time the session may take.", "type": "integer", "minimum": 0 },
+    "answer": { "description": "After a block: the owner's answer.", "type": "string" },
     "failure_log": { "description": "For a retry: the failure log of the last attempt.", "type": "string" }
   }
 }

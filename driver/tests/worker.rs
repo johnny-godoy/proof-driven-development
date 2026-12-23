@@ -43,8 +43,11 @@ fn brief(phase: u32) -> Brief {
         kind: "code".into(),
         phase,
         position: "implementer".into(),
-        agent_file: "prompts/loop/implementer.md".into(),
+        agent_file: ".claude/agents/implementer.md".into(),
+        task: "Make example() return the sum.".into(),
         inputs: vec!["statements/example.md".into()],
+        outputs: vec!["core/src/example.rs".into()],
+        answer: None,
         result_file: ".pdd/result.json".into(),
         result_schema: ".pdd/schemas/result.schema.json".into(),
         budget_seconds: 60,
@@ -61,7 +64,7 @@ fn stub(mode: &str) -> Vec<String> {
 fn run(name: &str, mode: &str, timeout: Duration) -> (WorkerEnd, PathBuf) {
     let repo = fresh_repo(name);
     let b = brief(1);
-    let wt = create_worktree(&repo, &b.operation, b.phase).unwrap();
+    let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
     (run_worker(&stub(mode), &wt, &brief_path, &b, timeout), wt)
 }
@@ -174,7 +177,7 @@ fn a_non_zero_exit_with_a_valid_result_is_still_a_result() {
 fn an_old_result_file_never_passes_for_the_new_session() {
     let repo = fresh_repo("old-result");
     let b = brief(1);
-    let wt = create_worktree(&repo, &b.operation, b.phase).unwrap();
+    let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
     assert!(matches!(run_worker(&stub("done"), &wt, &brief_path, &b, LONG), WorkerEnd::Result(_)));
     let end = run_worker(&stub("none"), &wt, &brief_path, &b, LONG);
@@ -186,7 +189,7 @@ fn a_result_path_outside_the_worktree_is_no_valid_result() {
     let repo = fresh_repo("outside");
     let mut b = brief(1);
     b.result_file = "../result.json".into();
-    let wt = create_worktree(&repo, &b.operation, b.phase).unwrap();
+    let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
     let end = run_worker(&stub("done"), &wt, &brief_path, &b, LONG);
     let WorkerEnd::NoValidResult(p) = &end else { panic!("expected no valid result, got {end:?}") };
@@ -197,7 +200,7 @@ fn a_result_path_outside_the_worktree_is_no_valid_result() {
 fn a_command_that_cannot_start_is_no_valid_result() {
     let repo = fresh_repo("no-program");
     let b = brief(1);
-    let wt = create_worktree(&repo, &b.operation, b.phase).unwrap();
+    let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
     let end = run_worker(&["/nonexistent/claude".to_string()], &wt, &brief_path, &b, LONG);
     assert!(matches!(end, WorkerEnd::NoValidResult(_)), "got {end:?}");
@@ -206,21 +209,21 @@ fn a_command_that_cannot_start_is_no_valid_result() {
 #[test]
 fn each_phase_gets_its_own_worktree_path_and_branch() {
     let repo = fresh_repo("phases");
-    let wt0 = create_worktree(&repo, "op-7", 0).unwrap();
-    let wt1 = create_worktree(&repo, "op-7", 1).unwrap();
+    let wt0 = create_worktree(&repo, "op-7", 0, "HEAD").unwrap();
+    let wt1 = create_worktree(&repo, "op-7", 1, "HEAD").unwrap();
     assert_eq!(wt0, repo.join(".pdd/work/op-7-0"));
     assert_eq!(wt1, repo.join(".pdd/work/op-7-1"));
     assert_eq!(git(&wt0, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "pdd/op-7/0");
     assert_eq!(git(&wt1, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "pdd/op-7/1");
     let head = git(&repo, &["rev-parse", "HEAD"]);
     assert_eq!(git(&wt0, &["rev-parse", "HEAD"]), head, "a worktree starts at HEAD");
-    assert!(create_worktree(&repo, "op-7", 1).is_err(), "a phase's worktree is made once");
+    assert!(create_worktree(&repo, "op-7", 1, "HEAD").is_err(), "a phase's worktree is made once");
 }
 
 #[test]
 fn a_brief_that_fails_its_schema_is_not_written() {
     let repo = fresh_repo("bad-brief");
-    let wt = create_worktree(&repo, "op-7", 1).unwrap();
+    let wt = create_worktree(&repo, "op-7", 1, "HEAD").unwrap();
     let mut b = brief(1);
     b.position = String::new();
     let p = write_brief(&wt, &b).unwrap_err();
@@ -231,7 +234,7 @@ fn a_brief_that_fails_its_schema_is_not_written() {
 #[test]
 fn the_brief_is_written_where_the_prompt_names_it_and_reads_back() {
     let repo = fresh_repo("brief-path");
-    let wt = create_worktree(&repo, "op-7", 2).unwrap();
+    let wt = create_worktree(&repo, "op-7", 2, "HEAD").unwrap();
     let mut b = brief(2);
     b.failure_log = Some("gate verify failed".into());
     let path = write_brief(&wt, &b).unwrap();
