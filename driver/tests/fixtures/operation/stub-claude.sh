@@ -4,7 +4,7 @@
 # It writes answer.txt, which the test gate reads, and the result file that the brief names.
 mode=$1
 prompt=$2
-brief=$(printf '%s' "$prompt" | sed 's/^Read \(.*\) and do exactly what it says\.$/\1/')
+brief=$(printf '%s' "$prompt" | sed 's/^Read \(.*\) and do exactly what it says\..*$/\1/')
 result=$(tr -d '\n' < "$brief" | sed 's/.*"result_file": *"\([^"]*\)".*/\1/')
 retry=$(tr -d '\n' < "$brief" | grep -c '"failure_log": *"')
 write() {

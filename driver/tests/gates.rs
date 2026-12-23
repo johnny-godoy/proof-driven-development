@@ -280,7 +280,7 @@ fn uncommitted_changes_never_reach_the_checkout_and_it_is_removed_after_use() {
 #[test]
 fn the_output_is_the_end_of_what_the_command_printed_on_both_streams() {
     let dir = fixture("output");
-    let r = run_command(&sh("seq 1 5000; echo last >&2; exit 1"), &dir, Duration::from_secs(5));
+    let r = run_command(&sh("seq 1 5000; echo last >&2; exit 1"), &dir, &[], Duration::from_secs(5));
     assert_eq!(r.outcome, Outcome::Exited(1));
     assert!(r.output.ends_with("5000\nlast"), "{}", r.output);
     assert!(r.output.len() <= 4000);
@@ -289,7 +289,7 @@ fn the_output_is_the_end_of_what_the_command_printed_on_both_streams() {
 #[test]
 fn a_process_that_a_gate_leaves_behind_is_killed() {
     let dir = fixture("leftover");
-    let r = run_command(&sh("(sleep 0.5; echo late > late) & exit 0"), &dir, Duration::from_secs(5));
+    let r = run_command(&sh("(sleep 0.5; echo late > late) & exit 0"), &dir, &[], Duration::from_secs(5));
     assert_eq!(r.outcome, Outcome::Exited(0));
     std::thread::sleep(Duration::from_millis(900));
     assert!(!dir.join("late").exists());

@@ -9,3 +9,6 @@ mutants/*/code/
 target/
 # Worktrees of worker sessions (driver/src/worker.rs)
 .pdd/work/
+# Runtime files of the driver; only the operation files are committed (proposal 0010, open issue 2)
+plan/*
+!plan/operations/

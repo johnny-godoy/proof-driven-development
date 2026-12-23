@@ -28,8 +28,8 @@
 //!   name, so the old one's result never counts. The receipt's `model` is the worker command and `tool_versions` is
 //!   empty until the driver can ask the tools.
 
-use crate::config::{Config, Problem};
-use crate::gates::{file_sha256, result_name, run_kind, Places};
+use crate::config::{read_operation, Config, Operation, Problem};
+use crate::gates::{file_sha256, input_sha256, result_name, run_kind, Places};
 use crate::receipts::{append_record, write_receipt, Receipt};
 use crate::start::check;
 use crate::receipts::verify_log;
@@ -98,11 +98,6 @@ pub struct Settings {
     pub worker_timeout: Duration,
     /// The longest time one gate command may run.
     pub gate_timeout: Duration,
-    /// The position of the worker and its prompt file, written into the brief.
-    pub position: String,
-    pub agent_file: String,
-    /// The inputs of the operation, by repository path.
-    pub inputs: Vec<String>,
     /// The `model` field of each receipt.
     pub model: String,
 }
@@ -365,6 +360,11 @@ fn outside_state(repo: &Path) -> Result<Vec<String>, String> {
 /// Commit what the worktree holds on its branch, so the gates run on a commit and the branch exists for the owner.
 /// The brief and the result files are left out. Nothing to commit is no error.
 fn commit_worktree(worktree: &Path, operation: &str, phase: u32) -> Result<(), String> {
+    // A session can delete the worktree's `.git` file. Git would then find the main checkout, one level up.
+    let top = git_line(worktree, &["rev-parse", "--show-toplevel"])?;
+    if fs::canonicalize(&top).ok() != fs::canonicalize(worktree).ok() {
+        return Err(format!("{} is no longer a git worktree", worktree.display()));
+    }
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(["-c", "user.name=pdd", "-c", "user.email=pdd@invalid"])
@@ -386,7 +386,7 @@ fn commit_worktree(worktree: &Path, operation: &str, phase: u32) -> Result<(), S
 }
 
 /// Run the worker session of the live phase and return its event, tagged with the phase the session started in.
-fn run_session(repo: &Path, record: &mut OpRecord, s: &Settings) -> Result<(u32, Event, bool), String> {
+fn run_session(repo: &Path, op: &Operation, record: &mut OpRecord, s: &Settings) -> Result<(u32, Event, bool), String> {
     let phase = record.phase;
     let worktree = repo.join(".pdd").join("work").join(format!("{}-{phase}", record.operation));
     // A restart in Running finds the worktree of the live phase, and runs the session in it again (H4).
@@ -405,14 +405,17 @@ fn run_session(repo: &Path, record: &mut OpRecord, s: &Settings) -> Result<(u32,
         operation: record.operation.clone(),
         kind: record.kind.clone(),
         phase,
-        position: s.position.clone(),
-        agent_file: s.agent_file.clone(),
-        inputs: s.inputs.clone(),
+        position: op.position.clone(),
+        agent_file: format!(".claude/agents/{}.md", op.position),
+        task: op.task.clone(),
+        inputs: op.inputs.clone(),
+        outputs: op.outputs.clone(),
         // A new name on every start, so the result of a session that outlived a crash never counts.
         result_file: format!(".pdd/result-{phase}-{}.json", nonce()),
         result_schema: ".pdd/schemas/result.schema.json".into(),
         budget_seconds: s.worker_timeout.as_secs(),
         failure_log: record.failure_log.clone(),
+        answer: None,
     };
     let brief_path = write_brief(&worktree, &brief).map_err(|ps| {
         ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; ")
@@ -456,7 +459,7 @@ fn run_gates(repo: &Path, config: &Config, record: &mut OpRecord, s: &Settings) 
     for (g, output) in run.runs.iter().zip(&run.outputs) {
         let name = String::from_utf8_lossy(&g.name).into_owned();
         let file = config.gates.iter().find(|f| f.name == name).ok_or("a gate of the run has no file")?;
-        let input_hashes = file.inputs.iter().filter_map(|i| file_sha256(&worktree.join(i))).collect();
+        let input_hashes = file.inputs.iter().filter_map(|i| input_sha256(&worktree.join(i))).collect();
         let receipt = Receipt {
             gate: name.clone(),
             input_hashes,
@@ -488,6 +491,22 @@ fn run_gates(repo: &Path, config: &Config, record: &mut OpRecord, s: &Settings) 
     Ok((phase, ev))
 }
 
+/// Read `plan/operations/<id>.toml` from the commit `HEAD` of the main checkout. The working tree does not count, so a
+/// session cannot write its own task: a task becomes real only when someone commits it on the base branch.
+fn committed_operation(repo: &Path, id: &str) -> Result<Operation, String> {
+    let path = format!("plan/operations/{id}.toml");
+    let out = std::process::Command::new("git")
+        .args(["show", &format!("HEAD:{path}")])
+        .current_dir(repo)
+        .output()
+        .map_err(|e| format!("git show: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("{path} is not in the commit HEAD: write the operation file and commit it"));
+    }
+    read_operation(Path::new(&path), &String::from_utf8_lossy(&out.stdout))
+        .map_err(|ps| ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "))
+}
+
 /// `plan/lock`, held while a driver runs, so two drivers never step the same records. A crash leaves the file; the
 /// owner removes it once no driver runs.
 struct Lock(PathBuf);
@@ -512,12 +531,16 @@ impl Drop for Lock {
     }
 }
 
-/// Run `operation` of `kind` until it is Done, Blocked or Cancelled, or the driver must stop. A stored record is
+/// Run `operation`, which its committed operation file describes, until it is Done, Blocked or Cancelled, or the driver must stop. A stored record is
 /// picked up where it stopped.
-pub fn run_operation(repo: &Path, config: &Config, operation: &str, kind: &str, s: &Settings) -> Result<RunEnd, String> {
+pub fn run_operation(repo: &Path, config: &Config, operation: &str, s: &Settings) -> Result<RunEnd, String> {
     if !valid_operation(operation) {
         return Err(format!("the operation id '{operation}' must be letters, digits, '-', '_' and '.' only"));
     }
+    // The session and the gates run in other directories, so every path that they get must be absolute.
+    let repo = &fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
+    let op = committed_operation(repo, operation)?;
+    let kind = op.kind.as_str();
     fs::create_dir_all(repo.join("plan")).map_err(|e| e.to_string())?;
     let _lock = Lock::take(repo)?;
     let log = log_path(repo);
@@ -567,7 +590,7 @@ pub fn run_operation(repo: &Path, config: &Config, operation: &str, kind: &str, 
             "Planned" => (record.phase, Event::PredecessorFinished, facts(false)),
             "Ready" => (record.phase, Event::SlotAssigned, facts(false)),
             "Running" => {
-                let (tag, ev, valid) = run_session(repo, &mut record, s)?;
+                let (tag, ev, valid) = run_session(repo, &op, &mut record, s)?;
                 (tag, ev, facts(valid))
             }
             "Gating" => {

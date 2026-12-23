@@ -92,7 +92,7 @@ fn tail(file: &mut fs::File) -> String {
 /// Run `command` in `dir`, and kill it when it runs longer than `timeout`. The command gets no input. Its output goes
 /// to a temporary file, not a pipe, so a process that it leaves behind cannot make the driver wait. The command runs in
 /// its own process group, and the driver kills the group on every end, so nothing of one gate runs during the next.
-pub fn run_command(command: &[String], dir: &Path, timeout: Duration) -> Ran {
+pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout: Duration) -> Ran {
     let Some((program, args)) = command.split_first() else {
         return could_not_start("it is empty");
     };
@@ -110,7 +110,7 @@ pub fn run_command(command: &[String], dir: &Path, timeout: Duration) -> Ran {
         Err(e) => return could_not_start(e),
     };
     let mut cmd = Command::new(program);
-    cmd.args(args).current_dir(dir).stdin(Stdio::null()).stdout(out).stderr(err);
+    cmd.args(args).envs(env.iter().copied()).current_dir(dir).stdin(Stdio::null()).stdout(out).stderr(err);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -141,15 +141,18 @@ fn uses_base(gate: &GateFile) -> bool {
     gate.command.iter().any(|a| a.contains(BASE))
 }
 
-/// Run the gate's command in `dir`, with `{base}` replaced by `base`, and map how it ended to a result. A command that
-/// uses `{base}` when there is no checkout gives unknown.
-pub fn run_gate(gate: &GateFile, dir: &Path, base: Option<&Path>, timeout: Duration) -> (GateResult, String) {
+/// The environment variable that gives a gate the base commit, for a gate that compares the candidate with it.
+pub const BASE_COMMIT: &str = "PDD_BASE_COMMIT";
+
+/// Run the gate's command in `dir`, with `{base}` replaced by the checkout of the base commit, and map how it ended to
+/// a result. `base` is the commit and its checkout. A command that uses `{base}` when there is none gives unknown.
+pub fn run_gate(gate: &GateFile, dir: &Path, base: Option<(&str, &Path)>, timeout: Duration) -> (GateResult, String) {
     let ran = match base {
         None if uses_base(gate) => could_not_start("no checkout of the base commit"),
-        None => run_command(&gate.command, dir, timeout),
-        Some(b) => {
+        None => run_command(&gate.command, dir, &[], timeout),
+        Some((commit, b)) => {
             let command: Vec<String> = gate.command.iter().map(|a| a.replace(BASE, &b.display().to_string())).collect();
-            run_command(&command, dir, timeout)
+            run_command(&command, dir, &[(BASE_COMMIT, commit)], timeout)
         }
     };
     (adapter(ran.outcome), ran.output)
@@ -222,6 +225,11 @@ fn result_from_name(s: &str) -> Option<GateResult> {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The hash of one input of a gate: a file, or a directory with everything in it.
+pub fn input_sha256(path: &Path) -> Option<String> {
+    if path.is_dir() { dir_sha256(path) } else { file_sha256(path) }
 }
 
 /// The SHA-256 of a file's bytes, or `None` when it cannot be read.
@@ -385,7 +393,7 @@ pub fn control_results(
         .iter()
         .map(|c| {
             let dir = control_dir(controls_root, &gate.name, c);
-            if dir.is_dir() { run_gate(gate, &dir, base.map(|b| b.1), timeout).0 } else { GateResult::Unknown }
+            if dir.is_dir() { run_gate(gate, &dir, base, timeout).0 } else { GateResult::Unknown }
         })
         .collect();
     match hashes {
@@ -495,7 +503,7 @@ pub fn run_kind(gates: &[GateFile], kind: &str, places: &Places) -> Result<KindR
     for ((step, file), control_results) in planned.iter().zip(&files).zip(controls) {
         // A gate can run code of the candidate, and that code could change the checkout: each gate gets a new one.
         let base = checkout(places.repo, places.commit).map_err(RunError::Base)?;
-        let (result, output) = run_gate(file, places.candidate, Some(base.path()), places.timeout);
+        let (result, output) = run_gate(file, places.candidate, Some((places.commit, base.path())), places.timeout);
         runs.push(ExecGateRun { name: step.name.clone(), result, control_results });
         outputs.push(output);
     }
