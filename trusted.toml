@@ -47,3 +47,10 @@ spec = 12
 red_team = 16
 code = 5
 proposal = "proposals/0009-driver-runs-one-operation.md"
+
+[[mutants]]
+unit = "facts"
+spec = 33
+red_team = 20
+code = 15
+proposal = "proposals/0010-driver-runs-a-real-operation.md"
