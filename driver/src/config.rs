@@ -20,6 +20,29 @@ pub struct Project {
     pub budgets: Budgets,
     #[serde(default)]
     pub worker: Worker,
+    #[serde(default)]
+    pub humans: Humans,
+    #[serde(default)]
+    pub review: Review,
+}
+
+/// The tables `[humans.<name>]`. The driver reads the owner's time zone, for the day that "today" is.
+#[derive(Debug, Default, Clone, Deserialize)]
+pub struct Humans {
+    pub owner: Option<Human>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Human {
+    /// A name of the IANA time zone database, for example "America/Santiago".
+    pub time_zone: String,
+}
+
+/// The table `[review]`.
+#[derive(Debug, Default, Clone, Deserialize)]
+pub struct Review {
+    /// The longest time, in days, that a finding may be deferred.
+    pub max_deferral_days: Option<u32>,
 }
 
 /// The table `[worker]`: how the driver starts a worker session. The driver uses the `claude` command, not the
@@ -120,7 +143,7 @@ fn read_checked(path: &Path, schema: &str) -> Result<serde_json::Value, Vec<Prob
 }
 
 /// Check the text of one TOML file against `schema`. `path` is for messages.
-fn check_toml(path: &Path, text: &str, schema: &str) -> Result<serde_json::Value, Vec<Problem>> {
+pub(crate) fn check_toml(path: &Path, text: &str, schema: &str) -> Result<serde_json::Value, Vec<Problem>> {
     let value: toml::Value = toml::from_str(text).map_err(|e| vec![problem(path, format!("not valid TOML: {e}"))])?;
     let json = serde_json::to_value(value).map_err(|e| vec![problem(path, format!("not representable as JSON: {e}"))])?;
     let schema: serde_json::Value = serde_json::from_str(schema).expect("the committed schema is valid JSON");

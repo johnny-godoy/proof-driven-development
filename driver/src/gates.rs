@@ -162,7 +162,7 @@ pub fn run_gate(gate: &GateFile, dir: &Path, base: Option<(&str, &Path)>, timeou
 pub struct TempDir(PathBuf);
 
 impl TempDir {
-    fn new(what: &str) -> io::Result<TempDir> {
+    pub(crate) fn new(what: &str) -> io::Result<TempDir> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);

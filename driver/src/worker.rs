@@ -37,8 +37,8 @@ pub struct Brief {
     pub task: String,
     /// The repository paths that the session reads.
     pub inputs: Vec<String>,
-    /// The repository paths that the session may change (proposal 0010, part 1). The check of the changed paths comes
-    /// with unit 5; until then the driver only tells the session.
+    /// The repository paths that the session may change (proposal 0010, part 1). The driver checks the changed paths
+    /// after the session (`changes.rs`).
     pub outputs: Vec<String>,
     /// The path, relative to the worktree, where the session writes its result file.
     pub result_file: String,
@@ -51,6 +51,12 @@ pub struct Brief {
     /// After a block: the owner's answer (proposal 0010, part 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
+    /// For a reviewer: the path of the diff to review, relative to its checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    /// For a reviewer: each earlier finding that the owner decided, with the decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decided: Vec<String>,
 }
 
 /// The result file of one worker session, after its schema check.

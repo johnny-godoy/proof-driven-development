@@ -48,6 +48,8 @@ fn brief(phase: u32) -> Brief {
         inputs: vec!["statements/example.md".into()],
         outputs: vec!["core/src/example.rs".into()],
         answer: None,
+        change: None,
+        decided: vec![],
         result_file: ".pdd/result.json".into(),
         result_schema: ".pdd/schemas/result.schema.json".into(),
         budget_seconds: 60,
