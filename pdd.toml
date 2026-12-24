@@ -10,6 +10,10 @@ time_zone = "America/Santiago"
 [review]
 max_deferral_days = 30
 
+# Worker and reviewer sessions together (proposal 0011, part 3). Each one uses the limits of your subscription.
+[pool]
+sessions = 2
+
 [worker]
 # `dontAsk` denies every tool that the list does not name. The option that takes a list must not come last: the driver
 # adds the prompt as the last argument, and the list would take it.
