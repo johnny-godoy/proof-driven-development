@@ -68,7 +68,7 @@ fn run(repo: &Path, kind: &str) -> KindRun {
     let candidate = repo.join("candidate");
     let commit = git(repo, &["rev-parse", "HEAD"]);
     let record = repo.join("record/controls.json");
-    let places = Places { candidate: &candidate, repo, commit: &commit, record: &record, timeout: TIMEOUT };
+    let places = Places { candidate: &candidate, repo, commit: &commit, record: &record, timeout: TIMEOUT, mark: "test-mark" };
     run_kind(&gates(repo), kind, &places).expect("the core gives a plan")
 }
 
@@ -95,10 +95,10 @@ fn the_adapter_maps_exit_zero_to_pass_one_to_fail_and_the_rest_to_unknown() {
     let dir = repo.join("candidate");
     let started = Instant::now();
     let results = vec![
-        run_gate(gate("accepts-all"), &dir, None, TIMEOUT).0,
-        run_gate(gate("exits-one"), &dir, None, TIMEOUT).0,
-        run_gate(gate("sleeps"), &dir, None, TIMEOUT).0,
-        run_gate(gate("no-such-program"), &dir, None, TIMEOUT).0,
+        run_gate(gate("accepts-all"), &dir, None, TIMEOUT, "test-mark").0,
+        run_gate(gate("exits-one"), &dir, None, TIMEOUT, "test-mark").0,
+        run_gate(gate("sleeps"), &dir, None, TIMEOUT, "test-mark").0,
+        run_gate(gate("no-such-program"), &dir, None, TIMEOUT, "test-mark").0,
     ];
     assert_eq!(names(&results), vec!["pass", "fail", "unknown", "unknown"]);
     assert!(started.elapsed() < Duration::from_secs(3), "the timeout did not stop `sleep 5`");
@@ -194,7 +194,7 @@ fn a_kind_without_a_plan_from_the_core_is_an_error() {
     let candidate = repo.join("candidate");
     let commit = git(&repo, &["rev-parse", "HEAD"]);
     let record = repo.join("record/controls.json");
-    let places = Places { candidate: &candidate, repo: &repo, commit: &commit, record: &record, timeout: TIMEOUT };
+    let places = Places { candidate: &candidate, repo: &repo, commit: &commit, record: &record, timeout: TIMEOUT, mark: "test-mark" };
     assert!(run_kind(&all, "sound", &places).is_err());
     assert_eq!(control_runs(&repo), 0, "no gate runs without a plan");
 }
@@ -280,7 +280,7 @@ fn uncommitted_changes_never_reach_the_checkout_and_it_is_removed_after_use() {
 #[test]
 fn the_output_is_the_end_of_what_the_command_printed_on_both_streams() {
     let dir = fixture("output");
-    let r = run_command(&sh("seq 1 5000; echo last >&2; exit 1"), &dir, &[], Duration::from_secs(5));
+    let r = run_command(&sh("seq 1 5000; echo last >&2; exit 1"), &dir, &[], Duration::from_secs(5), "test-mark");
     assert_eq!(r.outcome, Outcome::Exited(1));
     assert!(r.output.ends_with("5000\nlast"), "{}", r.output);
     assert!(r.output.len() <= 4000);
@@ -289,7 +289,7 @@ fn the_output_is_the_end_of_what_the_command_printed_on_both_streams() {
 #[test]
 fn a_process_that_a_gate_leaves_behind_is_killed() {
     let dir = fixture("leftover");
-    let r = run_command(&sh("(sleep 0.5; echo late > late) & exit 0"), &dir, &[], Duration::from_secs(5));
+    let r = run_command(&sh("(sleep 0.5; echo late > late) & exit 0"), &dir, &[], Duration::from_secs(5), "test-mark");
     assert_eq!(r.outcome, Outcome::Exited(0));
     std::thread::sleep(Duration::from_millis(900));
     assert!(!dir.join("late").exists());

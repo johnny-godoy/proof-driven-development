@@ -63,7 +63,7 @@ fn every_control_of_stage0_fast_is_rejected_for_its_reason() {
     let controls = root().join(".pdd/controls");
     let base = Some(("no commit", root()));
     let base = base.as_ref().map(|(c, p)| (*c, p.as_path()));
-    let run = control_results(gate, &controls, base, &mut Record::default(), Duration::from_secs(120));
+    let run = control_results(gate, &controls, base, &mut Record::default(), Duration::from_secs(120), "test-mark");
     let names: Vec<_> = run.results.iter().map(result_name).collect();
     assert_eq!(names, vec!["fail"; gate.negative_controls.len()]);
 }

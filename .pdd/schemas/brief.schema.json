@@ -50,7 +50,7 @@
     "budget_seconds": { "description": "The time the session may take.", "type": "integer", "minimum": 0 },
     "change": { "description": "For a reviewer: the path of the diff to review, relative to its checkout.", "type": "string", "minLength": 1 },
     "decided": {
-      "description": "For a reviewer: each earlier finding that the owner decided, with the decision.",
+      "description": "Each earlier finding that the owner decided, with the decision. A reviewer checks that an accepted one is fixed.",
       "type": "array",
       "items": { "type": "string" }
     },

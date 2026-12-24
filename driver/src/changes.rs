@@ -11,6 +11,17 @@ fn parts(path: &[u8]) -> Vec<Vec<u8>> {
     path.split(|b| *b == b'/').map(|p| p.to_vec()).collect()
 }
 
+/// The parts of one entry of `inputs` or `outputs`. An entry with a part that is not a name, such as `./`, `/` or `a//b`,
+/// is an error.
+pub(crate) fn entry_parts(entry: &str) -> Result<Vec<Vec<u8>>, String> {
+    let path = parts(entry.strip_suffix('/').unwrap_or(entry).as_bytes());
+    if path.iter().all(part_is_name) {
+        Ok(path)
+    } else {
+        Err(format!("the entry '{entry}' does not name a file or a directory of the repository"))
+    }
+}
+
 /// The entries of `outputs`, as the core reads them. The commit `base`, where the operation starts, says whether an entry
 /// is a directory (decision 0009). For a path that does not exist there, a final `/` says that it will be one.
 ///
@@ -20,10 +31,7 @@ pub fn allowed_outputs(repo: &Path, base: &str, entries: &[String]) -> Result<Ve
     let mut outputs = Vec::new();
     for entry in entries {
         let name = entry.strip_suffix('/').unwrap_or(entry);
-        let path = parts(name.as_bytes());
-        if !path.iter().all(part_is_name) {
-            return Err(format!("the output '{entry}' does not name a file or a directory of the repository"));
-        }
+        let path = entry_parts(entry)?;
         let directory = match entry_type(repo, base, name)?.map(|kind| kind == "tree") {
             Some(false) if name != entry => return Err(format!("the output '{entry}' ends in /, but {name} is not a directory")),
             Some(directory) => directory,

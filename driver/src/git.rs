@@ -7,11 +7,13 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// A git command in `dir`, with no replacement refs, no hooks and no file system monitor.
+/// A git command in `dir`, with no replacement refs, no hooks, no file system monitor, and no cleanup in the background,
+/// which would change shared files while a session runs.
 pub(crate) fn git(dir: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
+        .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
         .current_dir(dir)
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .stdin(Stdio::null());

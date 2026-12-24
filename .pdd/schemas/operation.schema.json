@@ -12,6 +12,11 @@
     "position": { "description": "The position that does the work. Its prompt is .claude/agents/<position>.md.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "task": { "description": "What the session must do, in plain words.", "type": "string", "pattern": "[^\\s]" },
     "inputs": { "description": "The repository paths that the session reads first.", "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "after": {
+      "description": "The operations that must be Done and merged before this one starts. A name that occurs twice counts once.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+    },
     "outputs": {
       "description": "The repository paths that the session may change. A directory stands for every path inside it. For a path that does not exist yet, a final / says that it will be a directory.",
       "type": "array",

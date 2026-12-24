@@ -27,7 +27,7 @@
 use crate::config::GateFile;
 use crate::git::{git, git_bytes};
 use crate::start::exec_gate;
-use crate::worker::kill_session;
+use crate::worker::{kill_session, marked};
 use pdd_core::gate_plan::plan::{plan, verdict, ExecGate, ExecGateRun};
 use pdd_core::gate_plan::spec::{GateResult, Verdict};
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -93,8 +92,9 @@ fn tail(file: &mut fs::File) -> String {
 /// Run `command` in `dir`, and kill it when it runs longer than `timeout`. The command gets no input. Its output goes
 /// to a temporary file, not a pipe, so a process that it leaves behind cannot make the driver wait. The command runs in
 /// its own process group, and the driver kills the group on every end, so nothing of one gate runs during the next.
-pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout: Duration) -> Ran {
-    let Some((program, args)) = command.split_first() else {
+/// `mark` names the process group, so a later run of the driver can find it (`worker.rs`).
+pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout: Duration, mark: &str) -> Ran {
+    let Some(program) = command.first() else {
         return could_not_start("it is empty");
     };
     let temp = match TempDir::new("output") {
@@ -110,13 +110,8 @@ pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout
         Ok(files) => files,
         Err(e) => return could_not_start(e),
     };
-    let mut cmd = Command::new(program);
-    cmd.args(args).envs(env.iter().copied()).current_dir(dir).stdin(Stdio::null()).stdout(out).stderr(err);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
+    let mut cmd = marked(mark, command);
+    cmd.envs(env.iter().copied()).current_dir(dir).stdout(out).stderr(err);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => return could_not_start(format!("{program}: {e}")),
@@ -147,13 +142,19 @@ pub const BASE_COMMIT: &str = "PDD_BASE_COMMIT";
 
 /// Run the gate's command in `dir`, with `{base}` replaced by the checkout of the base commit, and map how it ended to
 /// a result. `base` is the commit and its checkout. A command that uses `{base}` when there is none gives unknown.
-pub fn run_gate(gate: &GateFile, dir: &Path, base: Option<(&str, &Path)>, timeout: Duration) -> (GateResult, String) {
+pub fn run_gate(
+    gate: &GateFile,
+    dir: &Path,
+    base: Option<(&str, &Path)>,
+    timeout: Duration,
+    mark: &str,
+) -> (GateResult, String) {
     let ran = match base {
         None if uses_base(gate) => could_not_start("no checkout of the base commit"),
-        None => run_command(&gate.command, dir, &[], timeout),
+        None => run_command(&gate.command, dir, &[], timeout, mark),
         Some((commit, b)) => {
             let command: Vec<String> = gate.command.iter().map(|a| a.replace(BASE, &b.display().to_string())).collect();
-            run_command(&command, dir, &[(BASE_COMMIT, commit)], timeout)
+            run_command(&command, dir, &[(BASE_COMMIT, commit)], timeout, mark)
         }
     };
     (adapter(ran.outcome), ran.output)
@@ -388,6 +389,7 @@ pub fn control_results(
     base: Option<(&str, &Path)>,
     record: &mut Record,
     timeout: Duration,
+    mark: &str,
 ) -> ControlRun {
     let commit = base.filter(|_| uses_base(gate)).map(|(commit, _)| commit.to_string());
     let hashes = current_hashes(gate, controls_root);
@@ -401,7 +403,7 @@ pub fn control_results(
         .iter()
         .map(|c| {
             let dir = control_dir(controls_root, &gate.name, c);
-            if dir.is_dir() { run_gate(gate, &dir, base, timeout).0 } else { GateResult::Unknown }
+            if dir.is_dir() { run_gate(gate, &dir, base, timeout, mark).0 } else { GateResult::Unknown }
         })
         .collect();
     match hashes {
@@ -440,6 +442,8 @@ pub struct Places<'a> {
     pub record: &'a Path,
     /// The longest time one command may run.
     pub timeout: Duration,
+    /// The mark of every process group of this run.
+    pub mark: &'a str,
 }
 
 /// What one kind's gates gave: the core's verdict and each gate's run, in the order of the plan.
@@ -498,7 +502,7 @@ pub fn run_kind(gates: &[GateFile], kind: &str, places: &Places) -> Result<KindR
     let controls_root = approved.path().join(".pdd").join("controls");
     for file in &files {
         let base = Some((places.commit, approved.path()));
-        let run = control_results(file, &controls_root, base, &mut record, places.timeout);
+        let run = control_results(file, &controls_root, base, &mut record, places.timeout, places.mark);
         if run.reran {
             controls_rerun.push(file.name.clone());
         }
@@ -511,7 +515,8 @@ pub fn run_kind(gates: &[GateFile], kind: &str, places: &Places) -> Result<KindR
     for ((step, file), control_results) in planned.iter().zip(&files).zip(controls) {
         // A gate can run code of the candidate, and that code could change the checkout: each gate gets a new one.
         let base = checkout(places.repo, places.commit).map_err(RunError::Base)?;
-        let (result, output) = run_gate(file, places.candidate, Some((places.commit, base.path())), places.timeout);
+        let checkout = Some((places.commit, base.path()));
+        let (result, output) = run_gate(file, places.candidate, checkout, places.timeout, places.mark);
         runs.push(ExecGateRun { name: step.name.clone(), result, control_results });
         outputs.push(output);
     }
