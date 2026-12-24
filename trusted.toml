@@ -54,3 +54,10 @@ spec = 35
 red_team = 28
 code = 20
 proposal = "proposals/0010-driver-runs-a-real-operation.md"
+
+[[mutants]]
+unit = "ready"
+spec = 21
+red_team = 26
+code = 2
+proposal = "proposals/0011-several-operations-at-once.md"

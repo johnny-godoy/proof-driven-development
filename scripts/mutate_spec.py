@@ -279,7 +279,8 @@ SEQUENCE_OPERATORS = """
                                               the recursive call and the mutant would not compile
     first-not-last s[s.len() - 1], s.last() ->  s[0]
     negate-eq      a == b                 ->  a != b
-    skip-check     a line `a == b`        ->  `true`: the check is skipped
+    skip-check     a line `a == b`        ->  `true`: the check is skipped; in `a == b || {` only the
+                                              comparison changes, so the block is skipped
     skip-rest      a line `&& rest`       ->  deleted: the rest of the conjunction is skipped
     flip-base      a line `true`/`false`  ->  the other value
     start-value    Seq::<u8>::empty()     ->  seq![0u8]
@@ -346,6 +347,10 @@ def sequence_sites(fn, enums=None):
     for m in re.finditer(r"^([ \t]+)(\S[^\n]* == [^\n]*?)$", fn, re.M):
         if m.start() > body and not m.group(2).startswith(("if ", "} else", "&&", "||")):
             line = fn[:m.start()].count(chr(10)) + 1
+            if m.group(2).endswith("|| {"):
+                # `a == b || {`: replace only the comparison. Without the `{`, the mutant would not compile.
+                yield "skip-check", m.start(2), m.end(2) - 5, "true", f"skip the block of line {line}"
+                continue
             arm = re.match(r"[^\n]*?(?<![=<])=> (.*?),?$", m.group(2))
             if arm and arm.group(1).endswith("{"):
                 continue  # an arm that opens a block: `true` there would leave the block dangling

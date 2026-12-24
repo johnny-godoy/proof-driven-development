@@ -71,6 +71,13 @@ jobs:
               --implementation core/src/facts/decide.rs repair_valid
               --implementation core/src/facts/decide.rs part_is_name
               --implementation core/src/facts/decide.rs path_allowed
+          - unit: ready
+            code: core/src/ready/decide.rs
+            implementations: >-
+              --implementation core/src/ready/decide.rs plan_accepted
+              --implementation core/src/ready/decide.rs predecessors_done
+              --implementation core/src/ready/decide.rs outputs_overlap
+              --implementation core/src/ready/decide.rs free_capacity
     env:
       UNIT: ${{ matrix.unit }}
       CODE: ${{ matrix.code }}
