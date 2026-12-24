@@ -167,3 +167,6 @@ Accepting this proposal approves these, and each lands in the pull request that 
     left. The driver needs `sh` and `ps`.
 - 2026-12-24: The driver change is merged. The plan now has two operations that share no file, and `pdd.toml` allows two
   sessions. One `pdd run` is the recorded run of part 4 of the order, and also the real run that proposal 0010 owes.
+- 2026-12-24: The commands `pdd cancel` and `pdd reopen` follow decision 0010. One case differs: when the owner reopens an
+  operation that itself waits for a Cancelled one, the decision says that the driver cancels it. The command refuses
+  instead and says to change the operation file first, because a cancel is final and the owner asked for the opposite.
