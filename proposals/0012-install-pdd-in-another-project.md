@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-24), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e`, section "Packaging" |
@@ -209,3 +209,7 @@ Read on 2026-12-24: [Create a marketplace](https://code.claude.com/docs/en/plugi
 - 2026-12-24: Draft. The owner asked for it in chat ("start the marketplace package proposal").
 - 2026-12-24: After the owner's answer ("we need to wait for all methods for release. why cant the driver find plugin
   files?, the rest spunds good"): the release waits for the whole method, and the agent files are in the plugin.
+- 2026-12-24: Accepted by the owner in chat ("Yes, accept it"), with the CI job and the changes to the two schemas.
+- 2026-12-24: Part 1 is built. The table in `pdd.toml` is `[plugin] directory`. The agent files of the project and of
+  that directory come from the commit `HEAD` when the run starts. The reviewer gets its file from there too, and not from the
+  older base commit of the operation. The log names the reviewer's agent file, and the receipts name the worker's.
