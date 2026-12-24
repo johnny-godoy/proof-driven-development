@@ -7,16 +7,21 @@
 //! - `pdd run OPERATION [REPO]`: run one operation until it is Done, Blocked or Cancelled (proposal 0009), and print how
 //!   it ended as JSON. An operation that has to wait does not start.
 //! - `pdd answer FILE [REPO]`: hand the owner's answer to the blocked operation that FILE names (proposal 0010, part 5).
+//! - `pdd cancel OPERATION...`: cancel the first operation, for ever. The others must be the unfinished operations that
+//!   wait for it, which are cancelled too. When a name is missing, nothing changes and the command says what to type.
+//! - `pdd reopen OPERATION... --why TEXT`: do an operation that is Done again. The others must be the operations behind it
+//!   that have work, which they drop. It works like `cancel` when a name is missing.
 //!
 //! Exit codes:
-//! - 0: the check passes, the operation is Done or merged, or the answer settles the block. For the whole plan: no
-//!   operation has a problem. Some may wait, for example for your merge.
+//! - 0: the check passes, the operation is Done or merged, the answer settles the block, or the cancel or the reopen
+//!   is made. For the whole plan: no operation has a problem. Some may wait, for example for your merge.
 //! - 1: the driver must stop, or an operation is Blocked. For one operation also: it is Cancelled or has to wait. For the
 //!   whole plan also: operations wait for each other in a circle.
 //! - 2: a usage error.
 //! - 3: an operation is Done and nobody reviewed the change.
 
 use pdd_driver::answer::{read_answer, OwnerRules};
+use pdd_driver::cancel_and_reopen::{cancel, reopen, Change};
 use pdd_driver::operation::{answer_operation, AnswerEnd, RunEnd, Settings};
 use pdd_driver::run::{run_operation, run_plan, PlanEnd};
 use serde_json::{json, Value};
@@ -24,7 +29,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-const USAGE: &str = "usage: pdd check [REPO] | pdd run | pdd run OPERATION [REPO] | pdd answer FILE [REPO]";
+const USAGE: &str = "usage: pdd check [REPO] | pdd run | pdd run OPERATION [REPO] | pdd answer FILE [REPO] | \
+                     pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT";
 
 fn check(repo: &Path) -> ExitCode {
     match pdd_driver::config::load(repo).and_then(|c| pdd_driver::start::check(&c)) {
@@ -138,6 +144,27 @@ fn answer(repo: &Path, file: &Path) -> ExitCode {
     ExitCode::from(code)
 }
 
+/// Print what a cancel or a reopen did, or what the owner must type to confirm it. `end` is the rest of that command.
+fn change(verb: &str, end: &str, target: &str, made: Result<Change, String>) -> ExitCode {
+    let (json, code) = match made {
+        Ok(Change::Made(reach)) => {
+            (json!({ verb: "done", "reopened": reach.reopened, "cancelled": reach.cancelled, "next": "pdd run" }), 0)
+        }
+        Ok(Change::MustName(reach)) => {
+            let others = reach.reopened.iter().chain(&reach.cancelled).filter(|n| *n != target);
+            let names = others.fold(target.to_string(), |all, n| format!("{all} {n}"));
+            let reason = "this command changes exactly the operations listed here; name them all to confirm";
+            (json!({
+                verb: "nothing changed", "reason": reason, "would_reopen": reach.reopened, "would_cancel": reach.cancelled,
+                "next": format!("pdd {verb} {names}{end}"),
+            }), 1)
+        }
+        Err(reason) => (json!({ verb: "error", "reason": reason }), 1),
+    };
+    println!("{json}");
+    ExitCode::from(code)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -149,6 +176,14 @@ fn main() -> ExitCode {
         ["run", op, repo] => run(&PathBuf::from(repo), Some(op)),
         ["answer", file] => answer(Path::new("."), Path::new(file)),
         ["answer", file, repo] => answer(&PathBuf::from(repo), Path::new(file)),
+        ["cancel", names @ ..] if !names.is_empty() => {
+            let owned: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            change("cancel", "", names[0], cancel(Path::new("."), &owned))
+        }
+        ["reopen", names @ .., "--why", why] if !names.is_empty() => {
+            let owned: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            change("reopen", " --why TEXT", names[0], reopen(Path::new("."), &owned, why))
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

@@ -3,6 +3,7 @@
 //!
 //! The gate `no-no` fails when a text file of the candidate holds the line "no". The stub writes "yes" to `<id>.txt`.
 
+use pdd_driver::cancel_and_reopen::{cancel, reopen, Change, Reach};
 use pdd_driver::config::load;
 use pdd_driver::operation::{load_record, RunEnd, Settings};
 use pdd_driver::receipts::{append_record, read_log, verify_log};
@@ -491,4 +492,183 @@ fn a_step_that_two_crashes_repeated_in_the_log_does_not_stop_the_plan() {
     });
     fs::write(f.repo.join("plan/ops/a.json"), record.to_string()).unwrap();
     assert_eq!(f.run(""), ["a done"]);
+}
+
+// ---------------------------------------------------------------- Cancel and reopen (decision 0010)
+
+fn strings(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+fn reach(reopened: &[&str], cancelled: &[&str]) -> Reach {
+    Reach { reopened: strings(reopened), cancelled: strings(cancelled) }
+}
+
+impl Fixture {
+    fn cancel(&self, names: &[&str]) -> Result<Change, String> {
+        cancel(&self.repo, &strings(names))
+    }
+
+    fn reopen(&self, names: &[&str]) -> Result<Change, String> {
+        reopen(&self.repo, &strings(names), "It must say more.")
+    }
+
+    fn brief(&self, op: &str) -> String {
+        let work = load_record(&self.repo, op).unwrap().unwrap().worktree.unwrap();
+        fs::read_to_string(Path::new(&work).join(".pdd/brief.json")).unwrap()
+    }
+}
+
+/// `a`, then `b` after it, then `c` after `b`, and `d` alone.
+const CHAIN: [Op; 4] = [
+    ("a", &[], &[], &["a.txt"]),
+    ("b", &["a"], &[], &["b.txt"]),
+    ("c", &["b"], &[], &["c.txt"]),
+    ("d", &[], &[], &["d.txt"]),
+];
+
+#[test]
+fn a_cancel_names_everything_that_waits_and_then_frees_the_files() {
+    let f = fixture("cancel", 1, &[CHAIN[0], CHAIN[1], CHAIN[2], ("d", &[], &["a.txt"], &["d.txt"])]);
+    assert_eq!(f.run("a=block")[0], "a blocked");
+    let work = load_record(&f.repo, "a").unwrap().unwrap().worktree.unwrap();
+    let must = Ok(Change::MustName(reach(&[], &["a", "b", "c"])));
+    assert_eq!(f.cancel(&["a"]), must);
+    assert_eq!(f.cancel(&["a", "b", "c", "d"]), must, "one name too many is a mistake too");
+    assert_eq!((f.state("a").unwrap(), f.state("b")), ("Blocked".into(), None), "nothing changed");
+
+    assert_eq!(f.cancel(&["a", "c", "b"]), Ok(Change::Made(reach(&[], &["a", "b", "c"]))));
+    assert!(!Path::new(&work).exists());
+    // d reads a.txt, which a held.
+    assert_eq!(f.run(""), ["a Cancelled", "b Cancelled", "c Cancelled", "d done"]);
+    assert!(f.cancel(&["a"]).unwrap_err().contains("already"));
+}
+
+#[test]
+fn a_cancel_stops_at_an_operation_that_is_done_and_refuses_one_that_is_merged() {
+    let f = fixture("cancel-done", 1, &CHAIN);
+    f.run("");
+    f.merge("a");
+    assert_eq!(f.run("")[1], "b done");
+    assert!(f.cancel(&["a"]).unwrap_err().contains("merged"));
+    f.merge("b");
+    f.run("");
+    // Now a merged b and a Done c are behind a. Take a back to an open state, so that it can be cancelled.
+    assert_eq!(f.reopen(&["a", "b", "c"]), Ok(Change::Made(reach(&["a", "b", "c"], &[]))));
+    assert_eq!(f.run("")[0], "a done");
+    f.merge("a");
+    assert_eq!(f.run("")[1], "b done");
+    f.edit(&[("a", &[], &[], &["a.txt"]), ("d", &["b"], &[], &["d.txt"])]);
+    assert_eq!(f.cancel(&["b", "c"]), Ok(Change::Made(reach(&[], &["b", "c"]))), "d is Done, so it stays");
+    assert_eq!(f.state("d").unwrap(), "Done");
+}
+
+#[test]
+fn a_new_operation_that_waits_for_a_cancelled_one_is_refused() {
+    let f = fixture("after-cancelled", 1, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    f.cancel(&["a"]).unwrap();
+    f.edit(&[("b", &["a"], &[], &["b.txt"])]);
+    let why = f.try_run("").unwrap_err();
+    assert!(why.contains("'b' waits for 'a', which is Cancelled"), "{why}");
+    assert!(f.sessions().is_empty());
+}
+
+#[test]
+fn a_done_operation_that_is_reopened_before_its_merge_goes_on_with_its_branch() {
+    let f = fixture("reopen-open", 1, &[("a", &[], &[], &["a.txt"]), ("b", &[], &["a.txt"], &["b.txt"])]);
+    f.run("");
+    let old = load_record(&f.repo, "a").unwrap().unwrap();
+    assert_eq!(f.reopen(&["a"]), Ok(Change::Made(reach(&["a"], &[]))));
+    assert_eq!(f.run(""), ["a done", "b waits for a: it may change a.txt, and this one reads a.txt; it is Done and waits for your merge"]);
+    assert!(f.brief("a").contains("It must say more."));
+    let new = load_record(&f.repo, "a").unwrap().unwrap();
+    assert_eq!((&new.base, new.held_since), (&old.base, old.held_since));
+    assert!(new.phase > old.phase);
+}
+
+#[test]
+fn a_reopen_sends_everything_behind_it_back_to_wait_for_the_new_version() {
+    let f = fixture("reopen-chain", 1, &CHAIN);
+    f.run("");
+    f.merge("a");
+    f.run("b=block");
+    assert_eq!(f.state("b").unwrap(), "Blocked");
+    assert_eq!(f.reopen(&["a"]), Ok(Change::MustName(reach(&["a", "b"], &[]))), "c has no work");
+    assert_eq!(f.state("a").unwrap(), "Done");
+    assert_eq!(f.reopen(&["a", "b"]), Ok(Change::Made(reach(&["a", "b"], &[]))));
+    // The driver answered the block of b itself, and b gave up its files.
+    let b = load_record(&f.repo, "b").unwrap().unwrap();
+    assert_eq!((b.state.as_str(), b.base, b.held), ("Ready", None, None));
+    assert_eq!(f.run("")[..2], ["a done", "b waits for a: it is Done and waits for your merge"]);
+    f.merge("a");
+    assert_eq!(f.run("")[..2], ["a merged", "b done"]);
+}
+
+#[test]
+fn a_reopened_operation_reserves_its_files_against_new_ones_only() {
+    let ops: [Op; 3] = [("a", &[], &[], &["a.txt", "x.txt"]), ("b", &["z"], &[], &["b.txt", "x.txt"]), ("z", &[], &[], &["z.txt"])];
+    let f = fixture("reserve", 1, &ops);
+    f.run("");
+    f.merge("a");
+    f.merge("z");
+    // b took x.txt after the merge of a, so it is earlier than the reservation: a waits, and b goes on.
+    assert_eq!(f.run("b=block")[2], "b blocked");
+    f.reopen(&["a"]).unwrap();
+    f.answer("b");
+    let ends = f.run("");
+    assert!(ends[0].starts_with("a waits for b:") && ends[2] == "b done", "{ends:?}");
+    f.merge("b");
+    // Now a new operation that comes first by name must wait for the reservation, also before a starts.
+    write_operation(&f.repo, &("0", &[], &[], &["0.txt", "x.txt"]));
+    git(&f.repo, &["add", "-A"]);
+    git(&f.repo, &["commit", "-qm", "a new one"]);
+    let ends = f.run("a=block");
+    assert!(ends[0].starts_with("0 waits for a:") && ends[1] == "a blocked", "{ends:?}");
+}
+
+#[test]
+fn a_reopen_cancels_what_can_never_start_again() {
+    // c waits for a and x. It is Done, so it survives the cancel of x, but not a reopen of a. e waits for c.
+    let ops: [Op; 4] = [
+        ("a", &[], &[], &["a.txt"]),
+        ("c", &["a", "x"], &[], &["c.txt"]),
+        ("e", &["c"], &[], &["e.txt"]),
+        ("x", &[], &[], &["x.txt"]),
+    ];
+    let f = fixture("reopen-cancels", 1, &ops);
+    f.run("");
+    f.merge("a");
+    f.edit(&[("c", &["a"], &[], &["c.txt"])]);
+    f.run("");
+    f.edit(&[("c", &["a", "x"], &[], &["c.txt"])]);
+    assert_eq!(f.cancel(&["x"]), Ok(Change::Made(reach(&[], &["x"]))));
+    assert!(f.reopen(&["c"]).unwrap_err().contains("waits for 'x', which is Cancelled"));
+    assert_eq!(f.reopen(&["a"]), Ok(Change::MustName(reach(&["a"], &["c", "e"]))));
+    assert_eq!(f.reopen(&["a", "c", "e"]), Ok(Change::Made(reach(&["a"], &["c", "e"]))));
+    assert_eq!(f.run(""), ["a done", "x Cancelled", "c Cancelled", "e Cancelled"]);
+}
+
+#[test]
+fn only_an_operation_that_is_done_reopens_and_only_with_a_reason() {
+    let f = fixture("reopen-refused", 1, &[("a", &[], &[], &["a.txt"])]);
+    assert!(f.reopen(&["a"]).unwrap_err().contains("is Planned"));
+    assert!(f.reopen(&["b"]).unwrap_err().contains("not in the commit HEAD"));
+    f.run("");
+    assert!(reopen(&f.repo, &strings(&["a"]), " ").unwrap_err().contains("say why"));
+    assert_eq!(f.state("a").unwrap(), "Done");
+}
+
+#[test]
+fn the_commands_say_what_to_type_to_confirm() {
+    let f = fixture("confirm", 1, &CHAIN);
+    let pdd = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(args).current_dir(&f.repo).output().unwrap();
+        (out.status.code().unwrap(), serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap_or_default())
+    };
+    let (code, json) = pdd(&["cancel", "b"]);
+    assert_eq!((code, json["next"].as_str().unwrap()), (1, "pdd cancel b c"));
+    assert_eq!(pdd(&["cancel", "b", "c"]).0, 0);
+    f.run("");
+    assert_eq!(pdd(&["reopen", "a", "--why", "More."]).0, 0);
+    assert_eq!(pdd(&["reopen", "a"]).0, 2);
 }

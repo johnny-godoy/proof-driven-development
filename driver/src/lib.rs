@@ -2,6 +2,7 @@
 //! (`pdd_core`) for every decision (proposal 0009).
 
 pub mod answer;
+pub mod cancel_and_reopen;
 pub mod changes;
 pub mod config;
 pub mod gates;

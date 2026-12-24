@@ -19,7 +19,7 @@ use crate::changes::allowed_outputs;
 use crate::config::{Config, Problem};
 use crate::operation::{
     begin_gates, begin_session, check_log, check_record, deliver, event_name, finish_gates, finish_session, load_record,
-    now, record_path, start_again, valid_operation, write_pending, GateJob, GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped,
+    now, record_path, reserve, start_again, valid_operation, write_pending, GateJob, GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped,
     NO_FACTS,
 };
 use crate::own_writes::OwnWrites;
@@ -283,6 +283,20 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// A reopened operation reserves its files when everything before it is finished.
+    fn reserve_for_reopened(&mut self) -> Result<(), String> {
+        let repo = self.writes.repo().to_path_buf();
+        for op in self.plan.operations.clone() {
+            let record = &self.records[&op.id];
+            let waits = record.reopened && record.held.is_none() && record.state != "Cancelled";
+            if waits && all_finished(&repo, &self.plan, &self.records, &op, &self.plan.commit) {
+                let record = self.records.get_mut(&op.id).ok_or("the operation has no record")?;
+                reserve(&mut self.writes, record, &op)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Before something starts: look for a change by others, so that it is not blamed on what starts now. Returns whether
     /// it may start.
     fn nothing_changed(&mut self) -> Result<bool, String> {
@@ -373,6 +387,10 @@ impl Run<'_> {
         }
         // Also for a session that a crash stopped: the owner may have added files since.
         record.held = Some(files);
+        if record.held_since.is_none() {
+            record.held_since = Some(self.writes.log_length()?);
+        }
+        record.reopened = false;
         if !resumed {
             let tag = record.phase;
             let facts = Facts { free_capacity: true, ..NO_FACTS };
@@ -469,7 +487,7 @@ impl Run<'_> {
 }
 
 /// Every stored record. `plan/ops` holds one file for each operation that ran.
-fn load_records(repo: &Path) -> Result<Records, String> {
+pub(crate) fn load_records(repo: &Path) -> Result<Records, String> {
     let mut records = Records::new();
     let Ok(entries) = fs::read_dir(repo.join("plan").join("ops")) else { return Ok(records) };
     for path in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")) {
@@ -504,8 +522,20 @@ fn check_operations(repo: &Path, plan: &Plan, kinds: &[KindPlan], records: &mut 
     Ok(())
 }
 
+/// An operation that waits for a Cancelled one can never start, so the plan has a mistake (decision 0010).
+fn refuse_waits_for_cancelled(plan: &Plan, records: &Records) -> Result<(), String> {
+    let is = |name: &String, state: &str| records.get(name).is_some_and(|r| r.state == state);
+    for op in plan.operations.iter().filter(|o| !is(&o.id, "Done") && !is(&o.id, "Cancelled")) {
+        if let Some(gone) = op.after.iter().find(|p| is(p, "Cancelled")) {
+            let name = &op.id;
+            return Err(format!("'{name}' waits for '{gone}', which is Cancelled: change its operation file or cancel '{name}'"));
+        }
+    }
+    Ok(())
+}
+
 /// Fill in the files of each record that an older driver wrote without them, or stop: nothing would protect them.
-fn fill_in_held_files(repo: &Path, plan: &Plan, records: &mut Records) -> Result<(), String> {
+pub(crate) fn fill_in_held_files(repo: &Path, plan: &Plan, records: &mut Records) -> Result<(), String> {
     for (name, r) in records.iter_mut().filter(|(_, r)| r.base.is_some() && r.held.is_none()) {
         match plan.get(name) {
             Some(op) => r.held = Some(Files::of(op)),
@@ -518,7 +548,7 @@ fn fill_in_held_files(repo: &Path, plan: &Plan, records: &mut Records) -> Result
 
 /// Stop each session and gate that an earlier run left when it crashed. The result of a session never counts, because a
 /// new session gets a new result file.
-fn stop_old_processes(writes: &mut OwnWrites, records: &mut Records) -> Result<(), String> {
+pub(crate) fn stop_old_processes(writes: &mut OwnWrites, records: &mut Records) -> Result<(), String> {
     for (name, record) in records.iter_mut() {
         let Some(mark) = &record.running else { continue };
         if stop_marked(mark)? {
@@ -546,6 +576,7 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
     })?;
     fill_in_held_files(repo, &plan, &mut records)?;
     check_operations(repo, &plan, &kinds, &mut records)?;
+    refuse_waits_for_cancelled(&plan, &records)?;
     let mut writes = OwnWrites::open(repo)?;
     stop_old_processes(&mut writes, &mut records)?;
     let chosen = plan.operations.iter().filter(|o| only.is_none_or(|n| n == o.id));
@@ -561,6 +592,7 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
         closed: None,
     };
     run.drop_outdated_work()?;
+    run.reserve_for_reopened()?;
     run.go();
     run.ends(only.is_none())
 }

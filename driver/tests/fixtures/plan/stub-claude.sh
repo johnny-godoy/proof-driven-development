@@ -26,7 +26,7 @@ if [ "$position" = reviewer ]; then
     esac
 else
     case $mode in
-        pass) echo yes > "$op.txt" ;;
+        pass) echo yes >> "$op.txt" ;;
         # Go on only when the session of the other operation is there too.
         meet)
             : > "$notes/$op.here"

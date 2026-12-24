@@ -10,7 +10,7 @@
 use crate::gates::file_sha256;
 use crate::git::{git_bytes, git_line};
 use crate::operation::{log_path, record_path, store_record, OpRecord};
-use crate::receipts::{append_record, write_receipt, Receipt};
+use crate::receipts::{append_record, read_log, write_receipt, Receipt};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -109,6 +109,12 @@ impl OwnWrites {
     pub(crate) fn log(&mut self, entry: &Value) -> Result<(), String> {
         let path = log_path(&self.repo);
         self.write(&path, || append_record(&path, entry).map(|_| ()).map_err(|p| format!("{}: {}", p.file, p.reason)))
+    }
+
+    /// The number of entries in the log.
+    pub(crate) fn log_length(&self) -> Result<u64, String> {
+        let log = read_log(&log_path(&self.repo)).map_err(|p| format!("{}: {}", p.file, p.reason))?;
+        Ok(log.lines.len() as u64)
     }
 
     pub(crate) fn receipt(&mut self, receipt: &Receipt) -> Result<(), String> {

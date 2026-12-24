@@ -18,7 +18,6 @@
 //!   worktree, and then a reviewer session (`review.rs`). Done means that the gates passed and the reviewer has no
 //!   finding, or that no reviewer started (decision 0009), and then the driver says so. The driver never merges: the
 //!   owner's merge lands the branch.
-//! - No command to cancel or reopen an operation, so nothing hands in those events.
 //! - No read isolation: the session's worktree sits inside the repository, and nothing stops a session from writing
 //!   outside it, also in the worktree of another session. The driver detects a change of `plan/`, the main checkout's
 //!   commit and `git status`, and the shared git configuration and hooks (`own_writes.rs`), and the result is then
@@ -83,6 +82,13 @@ pub struct OpRecord {
     /// of them starts until this one is merged or cancelled.
     #[serde(default)]
     pub held: Option<Files>,
+    /// The length of the log when the operation took or reserved its files. It gives the order in which operations did so.
+    #[serde(default)]
+    pub held_since: Option<u64>,
+    /// The operation was merged, and the owner reopened it. Until its new session starts, `held` is only a reservation
+    /// (decision 0010).
+    #[serde(default)]
+    pub reopened: bool,
     /// The mark of the live session or gate run. The driver stores it before the start, so after a crash it finds the
     /// processes and stops them.
     #[serde(default)]
@@ -111,9 +117,21 @@ impl OpRecord {
             answer: None,
             decided: vec![],
             held: None,
+            held_since: None,
+            reopened: false,
             running: None,
             pending: None,
         }
+    }
+
+    /// The next session starts from the base branch and holds nothing yet.
+    pub(crate) fn forget_work(&mut self) {
+        self.base = None;
+        self.last_commit = None;
+        self.worktree = None;
+        self.failure_log = None;
+        self.held = None;
+        self.held_since = None;
     }
 }
 
@@ -561,11 +579,15 @@ pub(crate) fn start_again(writes: &mut OwnWrites, record: &mut OpRecord) -> Resu
         "time": now(),
     });
     writes.log(&entry)?;
-    record.base = None;
-    record.last_commit = None;
-    record.worktree = None;
-    record.failure_log = None;
-    record.held = None;
+    record.forget_work();
+    writes.store(record)
+}
+
+/// Reserve the files of a reopened operation, so that nothing new takes them before its next session (decision 0010).
+pub(crate) fn reserve(writes: &mut OwnWrites, record: &mut OpRecord, op: &Operation) -> Result<(), String> {
+    record.held = Some(Files::of(op));
+    record.held_since = Some(writes.log_length()?);
+    writes.log(&json!({ "type": "reserve", "operation": op.id, "phase": record.phase, "time": now() }))?;
     writes.store(record)
 }
 
