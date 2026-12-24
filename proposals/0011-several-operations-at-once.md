@@ -161,3 +161,7 @@ Accepting this proposal approves these, and each lands in the pull request that 
     that a reopened operation reserves, have nothing that starts them, and the driver does not have them.
   - When something outside a session changes while only gates run, the gate run counts as failed, as before. It uses a
     retry when one is left. Nothing new starts in that run.
+  - An operation that started and now waits for a new predecessor drops its work and frees its files at the start of the
+    next run, also while it is Blocked. Its old branch stays in git.
+  - Each session and each gate runs under a small shell that carries a mark, so the next run finds and stops what a crash
+    left. The driver needs `sh` and `ps`.
