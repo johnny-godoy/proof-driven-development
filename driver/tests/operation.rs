@@ -45,6 +45,7 @@ fn repo(test: &str, retries: u32) -> PathBuf {
     fs::write(dir.join(".pdd/controls/has-answer/no-answer/answer.txt"), "no\n").unwrap();
     fs::create_dir_all(dir.join(".claude/agents")).unwrap();
     fs::write(dir.join(".claude/agents/reviewer.md"), "You are the reviewer.\n").unwrap();
+    fs::write(dir.join(".claude/agents/implementer.md"), "You are the implementer.\n").unwrap();
     fs::write(dir.join(".gitignore"), "plan/*\n!plan/operations/\n.pdd/work/\n").unwrap();
     write_operation(&dir, "code");
     git(&dir, &["init", "-q"]);
@@ -249,7 +250,7 @@ fn the_brief_holds_the_task_and_the_outputs_of_the_operation_file() {
     assert_eq!(v["task"], "Write yes in answer.txt.");
     assert_eq!(v["outputs"], serde_json::json!(["answer.txt", "log.txt", "docs/"]));
     assert_eq!(v["inputs"], serde_json::json!(["pdd.toml"]));
-    assert_eq!(v["agent_file"], ".claude/agents/implementer.md");
+    assert_eq!((&v["agent_file"], &v["result_schema"]), (&".pdd/agent.md".into(), &".pdd/result-schema.json".into()));
 }
 
 #[test]
@@ -731,10 +732,11 @@ fn a_reviewer_that_writes_the_drivers_state_gives_no_valid_review() {
 #[test]
 fn with_no_reviewer_the_operation_is_done_and_the_driver_says_that_nobody_reviewed_it() {
     let dir = repo("no-reviewer", 1);
-    git(&dir, &["rm", "-q", ".claude/agents/reviewer.md"]);
-    git(&dir, &["commit", "-qm", "no reviewer"]);
+    let text = fs::read_to_string(dir.join("pdd.toml")).unwrap() + "reviewer = false\n";
+    fs::write(dir.join("pdd.toml"), text).unwrap();
+    git(&dir, &["commit", "-qam", "no reviewer"]);
     let RunEnd::Done { no_reviewer: Some(why), .. } = run(&dir, "pass") else { panic!("not done without a review") };
-    assert!(why.contains("has no .claude/agents/reviewer.md"), "{why}");
+    assert!(why.contains("pdd.toml turns the reviewer off"), "{why}");
 
     // The command is gone when the reviewer must start.
     let dir = repo("reviewer-not-started", 1);

@@ -41,7 +41,7 @@ fn every_operation_of_this_repository_has_a_kind_with_gates_and_an_agent_file() 
     for path in fs::read_dir(root().join("plan/operations")).unwrap().map(|e| e.unwrap().path()) {
         let op = read_operation(&path, &fs::read_to_string(&path).unwrap()).unwrap();
         assert!(plans.iter().any(|p| p.kind == op.kind && !p.gates.is_empty()), "{}: no gates", op.id);
-        assert!(root().join(format!(".claude/agents/{}.md", op.position)).is_file(), "{}: no agent file", op.id);
+        assert!(root().join(format!("plugin/agents/{}.md", op.position)).is_file(), "{}: no agent file", op.id);
         assert!(op.inputs.iter().all(|i| root().join(i).exists()), "{}: an input is missing", op.id);
     }
 }

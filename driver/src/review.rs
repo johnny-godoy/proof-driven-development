@@ -8,18 +8,18 @@
 //! result file, which holds its notes, is not in it. What the implementer wrote in a file of the change is. The driver removes the checkout after the session. The permission to read is not
 //! a sandbox: a session that looks for the notes elsewhere on this computer can find them.
 
+use crate::agent_files::AgentFile;
 use crate::config::Operation;
 use crate::gates::{checkout, TempDir};
-use crate::git::{entry_type, git_bytes};
+use crate::git::git_bytes;
 use crate::operation::{new_mark, nonce, now, Finding, OpRecord, Settings, Start};
 use crate::own_writes::OwnWrites;
-use crate::worker::{write_brief, Brief, WorkerEnd};
+use crate::worker::{real_parents, write_session_files, Brief, WorkerEnd, AGENT_COPY, SCHEMA_COPY};
 use pdd_core::facts::decide::ExecReviewEnd;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const REVIEWER_FILE: &str = ".claude/agents/reviewer.md";
 const CHANGE: &str = ".pdd/change.diff";
 
 /// The files that Claude Code reads as instructions or settings when it finds them in a repository.
@@ -27,20 +27,6 @@ fn gives_instructions(path: &str) -> bool {
     let mut parts = path.split('/').rev();
     matches!(parts.next(), Some("CLAUDE.md" | "CLAUDE.local.md" | "AGENTS.md" | ".mcp.json" | ".claude"))
         || parts.any(|p| p == ".claude")
-}
-
-/// Make each directory above `path` a real one. A link or a file that the change put there goes away, so the driver never
-/// writes through a link to a place outside `dir`.
-fn real_parents(dir: &Path, path: &str) -> Result<(), String> {
-    let mut at = dir.to_path_buf();
-    for part in Path::new(path).parent().into_iter().flat_map(Path::components) {
-        at.push(part);
-        if !fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()) {
-            let _ = fs::remove_file(&at);
-            fs::create_dir(&at).map_err(|e| format!("{}: {e}", at.display()))?;
-        }
-    }
-    Ok(())
 }
 
 /// Put the instruction files of `base` in the checkout of `commit`, in place of those of `commit`. The change is what the
@@ -81,21 +67,22 @@ impl Review {
     }
 }
 
-/// Prepare the review of `commit`. When the repository has no reviewer, give the end of the review instead.
+/// Prepare the review of `commit`. When `pdd.toml` turned the reviewer off, `agent` is `None`: give the end of the review instead.
 pub(crate) fn begin_review(
     writes: &mut OwnWrites,
     op: &Operation,
     record: &mut OpRecord,
     commit: &str,
     s: &Settings,
+    agent: Option<&AgentFile>,
 ) -> Result<Result<Review, ExecReviewEnd>, String> {
     let repo = &writes.repo().to_path_buf();
     let phase = record.phase;
     let base = record.base.clone().ok_or("a review with no base commit")?;
-    if entry_type(repo, &base, REVIEWER_FILE)?.is_none() {
-        let why = format!("the repository has no {REVIEWER_FILE}");
+    let Some(agent) = agent else {
+        let why = "pdd.toml turns the reviewer off".into();
         return finish(writes, record, commit, ExecReviewEnd::NoReviewer, vec![], why).map(Err);
-    }
+    };
     let dir = checkout(repo, commit)?;
     instructions_of_base(repo, &base, commit, dir.path())?;
     let show = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--binary"];
@@ -108,20 +95,24 @@ pub(crate) fn begin_review(
         kind: record.kind.clone(),
         phase,
         position: "reviewer".into(),
-        agent_file: REVIEWER_FILE.into(),
+        agent_file: AGENT_COPY.into(),
         task: op.task.clone(),
         inputs: op.inputs.clone(),
         outputs: op.outputs.clone(),
         result_file: format!(".pdd/result-{phase}-{}.json", nonce()),
-        result_schema: ".pdd/schemas/result.schema.json".into(),
+        result_schema: SCHEMA_COPY.into(),
         budget_seconds: s.worker_timeout.as_secs(),
         failure_log: None,
         answer: None,
         change: Some(CHANGE.into()),
         decided: record.decided.clone(),
     };
-    let brief_path = write_brief(dir.path(), &brief)
+    let brief_path = write_session_files(dir.path(), &brief, &agent.text)
         .map_err(|ps| ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "))?;
+    // The receipts name the agent file of the worker. This entry names the one of the reviewer.
+    writes.log(&json!({
+        "type": "review-start", "operation": record.operation, "phase": phase, "agent": agent.used, "time": now(),
+    }))?;
     let mark = new_mark(record);
     record.running = Some(mark.clone());
     writes.store(record)?;

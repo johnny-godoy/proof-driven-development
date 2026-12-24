@@ -1,6 +1,7 @@
 //! pdd, the driver: a small interpreter that runs the method's deterministic steps and asks the verified core
 //! (`pdd_core`) for every decision (proposal 0009).
 
+pub mod agent_files;
 pub mod answer;
 pub mod cancel_and_reopen;
 pub mod changes;

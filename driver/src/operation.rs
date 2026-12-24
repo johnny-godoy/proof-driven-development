@@ -24,6 +24,7 @@
 //!   invalid, which blocks. A sandbox comes later.
 //! - The receipt's `model` is the worker command, and `tool_versions` is empty until the driver can ask the tools.
 
+use crate::agent_files::{AgentFile, AgentUsed};
 use crate::answer::{decisions, mistakes, settles, unknown_findings, Answer, OwnerRules};
 use crate::changes::{allowed_outputs, forbidden_changes};
 use crate::config::{Config, GateFile, Operation};
@@ -32,7 +33,7 @@ use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
 use crate::receipts::{log_contents, verify_log, Receipt};
 use crate::waits::{Files, Wait};
-use crate::worker::{create_worktree, event_of, remove_worktree, write_brief, Brief, WorkerEnd};
+use crate::worker::{create_worktree, event_of, remove_worktree, write_session_files, Brief, AGENT_COPY, BRIEF, SCHEMA_COPY, WorkerEnd};
 use pdd_core::events::filter::filtered_step;
 use pdd_core::events::spec::{Filter, FilteredStep, Refusal, Tag};
 use pdd_core::gate_plan::spec::Verdict;
@@ -92,6 +93,9 @@ pub struct OpRecord {
     /// Why the owner reopened it. Each later session reads it, also after the owner answers a question.
     #[serde(default)]
     pub why_reopened: Option<String>,
+    /// The agent file of the last worker session, for the receipts of its commit.
+    #[serde(default)]
+    pub agent: Option<AgentUsed>,
     /// The mark of the live session or gate run. The driver stores it before the start, so after a crash it finds the
     /// processes and stops them.
     #[serde(default)]
@@ -123,6 +127,7 @@ impl OpRecord {
             held_since: None,
             reopened: false,
             why_reopened: None,
+            agent: None,
             running: None,
             pending: None,
         }
@@ -427,7 +432,9 @@ fn commit_worktree(repo: &Path, worktree: &Path, operation: &str, phase: u32) ->
             .output()
             .map_err(|e| format!("git {args:?}: {e}"))
     };
-    let add = git(&["add", "-A", "--", ".", ":(exclude).pdd/brief.json", ":(exclude).pdd/result-*"])?;
+    let ours = [BRIEF, AGENT_COPY, SCHEMA_COPY, ".pdd/result-*"].map(|p| format!(":(exclude){p}"));
+    let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
+    let add = git(&[&["add", "-A", "--", "."], &ours[..]].concat())?;
     if !add.status.success() {
         return Err(format!("git add: {}", String::from_utf8_lossy(&add.stderr)));
     }
@@ -463,6 +470,7 @@ pub(crate) fn begin_session(
     op: &Operation,
     record: &mut OpRecord,
     s: &Settings,
+    agent: &AgentFile,
     head: &str,
 ) -> Result<Start, String> {
     let phase = record.phase;
@@ -472,23 +480,24 @@ pub(crate) fn begin_session(
         kind: record.kind.clone(),
         phase,
         position: op.position.clone(),
-        agent_file: format!(".claude/agents/{}.md", op.position),
+        agent_file: AGENT_COPY.into(),
         task: op.task.clone(),
         inputs: op.inputs.clone(),
         outputs: op.outputs.clone(),
         // A new name on every start, so the result of a session that outlived a crash never counts.
         result_file: format!(".pdd/result-{phase}-{}.json", nonce()),
-        result_schema: ".pdd/schemas/result.schema.json".into(),
+        result_schema: SCHEMA_COPY.into(),
         budget_seconds: s.worker_timeout.as_secs(),
         failure_log: record.failure_log.clone(),
         answer: record.words_of_the_owner(),
         change: None,
         decided: record.decided.clone(),
     };
-    let brief_path = write_brief(&worktree, &brief).map_err(|ps| {
+    let brief_path = write_session_files(&worktree, &brief, &agent.text).map_err(|ps| {
         ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; ")
     })?;
     let mark = new_mark(record);
+    record.agent = Some(agent.used.clone());
     record.running = Some(mark.clone());
     writes.store(record)?;
     Ok(Start { dir: worktree, brief_path, brief, mark })
@@ -704,10 +713,13 @@ pub(crate) fn finish_gates(
     for (g, output) in run.runs.iter().zip(&run.outputs) {
         let name = String::from_utf8_lossy(&g.name).into_owned();
         let file = config.gates.iter().find(|f| f.name == name).ok_or("a gate of the run has no file")?;
+        // Which instructions produced the change: the hash of the agent file, and the version of the plugin that has it.
+        let agent = record.agent.as_ref();
+        let inputs = file.inputs.iter().filter_map(|i| input_sha256(&candidate.path().join(i)));
         writes.receipt(&Receipt {
             gate: name.clone(),
-            input_hashes: file.inputs.iter().filter_map(|i| input_sha256(&candidate.path().join(i))).collect(),
-            tool_versions: vec![],
+            input_hashes: inputs.chain(agent.map(|a| a.sha256.clone())).collect(),
+            tool_versions: agent.and_then(|a| a.plugin.clone()).into_iter().collect(),
             result: (&g.result).into(),
             time: now(),
             model: s.model.clone(),

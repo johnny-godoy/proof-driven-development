@@ -37,6 +37,18 @@
         }
       }
     },
+    "plugin": {
+      "description": "Where the agent files come from (proposal 0012, part 1). Without this table, the driver takes the installed plugin.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "directory": {
+          "description": "A directory of this repository that holds the plugin. The driver reads it from the commit HEAD. Example: plugin.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+        }
+      }
+    },
     "pool": {
       "description": "How much runs at the same time (proposal 0011, section 3).",
       "type": "object",
@@ -59,6 +71,10 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295
+        },
+        "reviewer": {
+          "description": "Whether a reviewer session reads each change that passed the gates. Default: true.",
+          "type": "boolean"
         }
       }
     },

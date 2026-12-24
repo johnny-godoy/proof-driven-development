@@ -15,6 +15,7 @@
 //!   of a session or a gate that ran at that time counts, and nothing new starts in this run.
 //! - Sessions outlive a crash of the driver. The next run stops them before it starts anything.
 
+use crate::agent_files::{AgentFiles, REVIEWER};
 use crate::changes::allowed_outputs;
 use crate::config::{Config, Problem};
 use crate::operation::{
@@ -137,6 +138,8 @@ enum Doing {
 struct Run<'a> {
     config: &'a Config,
     s: &'a Settings,
+    /// How a session of each position works.
+    agents: AgentFiles,
     limit: u32,
     plan: Plan,
     records: Records,
@@ -362,7 +365,7 @@ impl Run<'_> {
         let op = self.plan.get(name).ok_or("the operation is not in the plan")?;
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
         let commit = record.last_commit.clone().ok_or("a review with no commit")?;
-        match begin_review(&mut self.writes, op, record, &commit, self.s)? {
+        match begin_review(&mut self.writes, op, record, &commit, self.s, self.agents.get(REVIEWER))? {
             Err(no_reviewer) => self.reviewed(name, no_reviewer).map(Some),
             Ok(review) => {
                 self.start_session(name, review.start());
@@ -416,7 +419,8 @@ impl Run<'_> {
             }
         }
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
-        let start = begin_session(&mut self.writes, &op, record, self.s, &head)?;
+        let agent = self.agents.get(&op.position).ok_or("the run read no agent file for this position")?;
+        let start = begin_session(&mut self.writes, &op, record, self.s, agent, &head)?;
         let copy = start.clone();
         self.start_session(name, copy);
         Ok(Some(Doing::Session(start)))
@@ -605,15 +609,18 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
     fill_in_held_files(repo, &plan, &mut records)?;
     check_operations(repo, &plan, &kinds, &mut records)?;
     refuse_waits_for_cancelled(&plan, &records)?;
+    let chosen: Vec<_> = plan.operations.iter().filter(|o| only.is_none_or(|n| n == o.id)).collect();
+    let may_work = chosen.iter().filter(|o| !matches!(records[&o.id].state.as_str(), "Done" | "Cancelled"));
+    let agents = AgentFiles::read(repo, &plan.commit, &config.project, may_work.map(|o| o.position.clone()))?;
     let mut writes = OwnWrites::open(repo)?;
     stop_old_processes(&mut writes, &mut records)?;
     remove_worktrees_of_cancelled(&mut writes, &mut records)?;
-    let chosen = plan.operations.iter().filter(|o| only.is_none_or(|n| n == o.id));
     let mut run = Run {
         config,
         s,
         limit: config.project.pool.sessions,
-        doing: chosen.map(|o| (o.id.clone(), Doing::Nothing)).collect(),
+        agents,
+        doing: chosen.iter().map(|o| (o.id.clone(), Doing::Nothing)).collect(),
         plan,
         records,
         live: Live::new(),

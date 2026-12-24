@@ -20,6 +20,11 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+/// What the driver writes in the directory of a session. The session does not commit it.
+pub(crate) const BRIEF: &str = ".pdd/brief.json";
+pub(crate) const AGENT_COPY: &str = ".pdd/agent.md";
+pub(crate) const SCHEMA_COPY: &str = ".pdd/result-schema.json";
+
 /// The schemas, as committed. The driver checks each file against the schema of the same commit.
 const BRIEF_SCHEMA: &str = include_str!("../../.pdd/schemas/brief.schema.json");
 const RESULT_SCHEMA: &str = include_str!("../../.pdd/schemas/result.schema.json");
@@ -33,7 +38,7 @@ pub struct Brief {
     pub phase: u32,
     /// The position of the session, for example "implementer".
     pub position: String,
-    /// The repository path of the position's prompt, for example ".claude/agents/implementer.md".
+    /// The path of the agent file of the position, relative to the worktree. The driver puts a copy there.
     pub agent_file: String,
     /// What the session must do, from the operation file.
     pub task: String,
@@ -44,7 +49,7 @@ pub struct Brief {
     pub outputs: Vec<String>,
     /// The path, relative to the worktree, where the session writes its result file.
     pub result_file: String,
-    /// The repository path of the result schema.
+    /// The path of the result schema, relative to the worktree. The driver puts a copy there.
     pub result_schema: String,
     pub budget_seconds: u64,
     /// For a retry: the failure log of the last attempt. The schema has no `null`, so an absent log is no field.
@@ -177,9 +182,36 @@ fn check_brief(value: &Value, source: &Path) -> Result<Brief, Vec<Problem>> {
         .map_err(|e| vec![problem(source, format!("schema passed but the driver cannot read it: {e}"))])
 }
 
+/// Make each directory above `path` a real one. A link or a file that the change put there goes away, so the driver never
+/// writes through a link to a place outside `dir`.
+pub(crate) fn real_parents(dir: &Path, path: &str) -> Result<(), String> {
+    let mut at = dir.to_path_buf();
+    for part in Path::new(path).parent().into_iter().flat_map(Path::components) {
+        at.push(part);
+        if !fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()) {
+            let _ = fs::remove_file(&at);
+            fs::create_dir(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Write what one session needs in its directory: the agent file, the schema of its result, and the brief, whose path this
+/// returns. A link that an earlier session left in place of one of them goes away.
+pub(crate) fn write_session_files(dir: &Path, brief: &Brief, agent: &[u8]) -> Result<PathBuf, Vec<Problem>> {
+    for (name, content) in [(AGENT_COPY, agent), (SCHEMA_COPY, RESULT_SCHEMA.as_bytes())] {
+        let path = dir.join(name);
+        real_parents(dir, name).map_err(|why| vec![problem(&path, why)])?;
+        let _ = fs::remove_file(&path);
+        fs::write(&path, content).map_err(|e| vec![problem(&path, format!("cannot write: {e}"))])?;
+    }
+    let _ = fs::remove_file(dir.join(BRIEF));
+    write_brief(dir, brief)
+}
+
 /// Check the brief against its schema and write it as `<worktree>/.pdd/brief.json`; return that path.
 pub fn write_brief(worktree: &Path, brief: &Brief) -> Result<PathBuf, Vec<Problem>> {
-    let path = worktree.join(".pdd").join("brief.json");
+    let path = worktree.join(BRIEF);
     let value = serde_json::to_value(brief).expect("a brief is representable as JSON");
     check_brief(&value, &path)?;
     let dir = path.parent().expect("the brief path has a parent");

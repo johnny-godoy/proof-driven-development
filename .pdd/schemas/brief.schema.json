@@ -29,7 +29,7 @@
     },
     "position": { "description": "The position of the session. Example: implementer.", "type": "string", "minLength": 1 },
     "agent_file": {
-      "description": "The repository path of the position's prompt. Example: .claude/agents/implementer.md.",
+      "description": "The path of the agent file of the position, relative to the worktree. The driver puts a copy there. Example: .pdd/agent.md.",
       "type": "string",
       "minLength": 1
     },
@@ -46,7 +46,7 @@
       "type": "string",
       "minLength": 1
     },
-    "result_schema": { "description": "The repository path of the result schema.", "type": "string", "minLength": 1 },
+    "result_schema": { "description": "The path of the result schema, relative to the worktree. The driver puts a copy there. Example: .pdd/result-schema.json.", "type": "string", "minLength": 1 },
     "budget_seconds": { "description": "The time the session may take.", "type": "integer", "minimum": 0 },
     "change": { "description": "For a reviewer: the path of the diff to review, relative to its checkout.", "type": "string", "minLength": 1 },
     "decided": {
