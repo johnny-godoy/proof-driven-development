@@ -153,3 +153,11 @@ Accepting this proposal approves these, and each lands in the pull request that 
     files, the two could wait for each other for ever.
   - An operation also holds the files that it reads, its `inputs`. It waits when it reads a file that another one may
     write, and when it may write a file that another one reads. This answers open issue 4.
+- 2026-12-24: The owner started the driver change in chat ("start the driver change"), before the real run of proposal
+  0010. So that run may still change the driver. What the change decides or leaves out:
+  - A run uses one commit for the plan and the base branch: the commit of the main checkout at the start. A merge counts
+    in the next run.
+  - There is no command to reopen or cancel an operation yet. So the rules of decision 0010 for these two, and for files
+    that a reopened operation reserves, have nothing that starts them, and the driver does not have them.
+  - When something outside a session changes while only gates run, the gate run counts as failed, as before. It uses a
+    retry when one is left. Nothing new starts in that run.
