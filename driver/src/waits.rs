@@ -172,8 +172,13 @@ pub(crate) fn all_finished(repo: &Path, plan: &Plan, records: &Records, op: &Ope
 
 /// The operations that hold their files, seen from a worktree that starts from `base`. An operation holds them from its
 /// first session until it is Cancelled, or Done and merged. It holds them too when its file is no longer in the plan.
-fn holders<'a>(repo: &Path, records: &'a Records, base: &str) -> Vec<(&'a str, &'a Files)> {
-    let holds = |r: &OpRecord| r.state != "Cancelled" && !is_merged(repo, r, base);
+///
+/// A reopened operation reserves its files before its session starts. A reservation does not stop `asking` when `asking`
+/// took or reserved its own files earlier: else the two could wait for each other.
+fn holders<'a>(repo: &Path, records: &'a Records, base: &str, asking: &str) -> Vec<(&'a str, &'a Files)> {
+    let mine = records.get(asking).filter(|r| r.held.is_some());
+    let is_later = |r: &OpRecord| r.reopened && mine.is_some_and(|m| m.held_since < r.held_since);
+    let holds = |r: &OpRecord| r.state != "Cancelled" && !is_merged(repo, r, base) && !is_later(r);
     let held = records.iter().filter_map(|(name, r)| r.held.as_ref().filter(|_| holds(r)).map(|h| (name.as_str(), h)));
     held.collect()
 }
@@ -188,7 +193,7 @@ pub(crate) fn has_room(
     limit: u32,
     base: &str,
 ) -> Result<bool, String> {
-    let held = holders(repo, records, base).into_iter().map(|(n, f)| f.exec(n)).collect::<Result<_, _>>()?;
+    let held = holders(repo, records, base, name).into_iter().map(|(n, f)| f.exec(n)).collect::<Result<_, _>>()?;
     Ok(free_capacity(&files.exec(name)?, running, limit, &held))
 }
 
@@ -205,6 +210,7 @@ fn how_far(repo: &Path, records: &Records, name: &str, base: &str) -> String {
         None => "has not started".into(),
         Some(r) if r.state == "Done" && !is_merged(repo, r, base) => "is Done and waits for your merge".into(),
         Some(r) if r.state == "Blocked" => "is Blocked and waits for your answer".into(),
+        Some(r) if r.state == "Planned" && r.phase > 0 => "was reopened, and its new version is not merged".into(),
         Some(r) if r.state == "Planned" || (r.state == "Ready" && r.held.is_none()) => "has not started".into(),
         // Nothing runs when the driver explains a wait.
         Some(r) if r.state == "Running" || r.state == "Gating" => "was interrupted: run it again".into(),
@@ -248,7 +254,7 @@ pub(crate) fn waits_for(repo: &Path, plan: &Plan, records: &Records, op: &Operat
         }
     }
     let files = Files::of(op).and(records.get(&op.id).and_then(|r| r.held.as_ref()));
-    for (name, held) in holders(repo, records, base) {
+    for (name, held) in holders(repo, records, base, &op.id) {
         if name != op.id && operations_conflict(&files.exec(&op.id)?, &held.exec(name)?) {
             let mut why = format!("{}; it {}", shared_file(&op.id, &files, name, held)?, how_far(repo, records, name, base));
             if plan.get(name).is_none() {

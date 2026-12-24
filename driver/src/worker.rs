@@ -137,14 +137,19 @@ pub fn create_worktree(repo: &Path, operation: &str, phase: u32, commit: &str) -
     }
 }
 
+/// Remove the directory of a worktree and make git forget it. The branch stays. A path outside `.pdd/work/` stays too.
+pub(crate) fn remove_worktree_directory(repo: &Path, path: &Path) -> Result<(), String> {
+    if path.parent() == Some(repo.join(".pdd").join("work").as_path()) && path.exists() {
+        fs::remove_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    let _ = git(repo).args(["worktree", "prune"]).output();
+    Ok(())
+}
+
 /// Remove a worktree and its branch that `create_worktree` made for this phase and that a crash left half done.
 pub fn remove_worktree(repo: &Path, operation: &str, phase: u32) -> Result<(), String> {
-    let path = repo.join(".pdd").join("work").join(format!("{operation}-{phase}"));
-    if path.exists() {
-        fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    }
+    remove_worktree_directory(repo, &repo.join(".pdd").join("work").join(format!("{operation}-{phase}")))?;
     let branch = format!("pdd/{operation}/{phase}");
-    let _ = git(repo).args(["worktree", "prune"]).output();
     // The branch may not exist yet: creating the worktree again reports any real problem.
     let _ = git(repo).args(["branch", "-D", &branch]).output();
     Ok(())

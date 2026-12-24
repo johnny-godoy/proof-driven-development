@@ -10,7 +10,7 @@
 use crate::gates::file_sha256;
 use crate::git::{git_bytes, git_line};
 use crate::operation::{log_path, record_path, store_record, OpRecord};
-use crate::receipts::{append_record, write_receipt, Receipt};
+use crate::receipts::{append_record, read_log, write_receipt, Receipt};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -94,6 +94,8 @@ impl OwnWrites {
 
     /// Do one write to `path`, and expect its result from now on.
     fn write<T>(&mut self, path: &Path, write: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        #[cfg(test)]
+        crash::count()?;
         let name = name_of(&self.repo, path);
         if file_sha256(path) != self.expected.get(&name).cloned() {
             self.differed.insert(name.clone());
@@ -109,6 +111,12 @@ impl OwnWrites {
     pub(crate) fn log(&mut self, entry: &Value) -> Result<(), String> {
         let path = log_path(&self.repo);
         self.write(&path, || append_record(&path, entry).map(|_| ()).map_err(|p| format!("{}: {}", p.file, p.reason)))
+    }
+
+    /// The number of entries in the log.
+    pub(crate) fn log_length(&self) -> Result<u64, String> {
+        let log = read_log(&log_path(&self.repo)).map_err(|p| format!("{}: {}", p.file, p.reason))?;
+        Ok(log.lines.len() as u64)
     }
 
     pub(crate) fn receipt(&mut self, receipt: &Receipt) -> Result<(), String> {
@@ -154,6 +162,29 @@ impl OwnWrites {
         self.expected.remove(CONTROLS);
         let names: Vec<String> = names.into_iter().collect();
         Ok(Some(format!("something outside the session's directory changed while it ran: {}", names.join(", "))))
+    }
+}
+
+/// A crash of the driver before one of its writes, for the unit tests.
+#[cfg(test)]
+pub(crate) mod crash {
+    use std::cell::Cell;
+
+    thread_local! { static WRITES_LEFT: Cell<Option<u32>> = const { Cell::new(None) } }
+
+    /// Let this many writes of this thread pass, and fail the ones after them. `None` lets all pass.
+    pub(crate) fn after(writes: Option<u32>) {
+        WRITES_LEFT.set(writes);
+    }
+
+    pub(super) fn count() -> Result<(), String> {
+        match WRITES_LEFT.get() {
+            Some(0) => Err("a crash of the test".into()),
+            left => {
+                WRITES_LEFT.set(left.map(|n| n - 1));
+                Ok(())
+            }
+        }
     }
 }
 
