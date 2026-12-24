@@ -5,21 +5,22 @@
 //! change reaches, and changes nothing until the owner names all of them, because Cancelled is final and a reopen throws
 //! work away. Both commands take `plan/lock`, so no driver runs at that time.
 //!
-//! The operations at the end of the plan change first and the one that the owner chose changes last. So after a crash in
-//! the middle, the same command finishes the change.
+//! The operations at the end of the plan change first and the one that the owner chose changes last. One write of the
+//! record moves an operation and drops its work. So a crash in the middle leaves each operation as it was or changed, and
+//! the same command finishes the change: it accepts the names of operations that have changed already.
 
 use crate::answer::{settles, Answer, OwnerRules};
 use crate::operation::{
-    check_log, deliver, now, reserve, start_again, valid_operation, Lock, OpRecord, Stepped, NO_FACTS,
+    check_log, deliver, now, reserve, valid_operation, Lock, OpRecord, Stepped, NO_FACTS,
 };
 use crate::own_writes::OwnWrites;
-use crate::run::{fill_in_held_files, load_records, stop_old_processes};
+use crate::run::{fill_in_held_files, load_records, remove_worktrees_of_cancelled, stop_old_processes};
 use crate::waits::{all_finished, is_merged, read_plan, Plan, Records};
 use pdd_core::machine::spec::{Event, Facts};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The operations that a command reaches, in the order of the plan. The operation that the owner chose is one of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +29,8 @@ pub struct Reach {
     pub reopened: Vec<String>,
     /// They are Cancelled, which is final.
     pub cancelled: Vec<String>,
+    /// Those of `reopened` that start again from the base branch. The other one goes on with its own branch.
+    pub start_over: Vec<String>,
 }
 
 /// How a command ended.
@@ -39,7 +42,7 @@ pub enum Change {
 }
 
 struct Stored {
-    repo: PathBuf,
+    repo: std::path::PathBuf,
     plan: Plan,
     records: Records,
     writes: OwnWrites,
@@ -57,6 +60,7 @@ impl Stored {
         fill_in_held_files(&repo, &plan, &mut records)?;
         let mut writes = OwnWrites::open(&repo)?;
         stop_old_processes(&mut writes, &mut records)?;
+        remove_worktrees_of_cancelled(&mut writes, &mut records)?;
         Ok(Stored { repo, plan, records, writes, _lock: lock })
     }
 
@@ -94,22 +98,27 @@ impl Stored {
         }
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
         let phase = record.phase;
-        step(&mut self.writes, record, phase, Event::RepairRemovesNode, NO_FACTS, "Cancelled")?;
-        // Its branch stays in git, so finished work stays in the history.
-        if let Some(worktree) = record.worktree.take() {
-            let ours = self.repo.join(".pdd").join("work");
-            if Path::new(&worktree).parent() == Some(ours.as_path()) && Path::new(&worktree).exists() {
-                fs::remove_dir_all(&worktree).map_err(|e| format!("{worktree}: {e}"))?;
-            }
-        }
         record.held = None;
-        self.writes.store(record)
+        step(&mut self.writes, record, phase, Event::RepairRemovesNode, NO_FACTS, "Cancelled")
     }
 
-    /// Send one operation behind the reopened one back to the start.
+    /// Send one operation behind the reopened one back to the start. Its worktrees and branches of earlier phases stay in
+    /// git, like those of any other attempt.
     fn redo_one(&mut self, name: &str, target: &str) -> Result<(), String> {
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
-        start_again(&mut self.writes, record)?;
+        self.writes.log(&json!({
+            "type": "start-again", "operation": name, "phase": record.phase, "old_commit": record.last_commit,
+            "why": format!("'{target}' is reopened"), "time": now(),
+        }))?;
+        let phase = record.phase;
+        if !matches!(record.state.as_str(), "Done" | "Planned" | "Blocked") {
+            // The machine blocks an operation that is at work. Its work goes with the next step.
+            step(&mut self.writes, record, phase, Event::UpstreamStatementReopens, NO_FACTS, "Blocked")?;
+        }
+        let text = format!("'{target}' is reopened, so the earlier work was dropped: start again from its new version.");
+        record.forget_work();
+        // The owner's last answer stays, because it may still hold. This tells the next session that it is about old work.
+        record.failure_log = Some(text.clone());
         record.findings.clear();
         record.no_reviewer = None;
         let phase = record.phase;
@@ -117,19 +126,17 @@ impl Stored {
             "Done" => step(&mut self.writes, record, phase, Event::UpstreamStatementReopens, NO_FACTS, "Planned"),
             // It has not started its new attempt, so it only waits longer.
             "Planned" => self.writes.store(record),
-            // The machine blocks an operation that is at work. The owner decided the answer to this block for every case, so
-            // the driver writes it, and the core checks it like any other answer.
             _ => {
-                step(&mut self.writes, record, phase, Event::UpstreamStatementReopens, NO_FACTS, "Blocked")?;
-                let text = format!("'{target}' is reopened: start again when its new version is merged (decision 0010).");
-                let answer = Answer { operation: name.into(), block: record.phase, text, findings: vec![] };
+                // The owner decided the answer to this block for every case, so the driver writes it, and the core checks it
+                // like any other answer.
+                let answer = Answer { operation: name.into(), block: phase, text, findings: vec![] };
                 let nobody = OwnerRules { today: Err("no deferral here".into()), max_deferral_days: None };
-                let repair_valid = settles(record.phase, vec![], &answer, &nobody)?;
+                let repair_valid = settles(phase, vec![], &answer, &nobody)?;
                 self.writes.log(&json!({
-                    "type": "answer", "operation": name, "phase": record.phase, "text": answer.text, "decisions": [],
+                    "type": "answer", "operation": name, "phase": phase, "text": answer.text, "decisions": [],
                     "by": "driver", "time": now(),
                 }))?;
-                let (phase, facts) = (record.phase, Facts { repair_valid, ..NO_FACTS });
+                let facts = Facts { repair_valid, ..NO_FACTS };
                 step(&mut self.writes, record, phase, Event::AnswerOrRepairApplied, facts, "Ready")
             }
         }
@@ -158,9 +165,12 @@ fn target_of(names: &[String]) -> Result<&String, String> {
     }
 }
 
-fn names_all(names: &[String], reach: &Reach) -> bool {
+/// Whether `names` has every operation of `reach`, and no other one except those with nothing to lose, `harmless`. After
+/// a crash in the middle, that is what the finished part looks like.
+fn names_all(names: &[String], reach: &Reach, harmless: impl Fn(&String) -> bool) -> bool {
     let named: BTreeSet<&String> = names.iter().collect();
-    named == reach.reopened.iter().chain(&reach.cancelled).collect()
+    let reached: BTreeSet<&String> = reach.reopened.iter().chain(&reach.cancelled).collect();
+    reached.is_subset(&named) && named.difference(&reached).all(|n| harmless(n))
 }
 
 /// Cancel the first operation of `names`. The other names must be exactly the unfinished operations that wait for it,
@@ -179,20 +189,21 @@ pub fn cancel(repo: &Path, names: &[String]) -> Result<Change, String> {
     }
     let mut cancelled = BTreeSet::from([target.clone()]);
     all.cancel_what_waits(&mut cancelled, &BTreeSet::new());
-    let reach = Reach { reopened: vec![], cancelled: all.in_order(&cancelled) };
-    if !names_all(names, &reach) {
+    let reach = Reach { reopened: vec![], cancelled: all.in_order(&cancelled), start_over: vec![] };
+    if !names_all(names, &reach, |n| all.state(n) == "Cancelled") {
         return Ok(Change::MustName(reach));
     }
     for name in reach.cancelled.iter().rev().filter(|n| *n != target).chain([target]) {
         all.cancel_one(name)?;
     }
+    remove_worktrees_of_cancelled(&mut all.writes, &mut all.records)?;
     Ok(Change::Made(reach))
 }
 
 /// Reopen the first operation of `names`, which must be Done, for the reason `why`. Its next session gets the reason.
 ///
-/// When its work is merged, it starts from the base branch and reserves its files. Else it goes on with its branch. Each
-/// operation behind it that has work drops it. One of those that also waits for a Cancelled operation can never start
+/// When its work is merged, or when the plan now puts something before it that its branch does not have, it starts from the
+/// base branch and reserves its files. Else it goes on with its branch. Each operation behind it that has work drops it. One of those that also waits for a Cancelled operation can never start
 /// again, so it is cancelled, with what waits for it. The other names must be exactly these operations.
 pub fn reopen(repo: &Path, names: &[String], why: &str) -> Result<Change, String> {
     let target = target_of(names)?;
@@ -221,14 +232,24 @@ pub fn reopen(repo: &Path, names: &[String], why: &str) -> Result<Change, String
             _ => r.base.is_some() || r.held.is_some(),
         })
     };
-    let mut reopened: BTreeSet<String> = behind.into_iter().filter(has_work).collect();
+    let mut reopened: BTreeSet<String> = behind.iter().filter(|n| has_work(n)).cloned().collect();
     let waits_for_cancelled = |o: &&crate::config::Operation| reopened.contains(&o.id) && o.after.iter().any(was_cancelled);
     let mut cancelled: BTreeSet<String> =
         all.plan.operations.iter().filter(waits_for_cancelled).map(|o| o.id.clone()).collect();
     all.cancel_what_waits(&mut cancelled, &reopened);
     reopened.retain(|n| !cancelled.contains(n));
-    let reach = Reach { reopened: all.in_order(&reopened), cancelled: all.in_order(&cancelled) };
-    if !names_all(names, &reach) {
+
+    let head = all.plan.commit.clone();
+    let record = &all.records[target];
+    let merged = is_merged(&all.repo, record, &head);
+    let has_all = |base: &String| all_finished(&all.repo, &all.plan, &all.records, &op, base);
+    let starts_over = merged || !record.base.as_ref().is_some_and(has_all);
+    let may_reserve = has_all(&head);
+    let mut start_over = all.in_order(&reopened);
+    start_over.retain(|n| n != target || starts_over);
+    let reach = Reach { reopened: all.in_order(&reopened), cancelled: all.in_order(&cancelled), start_over };
+    let nothing_to_lose = |n: &String| all.state(n) == "Cancelled" || (behind.contains(n) && !has_work(n));
+    if !names_all(names, &reach, nothing_to_lose) {
         return Ok(Change::MustName(reach));
     }
     for name in reach.cancelled.iter().rev() {
@@ -238,26 +259,152 @@ pub fn reopen(repo: &Path, names: &[String], why: &str) -> Result<Change, String
         all.redo_one(name, target)?;
     }
 
-    let head = all.plan.commit.clone();
-    let may_reserve = all_finished(&all.repo, &all.plan, &all.records, &op, &head);
+    remove_worktrees_of_cancelled(&mut all.writes, &mut all.records)?;
     let record = all.records.get_mut(target).ok_or("the operation has no record")?;
-    let merged = is_merged(&all.repo, record, &head);
     let phase = record.phase;
     all.writes.log(&json!({
         "type": "reopen", "operation": target, "phase": phase, "why": why, "merged": merged, "time": now(),
     }))?;
     // One write of the record has all of this, together with the new state: a crash before it leaves the operation Done.
-    record.answer = Some(format!("The owner reopened this operation. The reason: {why}"));
+    record.why_reopened = Some(why.into());
+    record.answer = None;
     record.failure_log = None;
     record.findings.clear();
     record.no_reviewer = None;
-    if merged {
+    if starts_over {
         record.reopened = true;
         record.forget_work();
     }
     step(&mut all.writes, record, phase, Event::UpstreamStatementReopens, NO_FACTS, "Planned")?;
-    if merged && may_reserve {
+    if starts_over && may_reserve {
         reserve(&mut all.writes, record, &op)?;
     }
     Ok(Change::Made(reach))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gates::TempDir;
+    use crate::git::{git_bytes, git_line};
+    use crate::own_writes::crash;
+
+    fn git(repo: &Path, args: &[&str]) {
+        let who = ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main"];
+        git_bytes(repo, &[&who[..], args].concat()).unwrap();
+    }
+
+    /// `a`, then `b` after it, then `c` after `b`. The record of each one is as `ends` says: "Done" is merged too,
+    /// "Running" and "Blocked" have a base commit, a worktree and files, and "Planned" never ran.
+    fn repo(ends: [&str; 3]) -> TempDir {
+        let dir = TempDir::new("change").unwrap();
+        let repo = &fs::canonicalize(dir.path()).unwrap();
+        fs::create_dir_all(repo.join("plan/operations")).unwrap();
+        for (id, after) in [("a", ""), ("b", "\"a\""), ("c", "\"b\"")] {
+            let text = format!(
+                "id = \"{id}\"\nkind = \"code\"\nposition = \"implementer\"\ntask = \"x\"\ninputs = []\n\
+                 outputs = [\"{id}.txt\"]\nafter = [{after}]\n"
+            );
+            fs::write(repo.join(format!("plan/operations/{id}.toml")), text).unwrap();
+        }
+        git(repo, &["init", "-q"]);
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-qm", "one"]);
+        let base = git_line(repo, &["rev-parse", "HEAD"]).unwrap();
+        git(repo, &["commit", "-qm", "two", "--allow-empty"]);
+        let plan = read_plan(repo).unwrap();
+        let mut writes = OwnWrites::open(repo).unwrap();
+        for (op, end) in plan.operations.iter().zip(ends).filter(|(_, end)| *end != "Planned") {
+            let mut r = OpRecord::new(op, 1);
+            let yes = || Facts {
+                all_predecessors_done: true,
+                free_capacity: true,
+                schema_valid: true,
+                every_finding_disposed: true,
+                ..NO_FACTS
+            };
+            step(&mut writes, &mut r, 0, Event::PredecessorFinished, yes(), "Ready").unwrap();
+            let phase = r.phase;
+            step(&mut writes, &mut r, phase, Event::SlotAssigned, yes(), "Running").unwrap();
+            let work = repo.join(format!(".pdd/work/{}-{}", op.id, r.phase));
+            git(repo, &["worktree", "add", "-q", "-b", &format!("pdd/{}/{}", op.id, r.phase), work.to_str().unwrap()]);
+            (r.base, r.last_commit) = (Some(base.clone()), Some(plan.commit.clone()));
+            (r.worktree, r.held_since) = (Some(work.display().to_string()), Some(1));
+            r.held = Some(crate::waits::Files::of(op));
+            // What an earlier review left.
+            r.findings = vec![crate::operation::Finding { number: 1, text: "old".into() }];
+            r.no_reviewer = Some("old".into());
+            writes.store(&r).unwrap();
+            let steps = match end {
+                "Done" => vec![(Event::ResultFileWritten, "Gating"), (Event::AllGatesPass, "Done")],
+                "Blocked" => vec![(Event::NeedInfo, "Blocked")],
+                _ => vec![],
+            };
+            for (event, to) in steps {
+                let phase = r.phase;
+                step(&mut writes, &mut r, phase, event, yes(), to).unwrap();
+            }
+        }
+        dir
+    }
+
+    /// Crash before each write of `change` in turn, and check that no record lies and that the same command goes on.
+    fn crash_everywhere(ends: [&str; 3], change: impl Fn(&Path) -> Result<Change, String>, ended: impl Fn(&str) -> bool) {
+        for writes in 0..100 {
+            let dir = repo(ends);
+            crash::after(Some(writes));
+            let done = change(dir.path());
+            crash::after(None);
+            let records = load_records(dir.path()).unwrap();
+            for r in records.values() {
+                let at_work = matches!(r.state.as_str(), "Done" | "Running" | "Gating");
+                assert!(!at_work || (r.base.is_some() && r.last_commit.is_some()), "{writes}: {r:?}");
+                assert!(r.state != "Ready" || r.base.is_none(), "{writes}: {r:?}");
+            }
+            let a = records.get("a").map_or("Planned", |r| r.state.as_str());
+            let is_through = |n: &str| records.get(n).is_none_or(|r| ended(&r.state) && r.held.is_none());
+            assert!(!ended(a) || is_through("b"), "{writes}: a changes last");
+            assert!(records.get("b").is_none_or(|r| !ended(&r.state)) || is_through("c"), "{writes}: c changes first");
+            if done.is_ok() {
+                assert!(ended(a) && writes > 3);
+                let old = |r: &OpRecord| !r.findings.is_empty() || r.no_reviewer.is_some();
+                assert!(!records.values().any(|r| r.state != "Cancelled" && old(r)), "the old review is gone");
+                return;
+            }
+            if !ended(a) {
+                let again = change(dir.path());
+                assert!(matches!(again, Ok(Change::Made(_))), "{writes}: {again:?}");
+                assert!(load_records(dir.path()).unwrap().values().all(|r| ended(&r.state)));
+            }
+        }
+        panic!("the command never ends");
+    }
+
+    fn names() -> Vec<String> {
+        ["a", "b", "c"].map(String::from).to_vec()
+    }
+
+    #[test]
+    fn a_reopen_that_crashes_leaves_no_half_changed_operation_and_the_same_command_finishes_it() {
+        for ends in [["Done", "Done", "Done"], ["Done", "Done", "Running"], ["Done", "Done", "Blocked"]] {
+            crash_everywhere(ends, |r| reopen(r, &names(), "why"), |s| s == "Planned" || s == "Ready");
+        }
+    }
+
+    #[test]
+    fn the_log_says_that_the_driver_answered_the_block_of_an_operation_at_work() {
+        let dir = repo(["Done", "Done", "Running"]);
+        reopen(dir.path(), &names(), "why").unwrap();
+        let log = crate::receipts::log_contents(&crate::operation::log_path(dir.path())).unwrap();
+        let answers: Vec<_> = log.iter().filter(|e| e["type"] == "answer").collect();
+        assert_eq!(answers.len(), 1);
+        assert_eq!((&answers[0]["operation"], &answers[0]["by"]), (&json!("c"), &json!("driver")));
+    }
+
+    #[test]
+    fn a_cancel_that_crashes_is_finished_by_the_same_command() {
+        for ends in [["Blocked", "Planned", "Planned"], ["Running", "Running", "Blocked"]] {
+            crash_everywhere(ends, |r| cancel(r, &names()), |s| s == "Cancelled");
+        }
+    }
 }

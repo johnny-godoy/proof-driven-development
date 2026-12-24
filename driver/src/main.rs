@@ -10,13 +10,14 @@
 //! - `pdd cancel OPERATION...`: cancel the first operation, for ever. The others must be the unfinished operations that
 //!   wait for it, which are cancelled too. When a name is missing, nothing changes and the command says what to type.
 //! - `pdd reopen OPERATION... --why TEXT`: do an operation that is Done again. The others must be the operations behind it
-//!   that have work, which they drop. It works like `cancel` when a name is missing.
+//!   that have work, which they drop. It works like `cancel` when a name is missing. The next sessions read TEXT.
 //!
 //! Exit codes:
 //! - 0: the check passes, the operation is Done or merged, the answer settles the block, or the cancel or the reopen
 //!   is made. For the whole plan: no operation has a problem. Some may wait, for example for your merge.
 //! - 1: the driver must stop, or an operation is Blocked. For one operation also: it is Cancelled or has to wait. For the
-//!   whole plan also: operations wait for each other in a circle.
+//!   whole plan also: operations wait for each other in a circle. For `cancel` and `reopen`: nothing changed, for example
+//!   because the command must name more operations.
 //! - 2: a usage error.
 //! - 3: an operation is Done and nobody reviewed the change.
 
@@ -148,14 +149,19 @@ fn answer(repo: &Path, file: &Path) -> ExitCode {
 fn change(verb: &str, end: &str, target: &str, made: Result<Change, String>) -> ExitCode {
     let (json, code) = match made {
         Ok(Change::Made(reach)) => {
-            (json!({ verb: "done", "reopened": reach.reopened, "cancelled": reach.cancelled, "next": "pdd run" }), 0)
+            (json!({
+                verb: "done", "reopened": reach.reopened, "start_over_from_the_base_branch": reach.start_over,
+                "cancelled": reach.cancelled, "next": "pdd run",
+            }), 0)
         }
         Ok(Change::MustName(reach)) => {
             let others = reach.reopened.iter().chain(&reach.cancelled).filter(|n| *n != target);
             let names = others.fold(target.to_string(), |all, n| format!("{all} {n}"));
-            let reason = "this command changes exactly the operations listed here; name them all to confirm";
+            let reason = "this command changes exactly the operations listed here: a cancel is final, and an operation that \
+                          starts over drops its unmerged work; name them all to confirm";
             (json!({
-                verb: "nothing changed", "reason": reason, "would_reopen": reach.reopened, "would_cancel": reach.cancelled,
+                verb: "nothing changed", "reason": reason, "would_reopen": reach.reopened,
+                "would_start_over_from_the_base_branch": reach.start_over, "would_cancel": reach.cancelled,
                 "next": format!("pdd {verb} {names}{end}"),
             }), 1)
         }
@@ -182,7 +188,9 @@ fn main() -> ExitCode {
         }
         ["reopen", names @ .., "--why", why] if !names.is_empty() => {
             let owned: Vec<String> = names.iter().map(|n| n.to_string()).collect();
-            change("reopen", " --why TEXT", names[0], reopen(Path::new("."), &owned, why))
+            // In quotes for the shell, so the owner can paste the command.
+            let end = format!(" --why '{}'", why.replace('\'', r"'\''"));
+            change("reopen", &end, names[0], reopen(Path::new("."), &owned, why))
         }
         _ => {
             eprintln!("{USAGE}");

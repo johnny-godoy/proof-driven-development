@@ -18,15 +18,15 @@
 use crate::changes::allowed_outputs;
 use crate::config::{Config, Problem};
 use crate::operation::{
-    begin_gates, begin_session, check_log, check_record, deliver, event_name, finish_gates, finish_session, load_record,
-    now, record_path, reserve, start_again, valid_operation, write_pending, GateJob, GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped,
-    NO_FACTS,
+    begin_gates, begin_session, check_log, check_record, deliver, event_name, finish_gates, finish_session,
+    give_up_reservation, load_record, now, record_path, reserve, start_again, valid_operation, write_pending, GateJob,
+    GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped, NO_FACTS,
 };
 use crate::own_writes::OwnWrites;
 use crate::review::{begin_review, finish_review, Review};
 use crate::start::{check, KindPlan};
 use crate::waits::{all_finished, circles, has_room, is_merged, read_plan, waits_for, Files, Plan, Records};
-use crate::worker::{run_worker, stop_marked, WorkerEnd};
+use crate::worker::{remove_worktree_directory, run_worker, stop_marked, WorkerEnd};
 use pdd_core::events::spec::Refusal;
 use pdd_core::facts::decide::{every_finding_disposed, ExecReviewEnd};
 use pdd_core::machine::spec::{Action, Event, Facts};
@@ -283,14 +283,26 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// A reopened operation reserves its files when everything before it is finished.
+    /// A reopened operation reserves its files when everything before it is finished, and gives them up when that is no
+    /// longer so, for example because the owner changed the plan. First all give up, then the others reserve.
     fn reserve_for_reopened(&mut self) -> Result<(), String> {
         let repo = self.writes.repo().to_path_buf();
+        let mut may = Vec::new();
         for op in self.plan.operations.clone() {
             let record = &self.records[&op.id];
-            let waits = record.reopened && record.held.is_none() && record.state != "Cancelled";
-            if waits && all_finished(&repo, &self.plan, &self.records, &op, &self.plan.commit) {
+            if !record.reopened || record.base.is_some() || record.state == "Cancelled" {
+                continue;
+            }
+            if all_finished(&repo, &self.plan, &self.records, &op, &self.plan.commit) {
+                may.push(op);
+            } else if record.held.is_some() {
                 let record = self.records.get_mut(&op.id).ok_or("the operation has no record")?;
+                give_up_reservation(&mut self.writes, record)?;
+            }
+        }
+        for op in may {
+            let record = self.records.get_mut(&op.id).ok_or("the operation has no record")?;
+            if record.held.is_none() {
                 reserve(&mut self.writes, record, &op)?;
             }
         }
@@ -383,7 +395,11 @@ impl Run<'_> {
         }
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
         if again {
+            // It keeps its age, with which it may take its files now. Else a reservation that waits for it would be older
+            // than its new hold, and the two would wait for each other.
+            let since = record.held_since;
             start_again(&mut self.writes, record)?;
+            record.held_since = since;
         }
         // Also for a session that a crash stopped: the owner may have added files since.
         record.held = Some(files);
@@ -560,6 +576,18 @@ pub(crate) fn stop_old_processes(writes: &mut OwnWrites, records: &mut Records) 
     Ok(())
 }
 
+/// Remove the worktree of each Cancelled operation. Its branch stays in git, so finished work stays in the history. The
+/// record names the worktree until it is gone, so the next command finishes this after a crash.
+pub(crate) fn remove_worktrees_of_cancelled(writes: &mut OwnWrites, records: &mut Records) -> Result<(), String> {
+    for record in records.values_mut().filter(|r| r.state == "Cancelled") {
+        let Some(worktree) = &record.worktree else { continue };
+        remove_worktree_directory(writes.repo(), Path::new(worktree))?;
+        record.worktree = None;
+        writes.store(record)?;
+    }
+    Ok(())
+}
+
 fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result<PlanEnd, String> {
     // The session and the gates run in other directories, so every path that they get must be absolute.
     let repo = &fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
@@ -579,6 +607,7 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
     refuse_waits_for_cancelled(&plan, &records)?;
     let mut writes = OwnWrites::open(repo)?;
     stop_old_processes(&mut writes, &mut records)?;
+    remove_worktrees_of_cancelled(&mut writes, &mut records)?;
     let chosen = plan.operations.iter().filter(|o| only.is_none_or(|n| n == o.id));
     let mut run = Run {
         config,

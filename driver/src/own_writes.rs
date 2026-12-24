@@ -94,6 +94,8 @@ impl OwnWrites {
 
     /// Do one write to `path`, and expect its result from now on.
     fn write<T>(&mut self, path: &Path, write: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        #[cfg(test)]
+        crash::count()?;
         let name = name_of(&self.repo, path);
         if file_sha256(path) != self.expected.get(&name).cloned() {
             self.differed.insert(name.clone());
@@ -160,6 +162,29 @@ impl OwnWrites {
         self.expected.remove(CONTROLS);
         let names: Vec<String> = names.into_iter().collect();
         Ok(Some(format!("something outside the session's directory changed while it ran: {}", names.join(", "))))
+    }
+}
+
+/// A crash of the driver before one of its writes, for the unit tests.
+#[cfg(test)]
+pub(crate) mod crash {
+    use std::cell::Cell;
+
+    thread_local! { static WRITES_LEFT: Cell<Option<u32>> = const { Cell::new(None) } }
+
+    /// Let this many writes of this thread pass, and fail the ones after them. `None` lets all pass.
+    pub(crate) fn after(writes: Option<u32>) {
+        WRITES_LEFT.set(writes);
+    }
+
+    pub(super) fn count() -> Result<(), String> {
+        match WRITES_LEFT.get() {
+            Some(0) => Err("a crash of the test".into()),
+            left => {
+                WRITES_LEFT.set(left.map(|n| n - 1));
+                Ok(())
+            }
+        }
     }
 }
 
