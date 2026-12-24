@@ -1,0 +1,7 @@
+id = "op-7"
+kind = "code"
+position = "implementer"
+task = "Make example() return the sum."
+inputs = ["core/src/example.rs"]
+outputs = ["core/src/example.rs"]
+after = "op-5"

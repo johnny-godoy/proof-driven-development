@@ -24,6 +24,26 @@ pub struct Project {
     pub humans: Humans,
     #[serde(default)]
     pub review: Review,
+    #[serde(default)]
+    pub pool: Pool,
+}
+
+/// The table `[pool]` (proposal 0011, section 3).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Pool {
+    /// At most this many worker and reviewer sessions run at once. The schema refuses 0 (decision 0010).
+    #[serde(default = "one_session")]
+    pub sessions: u32,
+}
+
+fn one_session() -> u32 {
+    1
+}
+
+impl Default for Pool {
+    fn default() -> Self {
+        Pool { sessions: one_session() }
+    }
 }
 
 /// The tables `[humans.<name>]`. The driver reads the owner's time zone, for the day that "today" is.
@@ -105,6 +125,9 @@ pub struct Operation {
     pub task: String,
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
+    /// The operations that must be Done and merged before this one starts (proposal 0011, section 1).
+    #[serde(default)]
+    pub after: Vec<String>,
 }
 
 /// Check the text of an operation file. Its id must be its file name, so a file cannot stand for another operation.
