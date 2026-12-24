@@ -7,7 +7,7 @@
 | Author | Agent (Claude Code session, 2026-12-24), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e`, section "Packaging" |
 | Requires | The report of the real run (proposal 0011, part 4 of the order) before the first release, not before the work |
-| Touches the trust root | Yes: one job in `.github/workflows/`, and the text of one field in `.pdd/schemas/brief.schema.json` |
+| Touches the trust root | Yes: one job in `.github/workflows/`, and small changes in `.pdd/schemas/` (`pdd.toml` and the brief) with `.pdd/controls/` |
 
 ## Abstract
 
