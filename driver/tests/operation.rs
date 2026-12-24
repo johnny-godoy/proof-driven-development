@@ -261,8 +261,8 @@ fn a_session_that_deletes_its_git_file_never_commits_in_the_main_checkout() {
     s.worker_command = vec!["sh".into(), "-c".into(), format!("rm .git; sh {stub} pass \"$0\"")];
     let head = |d: &Path| Command::new("git").args(["log", "--format=%H"]).current_dir(d).output().unwrap().stdout;
     let before = head(&dir);
-    let err = run_operation(&dir, &config, "op1", &s).unwrap_err();
-    assert!(err.contains("no longer a git worktree"), "{err}");
+    assert_eq!(run_operation(&dir, &config, "op1", &s).unwrap(), RunEnd::Blocked { phase: 3 });
+    assert!(why(&dir).contains("no longer a git worktree"), "{}", why(&dir));
     assert_eq!(head(&dir), before);
 }
 

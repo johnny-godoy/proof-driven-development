@@ -33,7 +33,7 @@ use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
 use crate::receipts::{log_contents, verify_log, Receipt};
 use crate::waits::{Files, Wait};
-use crate::worker::{create_worktree, event_of, prompt, remove_worktree, write_brief, Brief, WorkerEnd};
+use crate::worker::{create_worktree, event_of, remove_worktree, write_brief, Brief, WorkerEnd};
 use pdd_core::events::filter::filtered_step;
 use pdd_core::events::spec::{Filter, FilteredStep, Refusal, Tag};
 use pdd_core::gate_plan::spec::Verdict;
@@ -83,10 +83,10 @@ pub struct OpRecord {
     /// of them starts until this one is merged or cancelled.
     #[serde(default)]
     pub held: Option<Files>,
-    /// The prompt of the live session. The driver stores it before it starts the session, so after a crash it finds the
-    /// session's process and stops it.
+    /// The mark of the live session or gate run. The driver stores it before the start, so after a crash it finds the
+    /// processes and stops them.
     #[serde(default)]
-    pub session: Option<String>,
+    pub running: Option<String>,
     /// The block the owner must answer, set by the step that routes it, so a restart can write the pending entry
     /// again.
     pub pending: Option<Pending>,
@@ -111,7 +111,7 @@ impl OpRecord {
             answer: None,
             decided: vec![],
             held: None,
-            session: None,
+            running: None,
             pending: None,
         }
     }
@@ -143,6 +143,8 @@ pub enum RunEnd {
     Done { commit: Option<String>, no_reviewer: Option<String> },
     /// The operation is Blocked; the event is in `plan/pending.jsonl`.
     Blocked { phase: u32 },
+    /// The operation is Done, and it changed nothing. When nobody reviewed that, the reason.
+    NoChange { no_reviewer: Option<String> },
     /// The operation is Done, and its commit is in the base branch. Nothing is left to do.
     Merged { commit: Option<String> },
     /// The operation cannot start yet, for these reasons.
@@ -379,7 +381,11 @@ pub(crate) fn write_pending(writes: &mut OwnWrites, record: &OpRecord) -> Result
 
 /// Commit what the worktree holds on its branch, so the gates run on a commit and the branch exists for the owner.
 /// The brief and the result files are left out. Nothing to commit is no error. Returns the commit.
-fn commit_worktree(worktree: &Path, operation: &str, phase: u32) -> Result<String, String> {
+fn commit_worktree(repo: &Path, worktree: &Path, operation: &str, phase: u32) -> Result<String, String> {
+    // A session that the driver killed in the middle of a git command leaves its lock. Every process of it is dead now.
+    let name = worktree.file_name().unwrap_or_default();
+    let git_dir = repo.join(git_line(repo, &["rev-parse", "--git-common-dir"])?);
+    let _ = fs::remove_file(git_dir.join("worktrees").join(name).join("index.lock"));
     // A session can delete the worktree's `.git` file. Git would then find the main checkout, one level up.
     let top = git_line(worktree, &["rev-parse", "--show-toplevel"])?;
     if fs::canonicalize(&top).ok() != fs::canonicalize(worktree).ok() {
@@ -412,6 +418,13 @@ pub(crate) struct Start {
     pub(crate) dir: PathBuf,
     pub(crate) brief_path: PathBuf,
     pub(crate) brief: Brief,
+    pub(crate) mark: String,
+}
+
+/// A name for the processes of the next session or gate run. It has only letters, digits, '-', '_' and '.', because `ps`
+/// can show other characters differently.
+pub(crate) fn new_mark(record: &OpRecord) -> String {
+    format!("pdd-{}-{}-{}", record.operation, record.phase, nonce())
 }
 
 /// Prepare the worker session of the live phase: its worktree and its brief. A new worktree starts from `head`, or from
@@ -446,9 +459,10 @@ pub(crate) fn begin_session(
     let brief_path = write_brief(&worktree, &brief).map_err(|ps| {
         ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; ")
     })?;
-    record.session = Some(prompt(&brief_path));
+    let mark = new_mark(record);
+    record.running = Some(mark.clone());
     writes.store(record)?;
-    Ok(Start { dir: worktree, brief_path, brief })
+    Ok(Start { dir: worktree, brief_path, brief, mark })
 }
 
 /// Commit the work of a session that ended, and return its event and the fact "Schema valid". A result counts only when
@@ -466,10 +480,14 @@ pub(crate) fn finish_session(
     let base = record.base.clone().ok_or("a session with no base commit")?;
     let outputs = allowed_outputs(repo, &base, &op.outputs)?;
     let mut invalid: Vec<String> = changed.into_iter().collect();
-    let commit = commit_worktree(&start.dir, &record.operation, start.brief.phase)?;
-    invalid.extend(forbidden_changes(repo, &base, &commit, &outputs)?);
-    record.last_commit = Some(commit);
-    record.session = None;
+    match commit_worktree(repo, &start.dir, &record.operation, start.brief.phase) {
+        Ok(commit) => {
+            invalid.extend(forbidden_changes(repo, &base, &commit, &outputs)?);
+            record.last_commit = Some(commit);
+        }
+        Err(why) => invalid.push(why),
+    }
+    record.running = None;
     match &end {
         WorkerEnd::NoValidResult(problems) => {
             invalid.extend(problems.iter().map(|p| format!("{}: {}", p.file, p.reason)));
@@ -510,14 +528,14 @@ fn start_worktree(writes: &mut OwnWrites, record: &mut OpRecord, head: &str) -> 
         return Ok(path);
     }
     if record.worktree.is_none() && record.base.is_some() {
-        writes.change_worktrees(|repo| remove_worktree(repo, &record.operation, record.phase))?;
+        remove_worktree(writes.repo(), &record.operation, record.phase)?;
     }
     let old = record.clone();
     let start = record.last_commit.clone().unwrap_or_else(|| head.to_string());
     record.base.get_or_insert(head.to_string());
     record.worktree = None;
     writes.store(record)?;
-    if let Err(why) = writes.change_worktrees(|repo| create_worktree(repo, &record.operation, record.phase, &start)) {
+    if let Err(why) = create_worktree(writes.repo(), &record.operation, record.phase, &start) {
         // The path or the branch is not ours, for example of an operation with the same id whose record was removed. Put
         // the old record back, so the next start does not remove it.
         *record = old;
@@ -531,11 +549,12 @@ fn start_worktree(writes: &mut OwnWrites, record: &mut OpRecord, head: &str) -> 
 
 /// Give up the work of an operation that needs a commit which its base commit does not have, because the owner changed
 /// the plan. The next session starts from the base branch as it is now (decision 0010). The branches of earlier attempts
-/// stay in git. A worktree of the live phase, which a crash left, goes away.
+/// stay in git. A worktree of the live phase, which a crash left, goes away. The operation frees its files, because
+/// another one may need them first.
 pub(crate) fn start_again(writes: &mut OwnWrites, record: &mut OpRecord) -> Result<(), String> {
     let of_live_phase = worktree_path(writes.repo(), record).display().to_string();
     if record.base.is_some() && record.worktree.as_ref().is_none_or(|w| *w == of_live_phase) {
-        writes.change_worktrees(|repo| remove_worktree(repo, &record.operation, record.phase))?;
+        remove_worktree(writes.repo(), &record.operation, record.phase)?;
     }
     let entry = json!({
         "type": "start-again", "operation": record.operation, "phase": record.phase, "old_commit": record.last_commit,
@@ -546,6 +565,7 @@ pub(crate) fn start_again(writes: &mut OwnWrites, record: &mut OpRecord) -> Resu
     record.last_commit = None;
     record.worktree = None;
     record.failure_log = None;
+    record.held = None;
     writes.store(record)
 }
 
@@ -559,6 +579,7 @@ pub(crate) struct GateJob {
     /// A copy of the results of the controls. Only the thread of the driver writes `plan/`.
     controls: TempDir,
     timeout: Duration,
+    mark: String,
 }
 
 pub(crate) struct GatesRan {
@@ -579,6 +600,7 @@ impl GateJob {
             commit: &self.base,
             record: &self.controls.path().join(CONTROLS_COPY),
             timeout: self.timeout,
+            mark: &self.mark,
         };
         let run = run_kind(&self.gates, &self.kind, &places).map_err(|e| e.to_string())?;
         Ok(GatesRan { candidate, controls: self.controls, run })
@@ -604,7 +626,10 @@ pub(crate) fn begin_gates(
         gates: config.gates.clone(),
         controls,
         timeout: s.gate_timeout,
+        mark: new_mark(record),
     };
+    record.running = Some(job.mark.clone());
+    writes.store(record)?;
     // Without a record, every control runs.
     let _ = fs::copy(writes.repo().join(CONTROLS), job.controls.path().join(CONTROLS_COPY));
     // The receipts that follow belong to this operation and phase (H3: the phase in each gate run).
@@ -654,6 +679,7 @@ pub(crate) fn finish_gates(
             }
         }
     }
+    record.running = None;
     record.failure_log = if failed.is_empty() { None } else { Some(failed.join("\n")) };
     writes.store(record)?;
     Ok(!tampered && !matches!(run.verdict, Verdict::Fail))
@@ -698,7 +724,7 @@ pub(crate) fn check_log(repo: &Path) -> Result<(), String> {
 
 /// Stop when the record does not match the log: someone changed it. Each step writes the log first and the record after
 /// it, so the record matches the last step of the operation in the log, or, after a crash between the two writes, the
-/// step before it.
+/// step before it. A step that such a crash made the driver repeat counts once.
 pub(crate) fn check_record(repo: &Path, record: &OpRecord) -> Result<(), String> {
     let log = log_path(repo);
     let mut steps = vec![("Planned".to_string(), 0)];
@@ -710,6 +736,7 @@ pub(crate) fn check_record(repo: &Path, record: &OpRecord) -> Result<(), String>
             }
         }
     }
+    steps.dedup();
     let now = (record.state.clone(), u64::from(record.phase));
     if steps.iter().rev().take(2).any(|s| *s == now) {
         return Ok(());

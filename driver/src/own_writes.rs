@@ -19,11 +19,17 @@ use std::path::{Path, PathBuf};
 /// Where the results of the gate controls stay between runs, so a control runs again only when something changed.
 pub(crate) const CONTROLS: &str = "plan/controls.json";
 
-const STATUS: &str = "git status of the main checkout";
-
+/// `git status` of the main checkout, without the driver's own files. `plan/` is hashed file by file, and each session
+/// has its worktree under `.pdd/work/`, which shows here when the repository does not ignore it.
 fn status(repo: &Path) -> Result<String, String> {
-    let out = git_bytes(repo, &["status", "--porcelain=v1", "--untracked-files=all"])?;
-    Ok(String::from_utf8_lossy(&out).into_owned())
+    let out = git_bytes(repo, &["status", "--porcelain=v1", "--untracked-files=all", "--no-renames", "-z"])?;
+    let entries = String::from_utf8_lossy(&out).into_owned();
+    // Each entry is two letters, a space and the path.
+    let is_ours = |path: &str| {
+        path.starts_with(".pdd/work/") || (path.starts_with("plan/") && !path.starts_with("plan/operations/"))
+    };
+    let others = entries.split('\0').filter(|e| e.get(3..).is_some_and(|path| !is_ours(path)));
+    Ok(others.collect::<Vec<_>>().join("\n"))
 }
 
 /// What a session or a gate could change outside its own directory: for each name, a hash or a text. It holds every file
@@ -38,11 +44,15 @@ fn outside_state(repo: &Path) -> Result<BTreeMap<String, String>, String> {
     seen.insert("the commit of the main checkout".into(), git_line(repo, &["rev-parse", "HEAD"])?);
     let refs = git_bytes(repo, &["for-each-ref", "refs/replace/"])?;
     seen.insert("the replacement refs".into(), String::from_utf8_lossy(&refs).into_owned());
-    seen.insert(STATUS.into(), status(repo)?);
+    seen.insert("git status of the main checkout".into(), status(repo)?);
     while let Some(dir) = dirs.pop() {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
             let path = e.path();
+            // Git writes this list by itself when it cleans up.
+            if path == git_dir.join("info").join("refs") {
+                continue;
+            }
             if path.is_dir() {
                 dirs.push(path);
             } else {
@@ -96,17 +106,6 @@ impl OwnWrites {
         done
     }
 
-    /// Do one git command of the driver that can change what `git status` of the main checkout says: a new worktree
-    /// shows there when the repository does not ignore it.
-    pub(crate) fn change_worktrees<T>(&mut self, change: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
-        if self.expected.get(STATUS) != Some(&status(&self.repo)?) {
-            self.differed.insert(STATUS.into());
-        }
-        let done = change(&self.repo);
-        self.expected.insert(STATUS.into(), status(&self.repo)?);
-        done
-    }
-
     pub(crate) fn log(&mut self, entry: &Value) -> Result<(), String> {
         let path = log_path(&self.repo);
         self.write(&path, || append_record(&path, entry).map(|_| ()).map_err(|p| format!("{}: {}", p.file, p.reason)))
@@ -155,5 +154,52 @@ impl OwnWrites {
         self.expected.remove(CONTROLS);
         let names: Vec<String> = names.into_iter().collect();
         Ok(Some(format!("something outside the session's directory changed while it ran: {}", names.join(", "))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gates::TempDir;
+
+    fn repo() -> TempDir {
+        let dir = TempDir::new("own-writes").unwrap();
+        fs::create_dir_all(dir.path().join("plan")).unwrap();
+        git_bytes(dir.path(), &["init", "-q"]).unwrap();
+        commit(&dir);
+        dir
+    }
+
+    fn commit(dir: &TempDir) {
+        let who = ["-c", "user.name=t", "-c", "user.email=t@invalid"];
+        git_bytes(dir.path(), &[&who[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat()).unwrap();
+    }
+
+    #[test]
+    fn a_write_of_the_driver_is_no_change_and_does_not_hide_one_that_came_before_it() {
+        let dir = repo();
+        let mut writes = OwnWrites::open(dir.path()).unwrap();
+        writes.pending("one").unwrap();
+        assert_eq!(writes.changed_by_others(), Ok(None));
+        fs::write(dir.path().join("plan/pending.jsonl"), "forged\n").unwrap();
+        writes.pending("two").unwrap();
+        assert!(writes.changed_by_others().unwrap().unwrap().contains("plan/pending.jsonl"));
+        assert_eq!(writes.changed_by_others(), Ok(None), "each change is told once");
+    }
+
+    #[test]
+    fn a_new_commit_in_the_main_checkout_is_a_change() {
+        let dir = repo();
+        let mut writes = OwnWrites::open(dir.path()).unwrap();
+        commit(&dir);
+        assert!(writes.changed_by_others().unwrap().unwrap().contains("the commit of the main checkout"));
+    }
+
+    #[test]
+    fn a_commit_that_git_does_not_know_is_not_merged() {
+        let dir = repo();
+        let head = git_line(dir.path(), &["rev-parse", "HEAD"]).unwrap();
+        assert!(crate::waits::is_in(dir.path(), &head, &head));
+        assert!(!crate::waits::is_in(dir.path(), &"1".repeat(40), &head));
     }
 }

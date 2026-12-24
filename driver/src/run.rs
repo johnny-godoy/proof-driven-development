@@ -19,14 +19,14 @@ use crate::changes::allowed_outputs;
 use crate::config::{Config, Problem};
 use crate::operation::{
     begin_gates, begin_session, check_log, check_record, deliver, event_name, finish_gates, finish_session, load_record,
-    now, start_again, valid_operation, write_pending, GateJob, GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped,
+    now, record_path, start_again, valid_operation, write_pending, GateJob, GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped,
     NO_FACTS,
 };
 use crate::own_writes::OwnWrites;
 use crate::review::{begin_review, finish_review, Review};
 use crate::start::{check, KindPlan};
 use crate::waits::{all_finished, circles, has_room, is_merged, read_plan, waits_for, Files, Plan, Records};
-use crate::worker::{run_worker, stop_old_session, WorkerEnd};
+use crate::worker::{run_worker, stop_marked, WorkerEnd};
 use pdd_core::events::spec::Refusal;
 use pdd_core::facts::decide::{every_finding_disposed, ExecReviewEnd};
 use pdd_core::machine::spec::{Action, Event, Facts};
@@ -144,8 +144,6 @@ struct Run<'a> {
     doing: BTreeMap<String, Doing>,
     live: Live,
     writes: OwnWrites,
-    /// What changed outside while the session or the gates of an operation ran.
-    changed: BTreeMap<String, String>,
     /// Why this run starts nothing new.
     closed: Option<String>,
 }
@@ -226,10 +224,13 @@ impl Run<'_> {
             }
             "Done" => {
                 let commit = record.last_commit.clone();
-                Doing::Ended(if is_merged(&repo, record, &self.plan.commit) {
+                let no_reviewer = record.no_reviewer.clone();
+                Doing::Ended(if record.last_commit == record.base {
+                    RunEnd::NoChange { no_reviewer }
+                } else if is_merged(&repo, record, &self.plan.commit) {
                     RunEnd::Merged { commit }
                 } else {
-                    RunEnd::Done { commit, no_reviewer: record.no_reviewer.clone() }
+                    RunEnd::Done { commit, no_reviewer }
                 })
             }
             "Cancelled" => Doing::Ended(RunEnd::Cancelled),
@@ -258,6 +259,30 @@ impl Run<'_> {
         })
     }
 
+    /// Drop the work of each operation that started and now waits for an operation whose work its base commit does not have,
+    /// because the owner changed the plan (decision 0010). It frees its files at once: the other operation may need them.
+    fn drop_outdated_work(&mut self) -> Result<(), String> {
+        let repo = self.writes.repo().to_path_buf();
+        for op in self.plan.operations.clone() {
+            let record = &self.records[&op.id];
+            let Some(base) = record.base.clone().filter(|_| !matches!(record.state.as_str(), "Done" | "Cancelled")) else {
+                continue;
+            };
+            if all_finished(&repo, &self.plan, &self.records, &op, &base) {
+                continue;
+            }
+            if record.state == "Gating" {
+                let phase = record.phase;
+                let record = self.records.get_mut(&op.id).ok_or("the operation has no record")?;
+                record.failure_log = Some("the plan changed: this work needs a commit that its base does not have".into());
+                self.step(&op.id, phase, Event::GateFails, NO_FACTS)?;
+            }
+            let record = self.records.get_mut(&op.id).ok_or("the operation has no record")?;
+            start_again(&mut self.writes, record)?;
+        }
+        Ok(())
+    }
+
     /// Before something starts: look for a change by others, so that it is not blamed on what starts now. Returns whether
     /// it may start.
     fn nothing_changed(&mut self) -> Result<bool, String> {
@@ -269,13 +294,15 @@ impl Run<'_> {
         Ok(self.closed.is_none())
     }
 
-    /// When something outside changed: note it for each live job, stop the sessions, and start nothing new.
+    /// When something outside changed: stop the sessions, and start nothing new. Everything that is live now ends with this
+    /// reason. The true records are in memory, so write them again over what may be forged.
     fn look_for_changes(&mut self) -> Result<(), String> {
         if let Some(why) = self.writes.changed_by_others()? {
-            for name in self.live.jobs.keys() {
-                self.changed.entry(name.clone()).or_insert_with(|| why.clone());
-            }
             self.live.stop_sessions();
+            let repo = self.writes.repo().to_path_buf();
+            for r in self.records.values().filter(|r| r.phase > 0 || record_path(&repo, &r.operation).exists()) {
+                self.writes.store(r)?;
+            }
             self.closed.get_or_insert(why);
         }
         Ok(())
@@ -344,8 +371,9 @@ impl Run<'_> {
         if again {
             start_again(&mut self.writes, record)?;
         }
+        // Also for a session that a crash stopped: the owner may have added files since.
+        record.held = Some(files);
         if !resumed {
-            record.held = Some(files);
             let tag = record.phase;
             let facts = Facts { free_capacity: true, ..NO_FACTS };
             let next = self.step(name, tag, Event::SlotAssigned, facts)?;
@@ -361,9 +389,10 @@ impl Run<'_> {
     }
 
     fn start_session(&mut self, name: &str, start: Start) {
+        let mark = start.mark.clone();
         let (command, timeout) = (self.s.worker_command.clone(), self.s.worker_timeout);
         self.live.start(name, true, move |stop| {
-            JobEnd::Session(run_worker(&command, &start.dir, &start.brief_path, &start.brief, timeout, stop))
+            JobEnd::Session(run_worker(&command, &start.dir, &start.brief_path, &start.brief, timeout, &mark, stop))
         });
     }
 
@@ -371,7 +400,7 @@ impl Run<'_> {
     fn finish(&mut self, name: &str, end: JobEnd) -> Result<Doing, String> {
         let doing = self.doing.insert(name.into(), Doing::Nothing);
         self.look_for_changes()?;
-        let changed = self.changed.remove(name).or_else(|| self.closed.clone());
+        let changed = self.closed.clone();
         let op = self.plan.get(name).ok_or("the operation is not in the plan")?;
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
         let phase = record.phase;
@@ -402,7 +431,9 @@ impl Run<'_> {
     }
 
     /// How each operation ended. One that did not end waits for something, or for the next run.
-    fn ends(mut self) -> Result<PlanEnd, String> {
+    ///
+    /// For the whole plan, this also names each started operation whose file left the plan and whose work is not merged.
+    fn ends(mut self, whole_plan: bool) -> Result<PlanEnd, String> {
         let mut operations = Vec::new();
         let mut waits = BTreeMap::new();
         for op in &self.plan.operations {
@@ -420,6 +451,18 @@ impl Run<'_> {
                 },
             };
             operations.push((op.id.clone(), end));
+        }
+        let left = |r: &&OpRecord| {
+            let open = r.phase > 0 && r.state != "Cancelled" && !is_merged(self.writes.repo(), r, &self.plan.commit);
+            whole_plan && open && self.plan.get(&r.operation).is_none()
+        };
+        for r in self.records.values().filter(left) {
+            let end = match r.state.as_str() {
+                "Blocked" => RunEnd::Blocked { phase: r.phase },
+                "Done" => RunEnd::Done { commit: r.last_commit.clone(), no_reviewer: r.no_reviewer.clone() },
+                state => RunEnd::Stopped(format!("it is {state}, and its file is no longer in the plan")),
+            };
+            operations.push((r.operation.clone(), end));
         }
         Ok(PlanEnd { operations, circles: circles(&waits) })
     }
@@ -461,15 +504,27 @@ fn check_operations(repo: &Path, plan: &Plan, kinds: &[KindPlan], records: &mut 
     Ok(())
 }
 
-/// Stop each session that an earlier run left when it crashed. Its result never counts, because a new session gets a new
-/// result file.
-fn stop_old_sessions(writes: &mut OwnWrites, records: &mut Records) -> Result<(), String> {
-    for (name, record) in records.iter_mut() {
-        let Some(prompt) = &record.session else { continue };
-        if stop_old_session(prompt)? {
-            writes.log(&json!({ "type": "old-session-stopped", "operation": name, "phase": record.phase, "time": now() }))?;
+/// Fill in the files of each record that an older driver wrote without them, or stop: nothing would protect them.
+fn fill_in_held_files(repo: &Path, plan: &Plan, records: &mut Records) -> Result<(), String> {
+    for (name, r) in records.iter_mut().filter(|(_, r)| r.base.is_some() && r.held.is_none()) {
+        match plan.get(name) {
+            Some(op) => r.held = Some(Files::of(op)),
+            None if r.state == "Cancelled" || is_merged(repo, r, &plan.commit) => {}
+            None => return Err(format!("the operation '{name}' started, and its file is no longer in the plan: put it back")),
         }
-        record.session = None;
+    }
+    Ok(())
+}
+
+/// Stop each session and gate that an earlier run left when it crashed. The result of a session never counts, because a
+/// new session gets a new result file.
+fn stop_old_processes(writes: &mut OwnWrites, records: &mut Records) -> Result<(), String> {
+    for (name, record) in records.iter_mut() {
+        let Some(mark) = &record.running else { continue };
+        if stop_marked(mark)? {
+            writes.log(&json!({ "type": "old-process-stopped", "operation": name, "phase": record.phase, "time": now() }))?;
+        }
+        record.running = None;
         writes.store(record)?;
     }
     Ok(())
@@ -489,9 +544,10 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
     let kinds = check(config).map_err(|ps: Vec<Problem>| {
         ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; ")
     })?;
+    fill_in_held_files(repo, &plan, &mut records)?;
     check_operations(repo, &plan, &kinds, &mut records)?;
     let mut writes = OwnWrites::open(repo)?;
-    stop_old_sessions(&mut writes, &mut records)?;
+    stop_old_processes(&mut writes, &mut records)?;
     let chosen = plan.operations.iter().filter(|o| only.is_none_or(|n| n == o.id));
     let mut run = Run {
         config,
@@ -502,11 +558,11 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
         records,
         live: Live::new(),
         writes,
-        changed: BTreeMap::new(),
         closed: None,
     };
+    run.drop_outdated_work()?;
     run.go();
-    run.ends()
+    run.ends(only.is_none())
 }
 
 /// Run every operation of the plan that may start, until nothing runs and nothing can start.

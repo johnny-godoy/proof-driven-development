@@ -5,7 +5,7 @@
 
 use pdd_driver::config::load;
 use pdd_driver::operation::{load_record, RunEnd, Settings};
-use pdd_driver::receipts::{read_log, verify_log};
+use pdd_driver::receipts::{append_record, read_log, verify_log};
 use pdd_driver::run::{run_operation, run_plan, PlanEnd};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -141,6 +141,7 @@ fn words(end: &RunEnd) -> String {
             let each: Vec<String> = w.iter().map(|w| format!("{}: {}", w.operation, w.why)).collect();
             format!("waits for {}", each.join(" | "))
         }
+        RunEnd::NoChange { .. } => "changed nothing".into(),
         other => format!("{other:?}"),
     }
 }
@@ -163,7 +164,7 @@ fn reviewer_and_worker_sessions_together_stay_under_the_limit() {
             ("d", &[], &[], &["d.txt"]),
         ];
         let f = fixture(test, limit, &ops);
-        assert_eq!(f.run("a=slow b=slow c=slow d=slow"), ["a done", "b done", "c done", "d done"]);
+        assert_eq!(f.run("a=slow b=slow c=slow d=slow review=slow"), ["a done", "b done", "c done", "d done"]);
         assert_eq!(f.sessions().len(), 16, "four workers and four reviewers");
         assert_eq!(f.most_at_once(), limit as i32);
     }
@@ -244,7 +245,9 @@ fn a_run_of_one_operation_refuses_one_that_has_to_wait_and_runs_no_other() {
 fn when_a_session_changes_the_drivers_files_no_session_of_that_time_counts() {
     let ops: [Op; 3] = [("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("c", &[], &[], &["c.txt"])];
     let f = fixture("tamper", 2, &ops);
+    let start = Instant::now();
     let ends = f.run("a=tamper b=hang");
+    assert!(start.elapsed() < Duration::from_secs(10), "the driver stops the other session at once");
     assert_eq!(ends[..2], ["a blocked", "b blocked"]);
     assert!(ends[2].contains("starts nothing new") && ends[2].contains("plan/extra"), "{ends:?}");
     assert!(!f.sessions().iter().any(|l| l.contains("+c")), "c started nothing");
@@ -252,9 +255,16 @@ fn when_a_session_changes_the_drivers_files_no_session_of_that_time_counts() {
     assert_eq!(f.run("")[2], "c done");
 }
 
-#[test]
-fn a_crash_with_two_live_sessions_stops_both_and_starts_them_again() {
-    let f = fixture("crash", 2, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+/// Whether the process still runs.
+fn alive(pid: &String) -> bool {
+    let out = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    !stat.is_empty() && !stat.starts_with('Z')
+}
+
+/// Run `pdd run` with the command of `pdd.toml`, kill it when `count` processes wrote their id to the notes, and return
+/// the ids.
+fn crash(f: &Fixture, count: usize) -> Vec<String> {
     let mut driver = Command::new(env!("CARGO_BIN_EXE_pdd"))
         .arg("run")
         .current_dir(&f.repo)
@@ -263,23 +273,25 @@ fn a_crash_with_two_live_sessions_stops_both_and_starts_them_again() {
         .unwrap();
     let pids = || fs::read_to_string(f.notes.join("pids")).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
     let until = Instant::now() + Duration::from_secs(20);
-    while pids().len() < 2 {
-        assert!(Instant::now() < until, "the two sessions start");
+    while pids().len() < count {
+        assert!(Instant::now() < until, "the processes start");
         std::thread::sleep(Duration::from_millis(20));
     }
     driver.kill().unwrap();
     driver.wait().unwrap();
     let old = pids();
-    let alive = |pid: &String| {
-        let out = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
-        let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        !stat.is_empty() && !stat.starts_with('Z')
-    };
-    assert!(old.iter().all(alive), "a session outlives the driver");
+    assert!(old.iter().all(alive), "a session or a gate outlives the driver");
     fs::remove_file(f.repo.join("plan/lock")).unwrap();
+    old
+}
+
+#[test]
+fn a_crash_with_two_live_sessions_stops_both_and_starts_them_again() {
+    let f = fixture("crash", 2, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    let old = crash(&f, 2);
     assert_eq!(f.run("a=meet b=meet"), ["a done", "b done"]);
     assert!(!old.iter().any(alive));
-    assert_eq!(f.log_types().iter().filter(|t| *t == "old-session-stopped").count(), 2);
+    assert_eq!(f.log_types().iter().filter(|t| *t == "old-process-stopped").count(), 2);
     assert_eq!((f.state("a").unwrap(), f.state("b").unwrap()), ("Done".into(), "Done".into()));
 }
 
@@ -317,6 +329,7 @@ fn an_operation_whose_file_left_the_plan_still_holds_its_files() {
     git(&f.repo, &["commit", "-qm", "drop a"]);
     let ends = f.run("");
     assert!(ends[0].starts_with("b waits for a:") && ends[0].contains("no longer in the plan"), "{ends:?}");
+    assert_eq!(ends[1], "a blocked", "the owner still sees it");
 }
 
 #[test]
@@ -349,4 +362,133 @@ fn the_command_reports_the_whole_plan_and_says_when_nobody_reviewed() {
     f.merge("a");
     let (_, json) = run();
     assert_eq!((&json["operations"][0]["end"], &json["operations"][1]["end"]), (&"merged".into(), &"done".into()));
+}
+
+/// Replace a text in a file of the repository and commit it.
+fn replace(f: &Fixture, path: &str, old: &str, new: &str) {
+    let text = fs::read_to_string(f.repo.join(path)).unwrap();
+    assert!(text.contains(old), "{path}: {text}");
+    fs::write(f.repo.join(path), text.replace(old, new)).unwrap();
+    git(&f.repo, &["commit", "-qam", "replace"]);
+}
+
+#[test]
+fn a_crash_during_a_review_or_a_gate_stops_the_process_that_it_left() {
+    let f = fixture("crash-review", 1, &[("a", &[], &[], &["a.txt"])]);
+    replace(&f, "pdd.toml", "a=hang b=hang", "review=hang");
+    let old = crash(&f, 1);
+    assert_eq!(f.run(""), ["a done"]);
+    assert!(!old.iter().any(alive));
+
+    let f = fixture("crash-gate", 1, &[("a", &[], &[], &["a.txt"])]);
+    replace(&f, "pdd.toml", "a=hang b=hang", "");
+    let hang = format!("\"echo $$ >> {}/pids; sleep 60; if", f.notes.display());
+    replace(&f, ".pdd/gates/no-no.toml", "\"if", &hang);
+    let old = crash(&f, 1);
+    replace(&f, ".pdd/gates/no-no.toml", &hang, "\"if");
+    assert_eq!(f.run(""), ["a done"]);
+    assert!(!old.iter().any(alive));
+}
+
+#[test]
+fn gates_of_two_operations_run_one_at_a_time() {
+    let f = fixture("gates", 2, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    let file = f.notes.join("sessions").display().to_string();
+    let timed = format!("\"echo +gate >> {file}; sleep 0.3; echo -gate >> {file}; if");
+    replace(&f, ".pdd/gates/no-no.toml", "\"if", &timed);
+    assert_eq!(f.run("a=meet b=meet"), ["a done", "b done"]);
+    let gates: Vec<String> = f.sessions().into_iter().filter(|l| l.ends_with("gate")).collect();
+    // Two candidates, and the control once: the second run takes its result from the first.
+    assert_eq!(gates, ["+gate", "-gate"].repeat(3));
+}
+
+#[test]
+fn a_session_that_starts_again_after_a_crash_holds_the_files_that_the_owner_added() {
+    let f = fixture("crash-then-edit", 2, &[("a", &[], &[], &["a.txt"]), ("b", &[], &["a.txt"], &["b.txt"])]);
+    crash(&f, 1);
+    f.edit(&[("a", &[], &[], &["a.txt", "shared.txt"]), ("b", &[], &[], &["b.txt", "shared.txt"])]);
+    let ends = f.run("");
+    assert_eq!(ends[0], "a done");
+    assert!(ends[1].starts_with("b waits for a: it may change shared.txt"), "{ends:?}");
+}
+
+#[test]
+fn a_started_operation_that_must_wait_for_another_one_frees_the_files_that_it_needs() {
+    let f = fixture("frees", 2, &[("a", &[], &[], &["x.txt", "a.txt"]), ("b", &[], &[], &["b.txt", "x.txt"])]);
+    assert_eq!(f.run("a=block")[0], "a blocked");
+    f.edit(&[("a", &["b"], &[], &["x.txt", "a.txt"])]);
+    assert_eq!(f.run(""), ["b done", "a blocked"]);
+    f.answer("a");
+    f.merge("b");
+    assert_eq!(f.run(""), ["b merged", "a done"]);
+}
+
+#[test]
+fn a_cleanup_by_git_is_no_change_by_a_session() {
+    let f = fixture("cleanup", 2, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    assert_eq!(f.run("a=cleanup b=slow"), ["a done", "b done"]);
+}
+
+#[test]
+fn a_repository_that_ignores_nothing_gives_no_false_alarm() {
+    let ops: [Op; 3] = [("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("c", &[], &[], &["c.txt"])];
+    let f = fixture("ignores-nothing", 2, &ops);
+    fs::write(f.repo.join(".gitignore"), "").unwrap();
+    git(&f.repo, &["commit", "-qam", "ignore nothing"]);
+    assert_eq!(f.run("b=long c=block"), ["a done", "b done", "c blocked"]);
+}
+
+#[test]
+fn a_new_file_in_the_main_checkout_is_a_change_from_outside() {
+    let f = fixture("stray", 2, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    assert_eq!(f.run("a=stray b=slow"), ["a blocked", "b blocked"]);
+}
+
+#[test]
+fn a_lock_of_a_killed_git_command_does_not_stop_the_operation_for_ever() {
+    let f = fixture("lock", 1, &[("a", &[], &[], &["a.txt"])]);
+    assert_eq!(f.run("a=lock"), ["a done"]);
+}
+
+#[test]
+fn a_record_without_held_files_or_a_forged_one_still_protects_its_files() {
+    let ops: [Op; 3] = [("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("c", &[], &["b.txt"], &["c.txt"])];
+    let f = fixture("forged", 1, &ops);
+    f.run("a=block");
+    f.answer("a");
+    let ends = f.run("a=forge");
+    assert_eq!(ends[..2], ["a blocked", "b done"]);
+    let mut b = load_record(&f.repo, "b").unwrap().unwrap();
+    assert_eq!(b.held.unwrap().outputs, ["b.txt"], "the driver wrote the true record again");
+    // An older driver stored no held files.
+    b.held = None;
+    pdd_driver::operation::store_record(&f.repo, &b).unwrap();
+    assert!(f.run("")[2].starts_with("c waits for b"));
+}
+
+#[test]
+fn an_operation_that_changes_nothing_and_that_nobody_reviews_is_not_reported_as_merged() {
+    let f = fixture("nothing", 1, &[("a", &[], &[], &["a.txt"])]);
+    git(&f.repo, &["rm", "-q", ".claude/agents/reviewer.md"]);
+    git(&f.repo, &["commit", "-qm", "no reviewer"]);
+    let end = f.try_run("a=nothing").unwrap().operations.pop().unwrap().1;
+    assert!(matches!(end, RunEnd::NoChange { no_reviewer: Some(_) }), "{end:?}");
+}
+
+#[test]
+fn a_step_that_two_crashes_repeated_in_the_log_does_not_stop_the_plan() {
+    let f = fixture("repeated-step", 1, &[("a", &[], &[], &["a.txt"])]);
+    fs::create_dir_all(f.repo.join("plan/ops")).unwrap();
+    for (state, phase) in [("Ready", 1), ("Running", 2), ("Running", 2)] {
+        let step = serde_json::json!({
+            "type": "event", "operation": "a", "outcome": "stepped", "state": state, "phase": phase,
+        });
+        append_record(&f.repo.join("plan/events.jsonl"), &step).unwrap();
+    }
+    let record = serde_json::json!({
+        "operation": "a", "kind": "code", "state": "Ready", "retries_left": 0, "blocks": 0, "phase": 1,
+        "failure_log": null, "worktree": null, "base": null, "pending": null,
+    });
+    fs::write(f.repo.join("plan/ops/a.json"), record.to_string()).unwrap();
+    assert_eq!(f.run(""), ["a done"]);
 }

@@ -49,6 +49,14 @@ fn end_as_json(end: RunEnd) -> (Value, u8) {
             let warning = format!("NOBODY REVIEWED THIS CHANGE: {why}");
             (json!({ "end": "done", "commit": commit, "warning": warning, "next": "review this commit yourself" }), 3)
         }
+        RunEnd::NoChange { no_reviewer } => {
+            let next = "nothing to merge: the operation changed nothing";
+            let mut json = json!({ "end": "done", "next": next });
+            if let Some(why) = &no_reviewer {
+                json["warning"] = format!("NOBODY REVIEWED THIS: {why}").into();
+            }
+            (json, if no_reviewer.is_some() { 3 } else { 0 })
+        }
         RunEnd::Merged { commit } => (json!({ "end": "merged", "commit": commit }), 0),
         RunEnd::Blocked { phase } => (json!({ "end": "blocked", "phase": phase, "pending": "plan/pending.jsonl" }), 1),
         RunEnd::Waiting(waits) => (json!({ "end": "waiting", "waits": waits }), 1),

@@ -11,9 +11,9 @@
 use crate::config::Operation;
 use crate::gates::{checkout, TempDir};
 use crate::git::{entry_type, git_bytes};
-use crate::operation::{nonce, now, Finding, OpRecord, Settings, Start};
+use crate::operation::{new_mark, nonce, now, Finding, OpRecord, Settings, Start};
 use crate::own_writes::OwnWrites;
-use crate::worker::{prompt, write_brief, Brief, WorkerEnd};
+use crate::worker::{write_brief, Brief, WorkerEnd};
 use pdd_core::facts::decide::ExecReviewEnd;
 use serde_json::json;
 use std::fs;
@@ -67,11 +67,17 @@ pub(crate) struct Review {
     dir: TempDir,
     brief: Brief,
     brief_path: PathBuf,
+    mark: String,
 }
 
 impl Review {
     pub(crate) fn start(&self) -> Start {
-        Start { dir: self.dir.path().to_path_buf(), brief_path: self.brief_path.clone(), brief: self.brief.clone() }
+        Start {
+            dir: self.dir.path().to_path_buf(),
+            brief_path: self.brief_path.clone(),
+            brief: self.brief.clone(),
+            mark: self.mark.clone(),
+        }
     }
 }
 
@@ -116,9 +122,10 @@ pub(crate) fn begin_review(
     };
     let brief_path = write_brief(dir.path(), &brief)
         .map_err(|ps| ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "))?;
-    record.session = Some(prompt(&brief_path));
+    let mark = new_mark(record);
+    record.running = Some(mark.clone());
     writes.store(record)?;
-    Ok(Ok(Review { commit: commit.into(), dir, brief, brief_path }))
+    Ok(Ok(Review { commit: commit.into(), dir, brief, brief_path, mark }))
 }
 
 /// Store the findings of a review that ended, log how it ended, and return the end for the core. `changed` says what
@@ -153,7 +160,7 @@ pub(crate) fn finish_review(
             }
         }
     };
-    record.session = None;
+    record.running = None;
     finish(writes, record, &review.commit, end, findings, why)
 }
 

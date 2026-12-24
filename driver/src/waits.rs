@@ -133,7 +133,7 @@ fn in_order(mut left: Vec<Operation>) -> Result<Vec<Operation>, String> {
 }
 
 /// Whether `commit` is in the history of `base`. An error of git counts as no.
-fn is_in(repo: &Path, commit: &str, base: &str) -> bool {
+pub(crate) fn is_in(repo: &Path, commit: &str, base: &str) -> bool {
     let run = git(repo).args(["merge-base", "--is-ancestor", commit, base]).output();
     run.is_ok_and(|o| o.status.success())
 }
@@ -206,6 +206,9 @@ fn how_far(repo: &Path, records: &Records, name: &str, base: &str) -> String {
         Some(r) if r.state == "Done" && !is_merged(repo, r, base) => "is Done and waits for your merge".into(),
         Some(r) if r.state == "Blocked" => "is Blocked and waits for your answer".into(),
         Some(r) if r.state == "Planned" || (r.state == "Ready" && r.held.is_none()) => "has not started".into(),
+        // Nothing runs when the driver explains a wait.
+        Some(r) if r.state == "Running" || r.state == "Gating" => "was interrupted: run it again".into(),
+        Some(r) if r.state == "Ready" => "is Ready and does not run now".into(),
         Some(r) => format!("is {}", r.state),
     }
 }

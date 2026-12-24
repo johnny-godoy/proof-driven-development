@@ -226,7 +226,7 @@ pub(crate) fn kill_session(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// The prompt of a session, its last argument. It names the brief, so it also tells the session's process from any other.
+/// The prompt of a session, its last argument.
 pub fn prompt(brief_path: &Path) -> String {
     format!(
         "Read {} and do exactly what it says. The file that its agent_file field names tells you how to work.",
@@ -234,37 +234,52 @@ pub fn prompt(brief_path: &Path) -> String {
     )
 }
 
-/// The process groups that a session with this prompt leads. A session outlives a crash of the driver.
-fn live_sessions(prompt: &str) -> Result<Vec<u32>, String> {
+/// The command `program` with its arguments, in its own process group, started by a small shell that has `mark` in its
+/// own arguments. The shell leads the group until the program ends. So the driver finds the group by its mark after a
+/// crash, also when the program changes the name that `ps` shows for it. The exit code is that of the program, or 126 or
+/// 127 when the shell cannot start it.
+pub(crate) fn marked(mark: &str, command: &[String]) -> Command {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "\"$@\"; exit $?", mark]).args(command).stdin(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    cmd
+}
+
+/// The process groups that carry this mark. A session or a gate outlives a crash of the driver.
+fn live_groups(mark: &str) -> Result<Vec<u32>, String> {
     let out = Command::new("ps")
         .args(["-A", "-ww", "-o", "pid=", "-o", "pgid=", "-o", "args="])
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("cannot run ps to look for a session of an earlier run: {e}"))?;
+        .map_err(|e| format!("cannot run ps to look for a process of an earlier run: {e}"))?;
     if !out.status.success() {
-        return Err("ps failed, so the driver cannot look for a session of an earlier run".into());
+        return Err("ps failed, so the driver cannot look for a process of an earlier run".into());
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let leads = |line: &str| {
         let mut words = line.split_whitespace();
         let (pid, group): (u32, u32) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
-        (pid == group && line.contains(prompt)).then_some(group)
+        (pid == group && words.any(|w| w == mark)).then_some(group)
     };
     Ok(text.lines().filter_map(leads).collect())
 }
 
-/// Stop a session that an earlier run of the driver started with this prompt, and wait until it is gone. Returns whether
-/// there was one.
-pub fn stop_old_session(prompt: &str) -> Result<bool, String> {
-    let found = !live_sessions(prompt)?.is_empty();
+/// Stop the session or the gate that an earlier run of the driver started with this mark, and wait until it is gone.
+/// Returns whether there was one.
+pub fn stop_marked(mark: &str) -> Result<bool, String> {
+    let found = !live_groups(mark)?.is_empty();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let live = live_sessions(prompt)?;
+        let live = live_groups(mark)?;
         if live.is_empty() {
             return Ok(found);
         }
         if Instant::now() >= deadline {
-            return Err(format!("a session of an earlier run does not stop: process {live:?}"));
+            return Err(format!("a process of an earlier run does not stop: {live:?}"));
         }
         live.into_iter().for_each(kill_group);
         std::thread::sleep(Duration::from_millis(50));
@@ -284,6 +299,7 @@ pub fn run_worker(
     brief_path: &Path,
     brief: &Brief,
     timeout: Duration,
+    mark: &str,
     stop: &AtomicBool,
 ) -> WorkerEnd {
     let result_path = worktree.join(&brief.result_file);
@@ -298,21 +314,11 @@ pub fn run_worker(
             return WorkerEnd::NoValidResult(vec![problem(&result_path, format!("cannot remove an old result: {e}"))]);
         }
     }
-    let Some((program, args)) = command.split_first() else {
+    let Some(program) = command.first() else {
         return WorkerEnd::NoValidResult(vec![problem(worktree, "the worker command is empty")]);
     };
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .arg(prompt(brief_path))
-        .current_dir(worktree)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
+    let mut cmd = marked(mark, command);
+    cmd.arg(prompt(brief_path)).current_dir(worktree).stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -320,13 +326,13 @@ pub fn run_worker(
         }
     };
     let deadline = Instant::now() + timeout;
-    loop {
+    let code = loop {
         match child.try_wait() {
-            Ok(Some(_)) => {
+            Ok(Some(status)) => {
                 // The session ended. Kill what it left running in its group, so nothing it started edits the
                 // worktree while the gates run or writes the result file after the driver read it.
                 kill_group(child.id());
-                break;
+                break status.code();
             }
             Ok(None) if Instant::now() >= deadline => {
                 kill_session(&mut child);
@@ -342,6 +348,9 @@ pub fn run_worker(
                 return WorkerEnd::NoValidResult(vec![problem(worktree, format!("cannot wait for the session: {e}"))]);
             }
         }
+    };
+    if matches!(code, Some(126 | 127)) && !result_path.exists() {
+        return WorkerEnd::NotStarted(problem(Path::new(program), "cannot start the session"));
     }
     match read_result(&result_path) {
         Ok(result) => WorkerEnd::Result(result),

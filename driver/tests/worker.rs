@@ -69,7 +69,7 @@ fn run(name: &str, mode: &str, timeout: Duration) -> (WorkerEnd, PathBuf) {
     let b = brief(1);
     let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
-    (run_worker(&stub(mode), &wt, &brief_path, &b, timeout, &AtomicBool::new(false)), wt)
+    (run_worker(&stub(mode), &wt, &brief_path, &b, timeout, "test-mark", &AtomicBool::new(false)), wt)
 }
 
 const LONG: Duration = Duration::from_secs(30);
@@ -182,8 +182,8 @@ fn an_old_result_file_never_passes_for_the_new_session() {
     let b = brief(1);
     let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
-    assert!(matches!(run_worker(&stub("done"), &wt, &brief_path, &b, LONG, &AtomicBool::new(false)), WorkerEnd::Result(_)));
-    let end = run_worker(&stub("none"), &wt, &brief_path, &b, LONG, &AtomicBool::new(false));
+    assert!(matches!(run_worker(&stub("done"), &wt, &brief_path, &b, LONG, "test-mark", &AtomicBool::new(false)), WorkerEnd::Result(_)));
+    let end = run_worker(&stub("none"), &wt, &brief_path, &b, LONG, "test-mark", &AtomicBool::new(false));
     assert!(matches!(end, WorkerEnd::NoValidResult(_)), "got {end:?}");
 }
 
@@ -194,7 +194,7 @@ fn a_result_path_outside_the_worktree_is_no_valid_result() {
     b.result_file = "../result.json".into();
     let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
-    let end = run_worker(&stub("done"), &wt, &brief_path, &b, LONG, &AtomicBool::new(false));
+    let end = run_worker(&stub("done"), &wt, &brief_path, &b, LONG, "test-mark", &AtomicBool::new(false));
     let WorkerEnd::NoValidResult(p) = &end else { panic!("expected no valid result, got {end:?}") };
     assert!(p.iter().any(|p| p.reason.contains("stay inside")), "got {p:?}");
 }
@@ -205,7 +205,7 @@ fn a_command_that_cannot_start_is_no_session() {
     let b = brief(1);
     let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
-    let end = run_worker(&["/nonexistent/claude".to_string()], &wt, &brief_path, &b, LONG, &AtomicBool::new(false));
+    let end = run_worker(&["/nonexistent/claude".to_string()], &wt, &brief_path, &b, LONG, "test-mark", &AtomicBool::new(false));
     assert!(matches!(end, WorkerEnd::NotStarted(_)), "got {end:?}");
 }
 
