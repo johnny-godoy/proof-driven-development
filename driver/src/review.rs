@@ -9,15 +9,15 @@
 //! a sandbox: a session that looks for the notes elsewhere on this computer can find them.
 
 use crate::config::Operation;
-use crate::gates::checkout;
+use crate::gates::{checkout, TempDir};
 use crate::git::{entry_type, git_bytes};
-use crate::operation::{log_path, nonce, now, outside_change, outside_state, store_record, Finding, OpRecord, Settings};
-use crate::receipts::append_record;
-use crate::worker::{run_worker, write_brief, Brief, WorkerEnd};
+use crate::operation::{nonce, now, Finding, OpRecord, Settings, Start};
+use crate::own_writes::OwnWrites;
+use crate::worker::{prompt, write_brief, Brief, WorkerEnd};
 use pdd_core::facts::decide::ExecReviewEnd;
 use serde_json::json;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const REVIEWER_FILE: &str = ".claude/agents/reviewer.md";
 const CHANGE: &str = ".pdd/change.diff";
@@ -61,19 +61,34 @@ fn instructions_of_base(repo: &Path, base: &str, commit: &str, dir: &Path) -> Re
     Ok(())
 }
 
-/// Review `commit`, store the findings in the record, log how the review ended, and return the end for the core.
-pub fn run_reviewer(
-    repo: &Path,
+/// A reviewer session that is ready to start.
+pub(crate) struct Review {
+    commit: String,
+    dir: TempDir,
+    brief: Brief,
+    brief_path: PathBuf,
+}
+
+impl Review {
+    pub(crate) fn start(&self) -> Start {
+        Start { dir: self.dir.path().to_path_buf(), brief_path: self.brief_path.clone(), brief: self.brief.clone() }
+    }
+}
+
+/// Prepare the review of `commit`. When the repository has no reviewer, give the end of the review instead.
+pub(crate) fn begin_review(
+    writes: &mut OwnWrites,
     op: &Operation,
     record: &mut OpRecord,
     commit: &str,
     s: &Settings,
-) -> Result<ExecReviewEnd, String> {
+) -> Result<Result<Review, ExecReviewEnd>, String> {
+    let repo = &writes.repo().to_path_buf();
     let phase = record.phase;
     let base = record.base.clone().ok_or("a review with no base commit")?;
     if entry_type(repo, &base, REVIEWER_FILE)?.is_none() {
         let why = format!("the repository has no {REVIEWER_FILE}");
-        return finish(repo, record, commit, ExecReviewEnd::NoReviewer, vec![], why);
+        return finish(writes, record, commit, ExecReviewEnd::NoReviewer, vec![], why).map(Err);
     }
     let dir = checkout(repo, commit)?;
     instructions_of_base(repo, &base, commit, dir.path())?;
@@ -101,10 +116,23 @@ pub fn run_reviewer(
     };
     let brief_path = write_brief(dir.path(), &brief)
         .map_err(|ps| ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "))?;
-    let before = outside_state(repo)?;
-    let ran = run_worker(&s.worker_command, dir.path(), &brief_path, &brief, s.worker_timeout);
+    record.session = Some(prompt(&brief_path));
+    writes.store(record)?;
+    Ok(Ok(Review { commit: commit.into(), dir, brief, brief_path }))
+}
+
+/// Store the findings of a review that ended, log how it ended, and return the end for the core. `changed` says what
+/// changed outside while the reviewer ran; the review does not count then.
+pub(crate) fn finish_review(
+    writes: &mut OwnWrites,
+    record: &mut OpRecord,
+    review: Review,
+    ran: WorkerEnd,
+    changed: Option<String>,
+) -> Result<ExecReviewEnd, String> {
+    let phase = review.brief.phase;
     let mut findings = Vec::new();
-    let (end, why) = if let Some(why) = outside_change(repo, &before)? {
+    let (end, why) = if let Some(why) = changed {
         (ExecReviewEnd::NoValidResult, why)
     } else {
         match ran {
@@ -125,12 +153,13 @@ pub fn run_reviewer(
             }
         }
     };
-    finish(repo, record, commit, end, findings, why)
+    record.session = None;
+    finish(writes, record, &review.commit, end, findings, why)
 }
 
 /// Log how the review ended and store it in the record. `why` is empty for a valid review.
 fn finish(
-    repo: &Path,
+    writes: &mut OwnWrites,
     record: &mut OpRecord,
     commit: &str,
     end: ExecReviewEnd,
@@ -147,11 +176,11 @@ fn finish(
         "type": "review", "operation": record.operation, "phase": record.phase, "commit": commit,
         "end": name, "findings": findings, "why": why, "time": now(),
     });
-    append_record(&log_path(repo), &entry).map_err(|p| format!("{}: {}", p.file, p.reason))?;
+    writes.log(&entry)?;
     record.findings = findings;
     let why = if why.is_empty() { None } else { Some(why) };
     record.no_reviewer = if let ExecReviewEnd::NoReviewer = end { why.clone() } else { None };
     record.failure_log = why;
-    store_record(repo, record)?;
+    writes.store(record)?;
     Ok(end)
 }

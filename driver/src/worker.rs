@@ -17,6 +17,7 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The schemas, as committed. The driver checks each file against the schema of the same commit.
@@ -225,14 +226,66 @@ pub(crate) fn kill_session(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// The prompt of a session, its last argument. It names the brief, so it also tells the session's process from any other.
+pub fn prompt(brief_path: &Path) -> String {
+    format!(
+        "Read {} and do exactly what it says. The file that its agent_file field names tells you how to work.",
+        brief_path.display()
+    )
+}
+
+/// The process groups that a session with this prompt leads. A session outlives a crash of the driver.
+fn live_sessions(prompt: &str) -> Result<Vec<u32>, String> {
+    let out = Command::new("ps")
+        .args(["-A", "-ww", "-o", "pid=", "-o", "pgid=", "-o", "args="])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run ps to look for a session of an earlier run: {e}"))?;
+    if !out.status.success() {
+        return Err("ps failed, so the driver cannot look for a session of an earlier run".into());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let leads = |line: &str| {
+        let mut words = line.split_whitespace();
+        let (pid, group): (u32, u32) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+        (pid == group && line.contains(prompt)).then_some(group)
+    };
+    Ok(text.lines().filter_map(leads).collect())
+}
+
+/// Stop a session that an earlier run of the driver started with this prompt, and wait until it is gone. Returns whether
+/// there was one.
+pub fn stop_old_session(prompt: &str) -> Result<bool, String> {
+    let found = !live_sessions(prompt)?.is_empty();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let live = live_sessions(prompt)?;
+        if live.is_empty() {
+            return Ok(found);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("a session of an earlier run does not stop: process {live:?}"));
+        }
+        live.into_iter().for_each(kill_group);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Run `command` in `worktree` with one more argument, the prompt "Read <brief path> and do exactly what it says. ...",
 /// kill it after `timeout`, then read `<worktree>/<brief.result_file>`. A timeout gives TimedOut, a missing or
-/// invalid result file gives NoValidResult, whatever the exit code.
+/// invalid result file gives NoValidResult, whatever the exit code. When `stop` becomes true, the driver kills the session,
+/// and its result does not count.
 ///
 /// Before the start, the driver removes a result file that is already at that path, so a file from an earlier run
 /// never passes for this session's result. The session's output goes nowhere: the driver never reads it.
-pub fn run_worker(command: &[String], worktree: &Path, brief_path: &Path, brief: &Brief, timeout: Duration)
-    -> WorkerEnd {
+pub fn run_worker(
+    command: &[String],
+    worktree: &Path,
+    brief_path: &Path,
+    brief: &Brief,
+    timeout: Duration,
+    stop: &AtomicBool,
+) -> WorkerEnd {
     let result_path = worktree.join(&brief.result_file);
     if !stays_inside(&brief.result_file) {
         return WorkerEnd::NoValidResult(vec![problem(
@@ -248,13 +301,9 @@ pub fn run_worker(command: &[String], worktree: &Path, brief_path: &Path, brief:
     let Some((program, args)) = command.split_first() else {
         return WorkerEnd::NoValidResult(vec![problem(worktree, "the worker command is empty")]);
     };
-    let prompt = format!(
-        "Read {} and do exactly what it says. The file that its agent_file field names tells you how to work.",
-        brief_path.display()
-    );
     let mut cmd = Command::new(program);
     cmd.args(args)
-        .arg(prompt)
+        .arg(prompt(brief_path))
         .current_dir(worktree)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -282,6 +331,10 @@ pub fn run_worker(command: &[String], worktree: &Path, brief_path: &Path, brief:
             Ok(None) if Instant::now() >= deadline => {
                 kill_session(&mut child);
                 return WorkerEnd::TimedOut;
+            }
+            Ok(None) if stop.load(Ordering::Relaxed) => {
+                kill_session(&mut child);
+                return WorkerEnd::NoValidResult(vec![problem(worktree, "the driver stopped the session")]);
             }
             Ok(None) => std::thread::sleep(POLL),
             Err(e) => {

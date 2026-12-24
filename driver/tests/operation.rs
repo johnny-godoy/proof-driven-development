@@ -6,7 +6,9 @@
 //! stub is also the reviewer. It writes `answer.txt` and the result file as its mode says (`fixtures/operation/stub-claude.sh`).
 
 use pdd_driver::config::load;
-use pdd_driver::operation::{load_record, run_operation, RunEnd, Settings};
+use pdd_driver::operation::{load_record, RunEnd, Settings};
+use pdd_driver::own_writes::OwnWrites;
+use pdd_driver::run::run_operation;
 use pdd_driver::receipts::{append_record, read_log, verify_log};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -283,7 +285,7 @@ fn a_late_event_from_an_older_phase_is_dropped_and_logged_and_changes_nothing() 
     let before = r.clone();
     // An "all gates pass" of the session's phase 3 arrives after the block opened phase 4.
     let f = Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: false };
-    let out = deliver(&dir, &mut r, 3, Event::AllGatesPass, f).unwrap();
+    let out = deliver(&mut OwnWrites::open(&dir).unwrap(), &mut r, 3, Event::AllGatesPass, f).unwrap();
     assert!(matches!(out, Stepped::Dropped));
     assert_eq!(r, before);
     assert_eq!(load_record(&dir, "op1").unwrap().unwrap(), before);
@@ -300,7 +302,7 @@ fn an_event_from_a_phase_never_given_is_refused_and_changes_nothing() {
     let mut r = load_record(&dir, "op1").unwrap().unwrap();
     let before = r.clone();
     let f = Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true };
-    let out = deliver(&dir, &mut r, 9, Event::AnswerOrRepairApplied, f).unwrap();
+    let out = deliver(&mut OwnWrites::open(&dir).unwrap(), &mut r, 9, Event::AnswerOrRepairApplied, f).unwrap();
     assert!(matches!(out, Stepped::Refused(Refusal::PhaseNeverGiven)));
     assert_eq!(load_record(&dir, "op1").unwrap().unwrap(), before);
     assert_eq!(events(&dir).last().unwrap(), "AnswerOrRepairApplied refused 9");
