@@ -165,3 +165,5 @@ Accepting this proposal approves these, and each lands in the pull request that 
     next run, also while it is Blocked. Its old branch stays in git.
   - Each session and each gate runs under a small shell that carries a mark, so the next run finds and stops what a crash
     left. The driver needs `sh` and `ps`.
+- 2026-12-24: The driver change is merged. The plan now has two operations that share no file, and `pdd.toml` allows two
+  sessions. One `pdd run` is the recorded run of part 4 of the order, and also the real run that proposal 0010 owes.
