@@ -456,4 +456,42 @@ mod tests {
         assert!(!stays_inside("../result.json"));
         assert!(!stays_inside("a/../../result.json"));
     }
+
+    #[test]
+    fn the_files_of_a_session_never_go_through_a_link_that_an_earlier_one_left() {
+        let dir = crate::gates::TempDir::new("links").unwrap();
+        let (work, outside) = (dir.path().join("work"), dir.path().join("outside"));
+        fs::create_dir_all(work.join(".pdd")).unwrap();
+        fs::write(&outside, "untouched").unwrap();
+        for name in [BRIEF, AGENT_COPY, SCHEMA_COPY] {
+            std::os::unix::fs::symlink(&outside, work.join(name)).unwrap();
+        }
+        let brief = Brief {
+            operation: "op".into(),
+            kind: "code".into(),
+            phase: 1,
+            position: "implementer".into(),
+            agent_file: AGENT_COPY.into(),
+            task: "x".into(),
+            inputs: vec![],
+            outputs: vec!["a".into()],
+            result_file: ".pdd/result.json".into(),
+            result_schema: SCHEMA_COPY.into(),
+            budget_seconds: 1,
+            failure_log: None,
+            answer: None,
+            change: None,
+            decided: vec![],
+        };
+        write_session_files(&work, &brief, b"work").unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+        assert_eq!(fs::read_to_string(work.join(AGENT_COPY)).unwrap(), "work");
+
+        // The directory itself can be a link too.
+        fs::remove_dir_all(work.join(".pdd")).unwrap();
+        fs::create_dir(dir.path().join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("elsewhere"), work.join(".pdd")).unwrap();
+        write_session_files(&work, &brief, b"work").unwrap();
+        assert_eq!(fs::read_dir(dir.path().join("elsewhere")).unwrap().count(), 0);
+    }
 }
