@@ -829,3 +829,17 @@ fn the_older_one_of_two_reservations_goes_first() {
     let ends = f.run("m=block");
     assert!(ends[0].starts_with("a waits for m:") && ends[1] == "m blocked", "{ends:?}");
 }
+
+#[test]
+fn a_gate_that_nobody_committed_stops_the_run_before_any_session() {
+    let f = fixture("gate-not-committed", 1, &[("a", &[], &[], &["a.txt"])]);
+    let gates = f.repo.join(".pdd/gates");
+    let first = fs::read_dir(&gates).unwrap().next().unwrap().unwrap().path();
+    let text = fs::read_to_string(&first).unwrap();
+    let name = format!("name = \"{}\"", first.file_stem().unwrap().to_str().unwrap());
+    assert!(text.contains(&name), "{text}");
+    fs::write(gates.join("new.toml"), text.replace(&name, "name = \"new\"")).unwrap();
+    let why = f.try_run("").unwrap_err();
+    assert!(why.contains(".pdd/gates/new.toml is not in the commit HEAD"), "{why}");
+    assert!(!f.notes.join("sessions").exists(), "no session starts");
+}
