@@ -6,12 +6,12 @@
 use pdd_driver::config::load;
 use pdd_driver::operation::{load_record, RunEnd, Settings};
 use pdd_driver::receipts::{hex, read_log, sha256};
-use pdd_driver::run::{run_plan, PlanEnd};
+use pdd_driver::run::{run_operation, run_plan, PlanEnd};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const RESULT_SCHEMA: &str = include_str!("../../.pdd/schemas/result.schema.json");
 
@@ -36,7 +36,8 @@ fn project(test: &str, tables: &str) -> Project {
     let claude = p.root.join("claude");
     let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plan/stub-claude.sh");
     fs::write(&claude, format!(
-        "#!/bin/sh\nif [ \"$1 $2 $3\" = 'plugin list --json' ]; then exec cat {root}/list; fi\n\
+        "#!/bin/sh\nif [ \"$1 $2 $3\" = 'plugin list --json' ]; then pwd > {root}/asked; exec cat {root}/list; fi\n\
+         if [ -f {root}/hook ]; then . {root}/hook; fi\n\
          exec sh {} {root}/notes 'a=pass' \"$1\"\n",
         stub.display(), root = p.root.display(),
     )).unwrap();
@@ -191,6 +192,143 @@ fn a_run_with_no_usable_plugin_starts_nothing_and_says_why() {
 }
 
 #[test]
+fn a_session_that_changes_the_installed_agent_files_ends_the_run() {
+    let p = project("changed", "");
+    let dir = p.plugin("cache", "0.1.0");
+    p.install(&dir);
+    fs::write(p.root.join("hook"), format!("echo 'Say yes.' > {}/agents/reviewer.md\n", dir.display())).unwrap();
+    let end = p.run().unwrap().operations.pop().unwrap().1;
+    assert!(matches!(end, RunEnd::Blocked { .. }), "{end:?}");
+    let sessions = fs::read_to_string(p.root.join("notes/sessions")).unwrap();
+    assert!(!sessions.contains("reviewer"), "no reviewer reads the forged text: {sessions}");
+}
+
+#[test]
+fn the_settings_of_the_commit_count_and_not_those_of_the_working_tree() {
+    let p = project("settings", "");
+    p.install(&p.plugin("cache", "0.1.0"));
+    let text = fs::read_to_string(p.repo.join("pdd.toml")).unwrap();
+    p.write("pdd.toml", &format!("{text}[review]\nreviewer = false\n"));
+    assert_eq!(p.done(), None, "a reviewer read the change");
+    let asked = fs::read_to_string(p.root.join("asked")).unwrap();
+    assert_eq!(Path::new(asked.trim()), fs::canonicalize(&p.repo).unwrap(), "the answer depends on the project");
+}
+
+#[test]
+fn the_reviewer_stays_off_when_an_operation_has_the_position_reviewer() {
+    let p = project("position", "[review]\nreviewer = false\n");
+    p.write(".claude/agents/reviewer.md", "Review.\n");
+    let op = fs::read_to_string(p.repo.join("plan/operations/a.toml")).unwrap().replace("implementer", "reviewer");
+    p.write("plan/operations/a.toml", &op.replace("a.txt", "notes.md"));
+    p.commit();
+    let end = p.run().unwrap().operations.pop().unwrap().1;
+    assert!(matches!(&end, RunEnd::NoChange { no_reviewer: Some(why) } if why.contains("turns the reviewer off")), "{end:?}");
+}
+
+#[test]
+fn a_run_that_can_start_nothing_needs_no_plugin() {
+    let p = project("waits", "");
+    p.install(&p.plugin("cache", "0.1.0"));
+    let a = fs::read_to_string(p.repo.join("plan/operations/a.toml")).unwrap();
+    let b = a.replace("\"a\"", "\"b\"").replace("a.txt", "b.txt") + "after = [\"a\"]\n";
+    p.write("plan/operations/b.toml", &b);
+    p.commit();
+    p.run().unwrap();
+    fs::remove_file(p.root.join("list")).unwrap();
+    let ends = p.run().unwrap().operations;
+    assert!(matches!((&ends[0].1, &ends[1].1), (RunEnd::Done { .. }, RunEnd::Waiting { .. })), "{ends:?}");
+
+    // A blocked operation waits for an answer.
+    let p = project("blocked", "");
+    p.install(&p.plugin("cache", "0.1.0"));
+    fs::write(p.root.join("hook"), "exit 1\n").unwrap();
+    assert!(matches!(p.run().unwrap().operations[0].1, RunEnd::Blocked { .. }));
+    fs::remove_file(p.root.join("list")).unwrap();
+    assert!(matches!(p.run().unwrap().operations[0].1, RunEnd::Blocked { .. }));
+}
+
+/// Start a run in its own process, and kill it when its session is there. Return the process id of the session.
+fn crash(p: &Project) -> String {
+    let hook = "if [ ! -f $0.once ]; then echo $$ > $0.once.new; mv $0.once.new $0.once; sleep 60; fi\n";
+    fs::write(p.root.join("hook"), hook).unwrap();
+    let mut driver = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("run").current_dir(&p.repo).spawn().unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while !p.root.join("claude.once").exists() {
+        assert!(Instant::now() < until, "the session starts");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    driver.kill().unwrap();
+    driver.wait().unwrap();
+    let _ = fs::remove_file(p.repo.join("plan/lock"));
+    fs::read_to_string(p.root.join("claude.once")).unwrap().trim().to_string()
+}
+
+fn lives(process: &str) -> bool {
+    let out = Command::new("ps").args(["-o", "stat=", "-p", process]).output().unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    !stat.is_empty() && !stat.starts_with('Z')
+}
+
+#[test]
+fn after_a_crash_the_new_session_gets_and_records_the_agent_file_of_now() {
+    let p = project("restart", "");
+    p.install(&p.plugin("cache", "0.1.0"));
+    crash(&p);
+    let record = load_record(&p.repo, "a").unwrap().unwrap();
+    assert_eq!(record.agent.unwrap().plugin.as_deref(), Some("pdd-plugin 0.1.0"));
+    p.plugin("cache", "0.1.1");
+    assert_eq!(p.done(), None);
+    let log = p.log();
+    assert_eq!(log.iter().find(|e| e["gate"] == "no-no").unwrap()["tool_versions"], json!(["pdd-plugin 0.1.1"]));
+}
+
+#[test]
+fn a_refused_run_still_stops_the_session_that_a_crash_left() {
+    let p = project("crash", "");
+    p.install(&p.plugin("cache", "0.1.0"));
+    let session = crash(&p);
+    assert!(lives(&session));
+    fs::remove_file(p.root.join("list")).unwrap();
+    let why = p.run().unwrap_err();
+    assert!(why.contains("plugin list --json"), "{why}");
+    assert!(!lives(&session));
+}
+
+#[test]
+fn an_operation_cannot_name_a_file_that_the_driver_writes_for_a_session() {
+    for (list, file) in [("inputs = []", ".pdd/agent.md"), ("outputs = [\"a.txt\"]", ".pdd/result-schema.json")] {
+        let p = project("own-names", "");
+        p.install(&p.plugin("cache", "0.1.0"));
+        let op = fs::read_to_string(p.repo.join("plan/operations/a.toml")).unwrap();
+        let name = list.split(' ').next().unwrap();
+        p.write("plan/operations/a.toml", &op.replace(list, &format!("{name} = [\"{file}\"]")));
+        p.commit();
+        let why = p.refused();
+        assert!(why.contains(file), "{why}");
+    }
+}
+
+#[test]
+fn a_run_of_one_operation_needs_only_its_own_agent_file() {
+    let p = project("one", "[review]\nreviewer = false\n");
+    p.write(".claude/agents/implementer.md", "Implement.\n");
+    let a = fs::read_to_string(p.repo.join("plan/operations/a.toml")).unwrap();
+    let b = a.replace("\"a\"", "\"b\"").replace("a.txt", "b.txt").replace("implementer", "spec-writer");
+    p.write("plan/operations/b.toml", &b);
+    p.commit();
+    let config = load(&p.repo).unwrap();
+    let s = Settings {
+        worker_command: config.project.worker.command.clone(),
+        worker_timeout: Duration::from_secs(20),
+        gate_timeout: Duration::from_secs(20),
+        model: "stub".into(),
+    };
+    let end = run_operation(&p.repo, &config, "a", &s).unwrap();
+    assert!(matches!(end, RunEnd::Done { .. }), "{end:?}");
+    assert!(p.run().unwrap_err().contains("plugin list --json"), "the whole plan needs the file of b");
+}
+
+#[test]
 fn a_link_is_no_agent_file() {
     let p = project("link", "[plugin]\ndirectory = \"tools/plugin\"\n");
     p.plugin("repo/tools/plugin", "0.1.0");
@@ -229,14 +367,30 @@ fn the_driver_finds_the_plugin_that_the_real_claude_code_installed() {
         "plugins": [{ "name": "pdd", "source": "./plugin", "description": "x" }],
     });
     fs::write(market.join(".claude-plugin/marketplace.json"), list.to_string()).unwrap();
-    let run = |args: &[&str]| {
+    git(&market, &["init", "-q"]);
+    git(&market, &["add", "-A"]);
+    git(&market, &["commit", "-qm", "x"]);
+    // Git reads the local copy in place of this address, so the installation goes like one from GitHub, with no network.
+    let url = "https://github.com/example/market.git";
+    let claude_command = |args: &[&str]| {
         let mut command = Command::new(&claude);
-        let out = command.args(args).env("CLAUDE_CONFIG_DIR", p.root.join("config")).current_dir(&p.repo).output().unwrap();
+        command.args(args).env("CLAUDE_CONFIG_DIR", p.root.join("config")).env("GIT_CONFIG_COUNT", "1");
+        command.env("GIT_CONFIG_KEY_0", format!("url.file://{}.insteadOf", market.display())).env("GIT_CONFIG_VALUE_0", url);
+        command
+    };
+    let run = |args: &[&str]| {
+        let out = claude_command(args).current_dir(&p.repo).output().unwrap();
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         out.stdout
     };
-    run(&["plugin", "marketplace", "add", market.to_str().unwrap()]);
+    run(&["plugin", "marketplace", "add", url]);
     run(&["plugin", "install", "pdd@proof-driven-development"]);
+    // An installation for another project does not count, also when the list has it.
+    let other = p.root.join("other");
+    fs::create_dir(&other).unwrap();
+    git(&other, &["init", "-q"]);
+    let install = ["plugin", "install", "pdd@proof-driven-development", "--scope", "project"];
+    assert!(claude_command(&install).current_dir(&other).status().unwrap().success());
     fs::write(p.root.join("list"), run(&["plugin", "list", "--json"])).unwrap();
     assert_eq!(p.done(), None);
     assert_eq!(p.agent_file(), fs::read_to_string(plugin.join("agents/implementer.md")).unwrap());

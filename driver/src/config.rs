@@ -158,6 +158,12 @@ pub fn read_operation(path: &Path, text: &str) -> Result<Operation, Vec<Problem>
     Ok(op)
 }
 
+/// Check the text of a `pdd.toml`. `path` is for messages.
+pub(crate) fn read_project(path: &Path, text: &str) -> Result<Project, Vec<Problem>> {
+    let json = check_toml(path, text, PDD_SCHEMA)?;
+    serde_json::from_value(json).map_err(|e| vec![problem(path, format!("schema passed but the driver cannot read it: {e}"))])
+}
+
 /// Everything the driver read at start, in a fixed order: the gate files sorted by file name.
 #[derive(Debug)]
 pub struct Config {

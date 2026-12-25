@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 pub(crate) const BRIEF: &str = ".pdd/brief.json";
 pub(crate) const AGENT_COPY: &str = ".pdd/agent.md";
 pub(crate) const SCHEMA_COPY: &str = ".pdd/result-schema.json";
+pub(crate) const SESSION_FILES: [&str; 3] = [BRIEF, AGENT_COPY, SCHEMA_COPY];
 
 /// The schemas, as committed. The driver checks each file against the schema of the same commit.
 const BRIEF_SCHEMA: &str = include_str!("../../.pdd/schemas/brief.schema.json");

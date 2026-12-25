@@ -15,7 +15,7 @@
 //!   of a session or a gate that ran at that time counts, and nothing new starts in this run.
 //! - Sessions outlive a crash of the driver. The next run stops them before it starts anything.
 
-use crate::agent_files::{AgentFiles, REVIEWER};
+use crate::agent_files::AgentFiles;
 use crate::changes::allowed_outputs;
 use crate::config::{Config, Problem};
 use crate::operation::{
@@ -27,7 +27,7 @@ use crate::own_writes::OwnWrites;
 use crate::review::{begin_review, finish_review, Review};
 use crate::start::{check, KindPlan};
 use crate::waits::{all_finished, circles, has_room, is_merged, read_plan, waits_for, Files, Plan, Records};
-use crate::worker::{remove_worktree_directory, run_worker, stop_marked, WorkerEnd};
+use crate::worker::{remove_worktree_directory, run_worker, stop_marked, WorkerEnd, SESSION_FILES};
 use pdd_core::events::spec::Refusal;
 use pdd_core::facts::decide::{every_finding_disposed, ExecReviewEnd};
 use pdd_core::machine::spec::{Action, Event, Facts};
@@ -365,7 +365,7 @@ impl Run<'_> {
         let op = self.plan.get(name).ok_or("the operation is not in the plan")?;
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
         let commit = record.last_commit.clone().ok_or("a review with no commit")?;
-        match begin_review(&mut self.writes, op, record, &commit, self.s, self.agents.get(REVIEWER))? {
+        match begin_review(&mut self.writes, op, record, &commit, self.s, self.agents.reviewer())? {
             Err(no_reviewer) => self.reviewed(name, no_reviewer).map(Some),
             Ok(review) => {
                 self.start_session(name, review.start());
@@ -528,6 +528,9 @@ fn check_operations(repo: &Path, plan: &Plan, kinds: &[KindPlan], records: &mut 
         let base = stored.and_then(|r| r.base.as_ref()).unwrap_or(&plan.commit);
         let paths = allowed_outputs(repo, base, &op.outputs).and_then(|_| Files::of(op).exec(&op.id));
         paths.map_err(|e| format!("the operation '{}': {e}", op.id))?;
+        if let Some(own) = op.inputs.iter().chain(&op.outputs).find(|p| SESSION_FILES.contains(&p.as_str())) {
+            return Err(format!("the operation '{}' names {own}, where the driver puts a file of its own", op.id));
+        }
         if let Some(r) = stored.filter(|r| r.kind != op.kind) {
             return Err(format!("the operation '{}' is of the kind '{}'", op.id, r.kind));
         }
@@ -609,12 +612,17 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
     fill_in_held_files(repo, &plan, &mut records)?;
     check_operations(repo, &plan, &kinds, &mut records)?;
     refuse_waits_for_cancelled(&plan, &records)?;
-    let chosen: Vec<_> = plan.operations.iter().filter(|o| only.is_none_or(|n| n == o.id)).collect();
-    let may_work = chosen.iter().filter(|o| !matches!(records[&o.id].state.as_str(), "Done" | "Cancelled"));
-    let agents = AgentFiles::read(repo, &plan.commit, &config.project, may_work.map(|o| o.position.clone()))?;
     let mut writes = OwnWrites::open(repo)?;
     stop_old_processes(&mut writes, &mut records)?;
     remove_worktrees_of_cancelled(&mut writes, &mut records)?;
+    let chosen: Vec<_> = plan.operations.iter().filter(|o| only.is_none_or(|n| n == o.id)).collect();
+    // Without a session, a run needs no agent file. It can still say what waits for the owner.
+    let may_work = chosen.iter().filter(|o| {
+        let ended = matches!(records[&o.id].state.as_str(), "Done" | "Cancelled" | "Blocked");
+        !ended && all_finished(repo, &plan, &records, o, &plan.commit)
+    });
+    let agents = AgentFiles::read(repo, &plan.commit, &s.worker_command, may_work.map(|o| o.position.clone()))?;
+    writes.watch(&agents.outside)?;
     let mut run = Run {
         config,
         s,

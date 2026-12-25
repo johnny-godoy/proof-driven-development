@@ -8,24 +8,30 @@
 //! 2. `agents/<position>.md` of the plugin in the directory that `[plugin] directory` of `pdd.toml` names.
 //! 3. The same file of the installed plugin. `claude plugin list --json` says where it is.
 //!
-//! The first two come from the commit of the plan, not from the working tree. So a session cannot change the instructions
-//! of its reviewer: only a commit of the owner on the base branch does.
+//! The first two, and the settings in `pdd.toml` that choose them, come from the commit of the plan, not from the working
+//! tree. So only a commit on the base branch changes them. An installed plugin is outside the repository, and a session has
+//! your rights, so it can change one. The driver does not prevent that: it notices a change during the run (`own_writes.rs`),
+//! and no result of that time counts. The next run takes the plugin as it is then.
 
-use crate::config::Project;
+use crate::config::{read_project, Project};
+use crate::gates::TempDir;
 use crate::git::git_bytes;
 use crate::receipts::{hex, sha256};
+use crate::worker::{kill_session, marked};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 pub(crate) const REVIEWER: &str = "reviewer";
 /// The plugin and its marketplace, so a plugin of someone else with the same short name does not count.
 const PLUGIN: &str = "pdd@proof-driven-development";
 /// The driver works with the plugin versions 0.1.*. Change it when a new driver needs new agent files.
 const PLUGIN_SERIES: &str = "0.1.";
+/// `claude plugin list` answers in about a second.
+const ANSWER_TIME: Duration = Duration::from_secs(30);
 
 /// Which agent file a session got. The receipts name it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,28 +48,46 @@ pub(crate) struct AgentFile {
     pub(crate) used: AgentUsed,
 }
 
-/// The agent files of one run, by position.
+/// The agent files of one run.
 #[derive(Debug, Default)]
-pub(crate) struct AgentFiles(BTreeMap<String, AgentFile>);
+pub(crate) struct AgentFiles {
+    by_position: BTreeMap<String, AgentFile>,
+    has_reviewer: bool,
+    /// The files outside the repository that these came from.
+    pub(crate) outside: Vec<PathBuf>,
+}
 
 impl AgentFiles {
     pub(crate) fn get(&self, position: &str) -> Option<&AgentFile> {
-        self.0.get(position)
+        self.by_position.get(position)
+    }
+
+    /// The file of the session that reads each change, or `None` when `pdd.toml` turns it off.
+    pub(crate) fn reviewer(&self) -> Option<&AgentFile> {
+        self.get(REVIEWER).filter(|_| self.has_reviewer)
     }
 
     /// Read the file of each of these positions, and of the reviewer unless `pdd.toml` turns it off. With no position there
-    /// is no session, so nothing is read. An error stops the run before any session starts.
+    /// is no session, so nothing is read. An error stops the run before any session starts. `worker` is the command of a
+    /// session.
     pub(crate) fn read(
         repo: &Path,
         commit: &str,
-        project: &Project,
+        worker: &[String],
         positions: impl Iterator<Item = String>,
     ) -> Result<AgentFiles, String> {
         let mut wanted: BTreeSet<String> = positions.collect();
-        if !wanted.is_empty() && project.review.has_reviewer() {
+        if wanted.is_empty() {
+            return Ok(AgentFiles::default());
+        }
+        let text = in_commit(repo, commit, "pdd.toml")?.ok_or("pdd.toml is not in the commit HEAD: commit it")?;
+        let project = read_project(Path::new("pdd.toml"), &String::from_utf8_lossy(&text))
+            .map_err(|ps| ps.iter().map(|p| format!("{} of the commit HEAD: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "))?;
+        let has_reviewer = project.review.has_reviewer();
+        if has_reviewer {
             wanted.insert(REVIEWER.into());
         }
-        let mut files = BTreeMap::new();
+        let (mut by_position, mut outside) = (BTreeMap::new(), Vec::new());
         let mut plugin = None;
         for position in wanted {
             let own = format!(".claude/agents/{position}.md");
@@ -71,10 +95,14 @@ impl AgentFiles {
                 (text, None)
             } else {
                 if plugin.is_none() {
-                    plugin = Some(Plugin::find(repo, commit, project)?);
+                    plugin = Some(Plugin::find(repo, commit, &project, worker)?);
                 }
                 let plugin = plugin.as_ref().ok_or("no plugin")?;
-                let text = plugin.file(repo, commit, &format!("agents/{position}.md"))?;
+                let path = format!("agents/{position}.md");
+                let text = plugin.file(repo, commit, &path)?;
+                if let Place::Installed(dir) = &plugin.place {
+                    outside.push(dir.join(&path));
+                }
                 let missing = || format!("{} has no agent file for the position '{position}': write {own}", plugin.name());
                 (text.ok_or_else(missing)?, Some(plugin.name()))
             };
@@ -82,9 +110,9 @@ impl AgentFiles {
                 return Err(format!("the agent file of the position '{position}' is empty"));
             }
             let used = AgentUsed { plugin: from, sha256: hex(&sha256(&text)) };
-            files.insert(position, AgentFile { text, used });
+            by_position.insert(position, AgentFile { text, used });
         }
-        Ok(AgentFiles(files))
+        Ok(AgentFiles { by_position, has_reviewer, outside })
     }
 }
 
@@ -111,10 +139,10 @@ struct Plugin {
 }
 
 impl Plugin {
-    fn find(repo: &Path, commit: &str, project: &Project) -> Result<Plugin, String> {
+    fn find(repo: &Path, commit: &str, project: &Project, worker: &[String]) -> Result<Plugin, String> {
         let place = match &project.plugin.directory {
             Some(dir) => Place::InCommit(dir.trim_end_matches('/').into()),
-            None => Place::Installed(installed(repo, &project.worker.command)?),
+            None => Place::Installed(ask(program(worker), repo, ANSWER_TIME)?),
         };
         let mut plugin = Plugin { place, version: String::new() };
         let manifest = ".claude-plugin/plugin.json";
@@ -156,26 +184,65 @@ impl Plugin {
     }
 }
 
-/// Ask Claude Code where the plugin is. The worker command names the program when that is a `claude`.
-fn installed(repo: &Path, worker: &[String]) -> Result<PathBuf, String> {
+/// The program to ask about the plugin: the one of the worker command when that is a `claude`.
+fn program(worker: &[String]) -> &str {
     let is_claude = |c: &&String| Path::new(c.as_str()).file_name().is_some_and(|n| n == "claude");
-    let claude = worker.first().filter(is_claude).map_or("claude", String::as_str);
-    let run = Command::new(claude).args(["plugin", "list", "--json"]).current_dir(repo).stdin(Stdio::null()).output();
-    let out = run.map_err(|e| format!("cannot run '{claude} plugin list --json' to find the plugin pdd: {e}"))?;
-    if !out.status.success() {
-        let why = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("'{claude} plugin list --json' failed, so the plugin pdd is not found: {}", why.trim()));
+    worker.first().filter(is_claude).map_or("claude", String::as_str)
+}
+
+/// Ask Claude Code where the plugin is. The answer depends on the project, so the question runs in the repository.
+fn ask(claude: &str, repo: &Path, time: Duration) -> Result<PathBuf, String> {
+    let asked = |why: &str| {
+        format!(
+            "'{claude} plugin list --json' {why}, so the driver cannot find the plugin pdd, which has the agent files. When \
+             the sessions use another program, name a directory with the plugin in pdd.toml: [plugin] directory = \"...\""
+        )
+    };
+    let temp = TempDir::new("plugin-list").map_err(|e| e.to_string())?;
+    let (out, err) = (temp.path().join("out"), temp.path().join("err"));
+    let file = |p: &Path| fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()));
+    let command = [claude, "plugin", "list", "--json"].map(String::from);
+    let mut child = marked("pdd-plugin-list", &command)
+        .current_dir(repo)
+        .stdout(file(&out)?)
+        .stderr(file(&err)?)
+        .spawn()
+        .map_err(|e| asked(&format!("cannot start: {e}")))?;
+    let until = Instant::now() + time;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            _ => break None,
+        }
+    };
+    kill_session(&mut child);
+    match status {
+        None => Err(asked(&format!("gave no answer in {} seconds", time.as_secs()))),
+        Some(s) if !s.success() => {
+            let why = fs::read(&err).unwrap_or_default();
+            Err(asked(&format!("failed ({})", String::from_utf8_lossy(&why).trim())))
+        }
+        Some(_) => place_in_list(&fs::read(&out).map_err(|e| e.to_string())?, repo),
     }
-    place_in_list(&out.stdout)
+}
+
+/// Whether an entry of the list counts in `repo`: it is for this project, or for no single project.
+fn is_for(entry: &Value, repo: &Path) -> bool {
+    let same = |p: &str| p == repo.as_os_str() || fs::canonicalize(p).is_ok_and(|p| p == repo);
+    entry["projectPath"].as_str().is_none_or(same)
 }
 
 /// Find the plugin in the answer of `claude plugin list --json`. The format is not documented as stable, so an answer that
 /// the driver does not know is an error, never a guess.
-fn place_in_list(answer: &[u8]) -> Result<PathBuf, String> {
+///
+/// The list also has the entries of other projects, and says that they are enabled when this project enables the plugin.
+/// `projectPath` tells them apart. Of the entries that count here, the one with the narrowest scope wins.
+fn place_in_list(answer: &[u8], repo: &Path) -> Result<PathBuf, String> {
     let unknown = |what: &str| format!("this driver cannot read the answer of 'claude plugin list --json': {what}");
     let list: Value = serde_json::from_slice(answer).map_err(|e| unknown(&e.to_string()))?;
     let list = list.as_array().ok_or_else(|| unknown("it is no list"))?;
-    let ours: Vec<&Value> = list.iter().filter(|p| p["id"] == PLUGIN).collect();
+    let ours: Vec<&Value> = list.iter().filter(|p| p["id"] == PLUGIN && is_for(p, repo)).collect();
     if ours.is_empty() {
         return Err(format!(
             "the plugin pdd is not installed, and it has the agent files. Install {PLUGIN} in Claude Code, or name its \
@@ -183,6 +250,7 @@ fn place_in_list(answer: &[u8]) -> Result<PathBuf, String> {
         ));
     }
     let mut places = BTreeSet::new();
+    let mut narrowest = u8::MAX;
     for p in ours {
         match p["enabled"].as_bool() {
             Some(true) => {}
@@ -191,7 +259,20 @@ fn place_in_list(answer: &[u8]) -> Result<PathBuf, String> {
         }
         // Claude Code loads a plugin of a marketplace on this computer from its own folder, not from the copy.
         let dir = p["readFromFolder"].as_str().or(p["installPath"].as_str());
-        places.insert(PathBuf::from(dir.ok_or_else(|| unknown("an entry names no folder"))?));
+        let dir = PathBuf::from(dir.ok_or_else(|| unknown("an entry names no folder"))?);
+        let scope = match p["scope"].as_str() {
+            Some("managed") => 0,
+            Some("local") => 1,
+            Some("project") => 2,
+            _ => 3,
+        };
+        if scope < narrowest {
+            narrowest = scope;
+            places.clear();
+        }
+        if scope == narrowest {
+            places.insert(dir);
+        }
     }
     match (places.pop_first(), places.pop_first()) {
         (None, _) => Err(format!("the plugin {PLUGIN} is installed but not enabled: enable it in Claude Code")),
@@ -209,7 +290,47 @@ mod tests {
     const ENTRY: &str = r#"{"id": "pdd@proof-driven-development", "version": "0.1.0", "enabled": true, "installPath": "/a"}"#;
 
     fn found(list: &str) -> Result<PathBuf, String> {
-        place_in_list(list.as_bytes())
+        place_in_list(list.as_bytes(), Path::new("/here"))
+    }
+
+    /// The entry for one project, with its own folder.
+    fn for_project(scope: &str, project: &str, folder: &str) -> String {
+        let more = format!("\"scope\": \"{scope}\", \"projectPath\": \"{project}\", \"id\"");
+        ENTRY.replace("\"id\"", &more).replace("/a", folder)
+    }
+
+    #[test]
+    fn an_installation_for_another_project_does_not_count() {
+        let (here, there) = (for_project("project", "/here", "/new"), for_project("project", "/there", "/old"));
+        assert_eq!(found(&format!("[{there}, {here}]")), Ok("/new".into()));
+        assert_eq!(found(&format!("[{there}, {ENTRY}]")), Ok("/a".into()));
+        assert!(found(&format!("[{there}]")).unwrap_err().contains("not installed"));
+    }
+
+    #[test]
+    fn the_narrowest_scope_wins() {
+        let (project, local) = (for_project("project", "/here", "/p"), for_project("local", "/here", "/l"));
+        assert_eq!(found(&format!("[{ENTRY}, {project}]")), Ok("/p".into()));
+        assert_eq!(found(&format!("[{local}, {project}, {ENTRY}]")), Ok("/l".into()));
+    }
+
+    #[test]
+    fn only_a_worker_that_is_claude_is_asked_about_plugins() {
+        let command = |c: &str| vec![c.to_string(), "-p".into()];
+        assert_eq!(program(&command("/opt/claude")), "/opt/claude");
+        assert_eq!(program(&command("sh")), "claude");
+        assert_eq!(program(&[]), "claude");
+    }
+
+    #[test]
+    fn a_program_that_gives_no_answer_is_stopped() {
+        let dir = TempDir::new("hang").unwrap();
+        let slow = dir.path().join("claude");
+        fs::write(&slow, "#!/bin/sh\nsleep 60\n").unwrap();
+        fs::set_permissions(&slow, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let start = Instant::now();
+        let end = ask(slow.to_str().unwrap(), dir.path(), Duration::from_millis(200)).unwrap_err();
+        assert!(end.contains("gave no answer") && start.elapsed() < Duration::from_secs(20), "{end}");
     }
 
     #[test]

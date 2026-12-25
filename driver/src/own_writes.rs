@@ -71,6 +71,8 @@ fn name_of(repo: &Path, path: &Path) -> String {
 pub struct OwnWrites {
     repo: PathBuf,
     expected: BTreeMap<String, String>,
+    /// Files outside the repository that this run depends on: the agent files of an installed plugin.
+    watched: Vec<PathBuf>,
     /// Files that already differed when the driver was about to write them.
     differed: BTreeSet<String>,
 }
@@ -78,7 +80,21 @@ pub struct OwnWrites {
 impl OwnWrites {
     /// Take what is there now as expected.
     pub fn open(repo: &Path) -> Result<OwnWrites, String> {
-        Ok(OwnWrites { repo: repo.to_path_buf(), expected: outside_state(repo)?, differed: BTreeSet::new() })
+        let (expected, watched, differed) = (outside_state(repo)?, Vec::new(), BTreeSet::new());
+        Ok(OwnWrites { repo: repo.to_path_buf(), expected, watched, differed })
+    }
+
+    /// Look at these files too, from now on.
+    pub(crate) fn watch(&mut self, files: &[PathBuf]) -> Result<(), String> {
+        self.watched = files.to_vec();
+        self.accept_all()
+    }
+
+    fn state(&self) -> Result<BTreeMap<String, String>, String> {
+        let mut state = outside_state(&self.repo)?;
+        let hash = |p: &PathBuf| (p.display().to_string(), file_sha256(p).unwrap_or_default());
+        state.extend(self.watched.iter().map(hash));
+        Ok(state)
     }
 
     pub(crate) fn repo(&self) -> &Path {
@@ -87,7 +103,7 @@ impl OwnWrites {
 
     /// Take what is there now as expected. Only when no session and no gate runs: nobody else can be blamed then.
     pub(crate) fn accept_all(&mut self) -> Result<(), String> {
-        self.expected = outside_state(&self.repo)?;
+        self.expected = self.state()?;
         self.differed.clear();
         Ok(())
     }
@@ -150,7 +166,7 @@ impl OwnWrites {
     /// What someone else changed since the last look, in plain words. Then forget the results of the gate controls, which
     /// may be forged, so the controls run again, and take the rest as expected.
     pub(crate) fn changed_by_others(&mut self) -> Result<Option<String>, String> {
-        let now = outside_state(&self.repo)?;
+        let now = self.state()?;
         let mut names = std::mem::take(&mut self.differed);
         let all: BTreeSet<&String> = self.expected.keys().chain(now.keys()).collect();
         names.extend(all.into_iter().filter(|k| self.expected.get(*k) != now.get(*k)).cloned());

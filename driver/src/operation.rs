@@ -22,7 +22,8 @@
 //!   outside it, also in the worktree of another session. The driver detects a change of `plan/`, the main checkout's
 //!   commit and `git status`, and the shared git configuration and hooks (`own_writes.rs`), and the result is then
 //!   invalid, which blocks. A sandbox comes later.
-//! - The receipt's `model` is the worker command, and `tool_versions` is empty until the driver can ask the tools.
+//! - The receipt's `model` is the worker command, and `tool_versions` names only the
+//!   plugin that has the agent file, until the driver can ask the tools.
 
 use crate::agent_files::{AgentFile, AgentUsed};
 use crate::answer::{decisions, mistakes, settles, unknown_findings, Answer, OwnerRules};
@@ -33,7 +34,7 @@ use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
 use crate::receipts::{log_contents, verify_log, Receipt};
 use crate::waits::{Files, Wait};
-use crate::worker::{create_worktree, event_of, remove_worktree, write_session_files, Brief, AGENT_COPY, BRIEF, SCHEMA_COPY, WorkerEnd};
+use crate::worker::{create_worktree, event_of, remove_worktree, write_session_files, Brief, AGENT_COPY, SCHEMA_COPY, SESSION_FILES, WorkerEnd};
 use pdd_core::events::filter::filtered_step;
 use pdd_core::events::spec::{Filter, FilteredStep, Refusal, Tag};
 use pdd_core::gate_plan::spec::Verdict;
@@ -432,7 +433,7 @@ fn commit_worktree(repo: &Path, worktree: &Path, operation: &str, phase: u32) ->
             .output()
             .map_err(|e| format!("git {args:?}: {e}"))
     };
-    let ours = [BRIEF, AGENT_COPY, SCHEMA_COPY, ".pdd/result-*"].map(|p| format!(":(exclude){p}"));
+    let ours = SESSION_FILES.iter().chain(&[".pdd/result-*"]).map(|p| format!(":(exclude){p}")).collect::<Vec<_>>();
     let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
     let add = git(&[&["add", "-A", "--", "."], &ours[..]].concat())?;
     if !add.status.success() {
