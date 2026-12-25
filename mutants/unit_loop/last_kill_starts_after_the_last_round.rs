@@ -3,5 +3,5 @@
 // pdd-idea: After the last round the driver still starts the kill, in the kill stage only.
 // pdd-why-wrong: "The driver stops and asks you after five rounds"
 pub open spec fn mutant_next_work(u: LoopUnit) -> Next {
-    if u.stage is Kill && u.rounds_left == 0 { Next { work: Work::KillSurvivors, approval_open: false } } else { spec_next_work(u) }
+    if u.stage is Kill && u.rounds_left == 0 { Next { work: Work::KillSurvivors, approval_open: false, agent_may: spec_next_work(u).agent_may } } else { spec_next_work(u) }
 }

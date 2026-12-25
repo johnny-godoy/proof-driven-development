@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 1b1bc09d1b4ba0ad48391c530bb6804820a6c914162e815146ccbc1f3cabfdab
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
 // pdd-stale: false
 // pdd-source: proposals/0014-full-loop-in-the-driver.md, table "The steps of a unit", steps 2 and 6 to 9, and "A unit is finished only when you approved every statement, and the approved text is the text that the code was proved against."

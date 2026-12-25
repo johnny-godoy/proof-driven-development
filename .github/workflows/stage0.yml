@@ -79,6 +79,12 @@ jobs:
               --implementation core/src/ready/decide.rs predecessors_done
               --implementation core/src/ready/decide.rs outputs_overlap
               --implementation core/src/ready/decide.rs free_capacity
+          - unit: unit_loop
+            code: core/src/unit_loop/decide.rs
+            implementations: >-
+              --implementation core/src/unit_loop/decide.rs new_unit
+              --implementation core/src/unit_loop/decide.rs next_work
+              --implementation core/src/unit_loop/decide.rs after
     env:
       UNIT: ${{ matrix.unit }}
       CODE: ${{ matrix.code }}
