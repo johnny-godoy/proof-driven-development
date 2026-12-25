@@ -41,6 +41,18 @@ jobs:
           python3 scripts/render_questionnaire.py scripts/page_check/control.toml
           CHROME="$(command -v google-chrome)" node scripts/page_check/check.mjs --controls
 
+      - name: Make each recording that this change names again
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          scripts="$(python3 stage0/gate_shown.py --base "$BASE")"
+          if [ -n "$scripts" ]; then
+            sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+            CHROME="$(command -v google-chrome)"
+            export CHROME
+            while read -r script; do bash "$script" < /dev/null; done <<< "$scripts"
+          fi
+
   unit:
     name: "unit ${{ matrix.unit }}"
     runs-on: ubuntu-24.04

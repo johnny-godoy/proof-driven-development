@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-25), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e`, section "Reports for the auditor" |
@@ -72,3 +72,5 @@ question each time. That stops what happened here, which was forgetting.
 ## Change History
 
 - 2026-12-25: Draft. The owner asked for it on the page of questionnaire 0014 ("Yes. Write that proposal.").
+- 2026-12-25: Accepted by the owner in chat, for all open pull requests, this text included: "everything is either merged
+  or I enabled automerge (which means i approve contingent on ci actually being green)".

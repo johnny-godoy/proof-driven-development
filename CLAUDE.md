@@ -95,6 +95,11 @@ gate must reject. Until the first release exists, stage 0 alone is the gate.
 Use conventional commits (`type(scope): description`), one purpose per commit, and at most 400 changed lines unless a
 `Large-Commit: <reason>` trailer explains why. Keep each pull request to one topic. Never bypass a hook.
 
+When a change touches the driver, the plugin or the question page, end a commit message with `Shown-By: evidence/NAME.sh`
+or `Shown-By: nothing to see, REASON`, in the same paragraph as the other trailers. A check in stage 0 fails without it.
+Ask yourself each time what the owner would notice, because a change deep in the driver can be visible too. The reviewer
+questions each reason.
+
 Do not write review status in a pull request title or description ("Draft", "waiting for review", "pending
 approval"). GitHub already shows whether a pull request is a draft, and the text goes stale after the owner approves.
 Describe what the change does and which proposal it implements. The `Status` header of the proposal file records the

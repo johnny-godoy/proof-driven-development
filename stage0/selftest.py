@@ -8,6 +8,7 @@ A control is a directory stage0/controls/<gate>/<case>/ with:
     base0/      optional: an older tree, committed first
     base/       optional: the tree at the base revision
     head/       the tree under test, committed last
+    message     optional: the message of that last commit
 
 The self-test builds a fresh git repository, commits each tree in order and
 runs the gate with the base revision. In every file of head/ and base/,
@@ -61,7 +62,8 @@ def run_case(gate, case):
                 sha = commit_tree(repo, case / name, subs, name)
                 subs["{" + name.upper() + "}"] = sha
                 base = sha if name == "base" else base
-        commit_tree(repo, case / "head", subs, "head")
+        message = case / "message"
+        commit_tree(repo, case / "head", subs, message.read_text() if message.exists() else "head")
         findings = run_gate(gate, repo, base)
     if expect == "accept":
         return not findings, findings

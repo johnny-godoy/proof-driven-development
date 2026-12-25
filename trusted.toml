@@ -17,6 +17,12 @@
 
 allow = []
 
+# The paths where a change could be visible to a person. A change there says in a commit how it is shown
+# (stage0/gate_shown.py). A path that ends in "/" is a directory.
+[shown]
+paths = ["driver/src/", "plugin/", "scripts/render_questionnaire.py"]
+proposal = "proposals/0015-visible-change-needs-a-recording.md"
+
 # The floor of mutants per unit (stage0/gate_mutant_count.py). CI generates the mutants before the gates run, so a
 # weakened generator would show as fewer mutants. Raise a floor when a unit gains mutants; lower one only through a
 # proposal that the owner accepts.

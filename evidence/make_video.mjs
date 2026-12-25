@@ -4,14 +4,14 @@
 //
 // Beside it, it writes the picture to show first (.jpg), the captions (.vtt), and the same story as text (.txt) for
 // people who cannot see the video. Nothing is drawn that is not in the record: a caption belongs to an event, and the
-// script stops when that event is missing or when the record does not show what the caption says. Needs ffmpeg, and
-// Playwright with a browser.
+// script stops when that event is missing or when the record does not show what the caption says. Needs ffmpeg, a
+// browser (CHROME), and the packages of scripts/page_check.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium } = createRequire(new URL('../scripts/page_check/', import.meta.url))('playwright-core');
 const [source, target] = process.argv.slice(2);
 const D = JSON.parse(await readFile(source, 'utf8'));
 const must = (ok, what) => { if (!ok) { console.error('The record does not show this: ' + what); process.exit(1); } };
@@ -82,7 +82,7 @@ function draw([D, captions, t, end]) {
 }
 
 const FPS = 10, LANES = 4, count = Math.ceil(length * FPS), frames = new Array(count);
-const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
+const browser = await chromium.launch({ executablePath: process.env.CHROME || '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
 await Promise.all(Array.from({ length: LANES }, async (_, lane) => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.5 });
   await page.setContent(page_);
