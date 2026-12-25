@@ -2,12 +2,12 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-25), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e`, sections "The loop", "Roles and isolation" and "Running it on Claude Code" |
 | Requires | Proposals 0012 and 0013 (both accepted) |
-| Questionnaire | `questionnaires/0012-full-loop.toml` |
+| Questionnaire | `questionnaires/0012-full-loop.toml`, answered in `decisions/0011-full-loop.md`. One question is open |
 | Touches the trust root | Yes: `.pdd/schemas/`, `.pdd/gates/` and `.pdd/controls/`. Not stage 0, not the workflows, not `docs/method.md` |
 
 ## Abstract
@@ -15,16 +15,16 @@
 Today `pdd run` does tasks: one session writes code, the gates check it, a reviewer reads it. The steps that make pdd
 different (spec, statements, mutants, kill, freeze) are done by hand: an agent session starts each one and runs the
 scripts. This proposal lets the driver do them. You write one file for each unit, or let an interview write it. The
-driver then runs the whole loop and needs you three times: for the interview, for the approval of the statements, and
-for the merge.
+driver then runs the whole loop and needs you three times: for the interview, for the approval and merge of the
+statements, and for the merge of the code.
 
 ## What you do, and what runs without you
 
 | When | You | Meanwhile |
 | --- | --- | --- |
 | Before the unit | Answer the interview, and confirm the list of requirements | Other units run |
-| After the attack | Approve or reject each statement, on one page | The code and the proofs of this unit are already being written |
-| At the end | Read one report and merge one branch | Other units run |
+| After the attack | Approve or reject each statement, on one page. Then merge the spec and the statements | Other units run. Whether the code of this unit may start already is the open question |
+| At the end | Read one report and merge the code | Other units run |
 
 A question in between stops only the unit that asked it, as you decided for proposal 0013.
 
@@ -40,10 +40,10 @@ driver makes the steps from it, by a fixed rule. No agent writes the plan of a u
 | 3. Statements | Statement writer | Any code | Each one is proved for the spec, has the right form, and there are at most ten |
 | 4. Attack | Red team, and the mechanical mutants | How the statements were written | Each mutant has an input where it differs from the spec. Survivors are allowed: they are the result |
 | 5. Kill | Kill writer | How the mutants were written | Every mutant so far is killed or proved equal to the spec, and the statements still hold for the spec |
-| 6. Statement review | Reviewer, then you | Notes of the writers | Every finding is decided. Then the driver marks the statements `provisional` |
+| 6. Statement review | Reviewer, then you | Notes of the writers | Every finding is decided, you approved each statement, and you merged them. The driver marks them `frozen` |
 | 7. Code | Implementer | The mutants | The code is proved, no statement changed, and each mutant of the code is rejected or explained |
 | 8. Code review | Reviewer | Mutants, notes of the implementer | Every finding is decided |
-| 9. Finish | The driver | | All gates pass on the whole branch, and you approved every statement |
+| 9. Finish | The driver, then you | | All gates pass on the whole branch, and the approved statements are in your branch. Then you merge the code |
 
 Steps 4 and 5 repeat. After a kill, a new red team attacks again, in a new session. The loop ends when a whole round has
 no survivor. The driver stops and asks you after five rounds, because a unit that still has survivors then is probably
@@ -54,11 +54,12 @@ again.
 
 ## The design
 
-### 1. One branch for each unit
+### 1. One branch for each unit, and two merges
 
-Today each task waits until you merged the ones before it. With nine steps that would need nine merges. So the steps
-of a unit build on a branch of their own, `pdd/unit/<unit>`. When a step has passed, the driver adds its commit there,
-and the next step starts from it. Your branch does not change until you merge the finished unit.
+Today each task waits until you merged the ones before it. With nine steps that would need nine merges. So the steps of
+a unit build on a branch of their own, `pdd/unit/<unit>`. When a step has passed, the driver adds its commit there, and
+the next step starts from it. You merge this branch twice: after step 6, with the spec, the statements and the mutants,
+and after step 9, with the code and its proof. Your branch does not change in between.
 
 The proved rule stays the same: a step starts only when everything before it is done and its commit is in the branch
 that it starts from. Only the branch is another one. The rule against two sessions with the same file also stays.
@@ -175,12 +176,13 @@ The statements of the new proved unit come to you for approval before they freez
 | Write each step as an operation file | You would write nine files for each unit, and the number of attack rounds is not known before |
 | Let an agent plan the steps of a unit | The order is always the same. The method gives a step without judgment to code |
 | Merge each step into your branch automatically | Half a unit would be in your main branch, and undoing it is work |
-| Wait for your approval before the code starts | Safer against wasted work, but your approval can take a day. The code cannot reach your branch without it. This is one of the questions |
+| One merge for the whole unit | The first draft proposed it. The owner chose two, so the statements land first, and the code is a change of its own |
 | One long session that plays all positions | It would see everything, and its mutants would be easy to kill. The method forbids it |
 
 ## Open Issues
 
-1. The questions in `questionnaires/0012-full-loop.toml`.
+1. **May the code start before you approved the statements?** The owner left this question open. Until it has an answer,
+   the work that depends on it waits: the statement about it in the proved unit, and that step of the driver.
 2. One unit may cost a lot: about nine sessions without a retry, and two more for each new attack round. The first real
    unit measures it.
 3. `docs/method.md` does not mention the interview, and it lets a task go on with a default answer where proposal
@@ -189,3 +191,6 @@ The statements of the new proved unit come to you for approval before they freez
 ## Change History
 
 - 2026-12-25: Draft. The owner asked to continue with the implementation after proposal 0013.
+- 2026-12-25: Accepted by the owner on the questionnaire page ("Yes. Accept it, with my answers above."), with the
+  changes to the protected files. One answer differs from the draft: the owner merges the spec and the statements first,
+  and the code later. The text above now says so. One question has no answer yet (open issue 1).
