@@ -29,6 +29,16 @@ and then what the gates said about earlier attempts. A brief with `answer` holds
 - Follow `CLAUDE.md` for names, comments and writing.
 </rules>
 
+<proofs>
+This part counts when the task asks for the code of a unit with statements. Your folder is then not a git repository, and it
+holds only what your position may read.
+- Give each function one `ensures` clause for each statement about it, and prove them. The statements are fixed, and so are
+  `spec.rs` and `complete.rs`. The driver writes `mod.rs`.
+- Take no proof shortcut: no `assume`, `admit`, `external_body`, `axiom` or `unsafe`.
+- The mutants are hidden from you, because code that is fitted to them would pass without being right. Do not look for them.
+- When no code can meet two statements at once, end with `need-info` and give the input where they contradict each other.
+</proofs>
+
 <finish>
 Run the tests of what you changed. Then write the file that `result_file` names, relative to the worktree, as JSON
 that follows the schema in `result_schema`. Every field is required, and an empty list is fine:
