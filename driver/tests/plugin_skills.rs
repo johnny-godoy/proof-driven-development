@@ -244,3 +244,22 @@ fn the_skills_allow_no_tool_that_can_change_something_and_only_the_user_starts_a
         assert_eq!(header.contains("\ndisable-model-invocation: true\n"), name == "run", "{name}");
     }
 }
+
+/// The driver starts a position only with its agent file, so a missing one stops a unit in the middle.
+#[test]
+fn the_plugin_has_the_instructions_of_every_position_of_a_unit() {
+    let agents = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugin/agents");
+    for position in pdd_driver::unit_branch::Position::ALL {
+        let name = position.name();
+        let text = fs::read_to_string(agents.join(format!("{name}.md"))).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(text.starts_with(&format!("---\nname: {name}\ndescription: ")), "{name}");
+        for needed in ["result_file", "result_schema", "need-info"] {
+            assert!(name == "reviewer" && needed == "need-info" || text.contains(needed), "{name} does not say {needed}");
+        }
+        let example = text.split("<example>\n").nth(1).unwrap().split("\n</example>").next().unwrap();
+        let example: serde_json::Value = serde_json::from_str(&example.replace('\n', "")).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let schema = fs::read_to_string(agents.join("../../.pdd/schemas/result.schema.json")).unwrap();
+        let schema: serde_json::Value = serde_json::from_str(&schema).unwrap();
+        assert!(jsonschema::is_valid(&schema, &example), "{name}: its example is no valid result");
+    }
+}
