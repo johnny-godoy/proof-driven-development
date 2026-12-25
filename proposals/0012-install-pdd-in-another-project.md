@@ -221,4 +221,5 @@ Read on 2026-12-24: [Create a marketplace](https://code.claude.com/docs/en/plugi
   `pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME]`. The control holds only FILE and TEXT.
   The gate makes the copy of the project each time it runs, so the copy never gets old. TEXT must be in the output of the
   tests, so that a failure for another reason, such as a missing program, does not count as a rejection. `init` tries the
-  gate in a fresh clone of the commit `HEAD`, where the tests must also pass without FILE.
+  gate in a fresh clone of the commit `HEAD`, where the tests must pass. In the copy of the project they must also pass
+  without FILE, so FILE is the only reason when they fail.

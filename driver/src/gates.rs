@@ -92,7 +92,8 @@ fn tail(file: &mut fs::File) -> String {
 /// Run `command` in `dir`, and kill it when it runs longer than `timeout`. The command gets no input. Its output goes
 /// to a temporary file, not a pipe, so a process that it leaves behind cannot make the driver wait. The command runs in
 /// its own process group, and the driver kills the group on every end, so nothing of one gate runs during the next.
-/// `mark` names the process group, so a later run of the driver can find it (`worker.rs`).
+/// `mark` names the process group, so a later run of the driver can find it (`worker.rs`). `TMPDIR` is a directory that the
+/// driver removes afterwards, because a command that the driver kills cannot clean up.
 pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout: Duration, mark: &str) -> Ran {
     let Some(program) = command.first() else {
         return could_not_start("it is empty");
@@ -102,6 +103,10 @@ pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout
         Err(e) => return could_not_start(e),
     };
     let path = temp.path().join("output");
+    let tmp = temp.path().join("tmp");
+    if let Err(e) = fs::create_dir(&tmp) {
+        return could_not_start(e);
+    }
     let open = || -> io::Result<(fs::File, fs::File, fs::File)> {
         let out = fs::File::create(&path)?;
         Ok((out.try_clone()?, out, fs::File::open(&path)?))
@@ -111,7 +116,7 @@ pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout
         Err(e) => return could_not_start(e),
     };
     let mut cmd = marked(mark, command);
-    cmd.envs(env.iter().copied()).current_dir(dir).stdout(out).stderr(err);
+    cmd.env("TMPDIR", &tmp).envs(env.iter().copied()).current_dir(dir).stdout(out).stderr(err);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => return could_not_start(format!("{program}: {e}")),

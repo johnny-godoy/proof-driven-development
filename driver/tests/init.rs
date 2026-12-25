@@ -15,10 +15,11 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 const TEST: &str = "if grep -n bad data/*.txt; then echo 'a bad line'; exit 101; fi; echo 'all good'";
-const FILES: [&str; 6] = [
+const FILES: [&str; 7] = [
     ".gitignore",
+    ".pdd/controls/tests/broken-file/content",
     ".pdd/controls/tests/broken-file/expect",
-    ".pdd/controls/tests/broken-file/files/data/broken.txt",
+    ".pdd/controls/tests/broken-file/path",
     ".pdd/gates/tests.toml",
     ".pdd/run_tests.sh",
     "pdd.toml",
@@ -115,6 +116,10 @@ fn a_new_project_gets_a_gate_that_judges_the_work_of_a_session() {
     assert!(again.written.is_empty() && again.not_written.is_empty() && again.has_gate, "{again:?}");
     assert_eq!(content(&dir), before);
 
+    commit(&dir);
+    let again = prepare(&dir, &wanted()).unwrap();
+    assert!(again.written.is_empty() && again.has_gate && again.warnings.is_empty(), "{again:?}");
+
     // A session that writes a good line is Done, and one that writes a bad line is not.
     for position in ["implementer", "reviewer"] {
         write(&dir, &format!(".claude/agents/{position}.md"), "Work.\n");
@@ -160,18 +165,18 @@ fn a_gate_that_does_not_reject_its_control_for_the_named_reason_is_not_written()
         refused(&dir, &w)
     };
     assert!(with(|w| w.broken = b"good\n".to_vec()).contains("still pass with your file at data/broken.txt"));
-    assert!(with(|w| w.says = Some("something else".into())).contains("do not fail with the text of --says"));
+    assert!(with(|w| w.says = Some("something else".into())).contains("they do not print the text"));
     assert!(with(|w| w.test = "exit 1".into()).contains("does not pass in a fresh clone"));
     assert!(with(|w| w.test = "no-such-program-of-pdd".into()).contains("does not pass in a fresh clone"));
-    assert!(with(|w| w.says = Some("a.bad line".into())).contains("do not fail with the text of --says"), "text, no pattern");
+    assert!(with(|w| w.says = Some("a.bad line".into())).contains("they do not print the text"), "text, no pattern");
     // The program is missing only when the broken file is there: that is no rejection, whatever the shell prints.
     let missing = "test ! -f data/broken.txt || { echo 'a bad line'; no-such-program-of-pdd; }";
     let mut w = wanted();
     w.test = missing.into();
-    assert!(refused(&dir, &w).contains("do not fail with the text"));
+    assert!(refused(&dir, &w).contains("cannot start the test command"));
     w = wanted();
     w.test = format!("echo 'a bad line'; {TEST}");
-    assert!(refused(&dir, &w).contains("also when they pass"));
+    assert!(refused(&dir, &w).contains("print the text all the same"));
 
     let mut w = wanted();
     w.says = None;
@@ -203,7 +208,7 @@ fn a_file_that_exists_stays_and_its_new_content_is_printed() {
     let done = prepare(&dir, &wanted()).unwrap();
     let after = content(&dir);
     assert!(before.iter().all(|(file, text)| after[file] == *text));
-    assert!(done.has_gate && done.written.len() == 4, "{done:?}");
+    assert!(done.has_gate && done.written.len() == 5, "{done:?}");
     let not_written: BTreeMap<_, _> = done.not_written.iter().map(|n| (n.file.as_str(), n.content.as_str())).collect();
     assert_eq!(not_written[".gitignore"], "# Files of pdd that nobody commits\n.pdd/work/\n!plan/operations/\n");
     assert!(not_written["pdd.toml"].contains("code = 2"));
@@ -216,7 +221,7 @@ fn a_file_that_exists_stays_and_its_new_content_is_printed() {
         write(&dir, file, "name = \"mine\"\n");
         commit(&dir);
         let done = prepare(&dir, &wanted()).unwrap();
-        assert_eq!((done.has_gate, done.not_written.len()), (false, 4), "{file}: {done:?}");
+        assert_eq!((done.has_gate, done.not_written.len()), (false, 5), "{file}: {done:?}");
         assert_eq!(done.written, ["pdd.toml", ".gitignore"]);
         assert_eq!(content(&dir)[file], b"name = \"mine\"\n");
         assert_eq!(done.report().0["init"], "not complete");
@@ -232,6 +237,98 @@ fn the_tests_of_a_change_give_no_result_when_a_program_is_missing() {
         Command::new("sh").arg(script).arg(test).current_dir(dir.join("data")).output().unwrap().status.code()
     };
     assert_eq!((code("true"), code("exit 101"), code("no-such-program-of-pdd")), (Some(0), Some(1), Some(2)));
+    // Some languages end a program that failed with 255.
+    assert_eq!((code("exit 255"), code("kill -9 $$")), (Some(1), Some(2)));
+}
+
+#[test]
+fn a_file_that_breaks_nothing_is_refused_also_when_the_copy_differs_in_another_way() {
+    let dir = project("harmless");
+    let mut w = wanted();
+    (w.broken, w.says) = (b"fine\n".to_vec(), Some("FAILED".into()));
+    // The copy of a control has no `.git`.
+    w.test = "git rev-parse HEAD || { echo FAILED; exit 1; }".into();
+    assert!(refused(&dir, &w).contains("without your file"));
+    // The text comes long before the end of the output.
+    (w.broken, w.test) = (b"bad\n".to_vec(), "echo FAILED 0; seq 3000; ! grep bad data/*.txt".into());
+    assert!(refused(&dir, &w).contains("print the text all the same"));
+}
+
+#[test]
+fn a_link_in_the_commit_leads_no_write_out_of_the_project() {
+    let dir = project("committed-link");
+    let outside = dir.with_extension("outside");
+    let _ = fs::remove_dir_all(&outside);
+    write(&outside, "file", "precious");
+    std::os::unix::fs::symlink(outside.join("file"), dir.join("pdd.toml")).unwrap();
+    std::os::unix::fs::symlink(outside.join("file"), dir.join("data/link.txt")).unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("way")).unwrap();
+    commit(&dir);
+    let mut w = wanted();
+    for path in ["data/link.txt", "way/new.txt", "data", "data/a.txt/x"] {
+        w.broken_path = path.into();
+        assert!(refused(&dir, &w).contains("not a directory or behind a link"), "{path}");
+    }
+    w.broken_path = "./data/broken.txt".into();
+    assert!(prepare(&dir, &w).unwrap().has_gate);
+
+    // A link that comes into the project later is not followed either.
+    let control = dir.join(".pdd/controls/tests/broken-file");
+    for path in ["data/link.txt", "way/new.txt"] {
+        fs::write(control.join("path"), path).unwrap();
+        let out = Command::new("sh").arg(dir.join(".pdd/run_tests.sh")).arg(TEST).current_dir(&control).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{path}: {out:?}");
+    }
+    assert_eq!(content(&outside), BTreeMap::from([("file".to_string(), b"precious".to_vec())]));
+}
+
+#[test]
+fn tests_that_read_every_directory_do_not_find_the_broken_file_by_its_name() {
+    let dir = project("search");
+    let mut w = wanted();
+    w.test = "! find . -name '*broken.txt' | grep . || { echo 'a bad line'; exit 1; }".into();
+    assert!(prepare(&dir, &w).unwrap().has_gate);
+    // When they look at the content, the message says what to do.
+    let dir = project("search-content");
+    w.test = "! grep -rx bad . || { echo 'a bad line'; exit 1; }".into();
+    assert!(refused(&dir, &w).contains("exclude that directory"));
+}
+
+#[test]
+fn a_timeout_is_named_and_leaves_nothing_behind() {
+    let dir = project("timeout");
+    let note = dir.with_extension("note");
+    let mut w = wanted();
+    w.test = format!("test ! -f data/broken.txt || {{ pwd > {}; sleep 60; }}", note.display());
+    let why = init(&dir, &w, Duration::from_secs(2)).unwrap_err().reason;
+    assert!(why.contains("did not end in 2 seconds"), "{why}");
+    let copy = fs::read_to_string(note).unwrap();
+    assert!(copy.trim().ends_with("/project") && !Path::new(copy.trim()).exists(), "{copy}");
+}
+
+#[test]
+fn what_the_project_has_already_is_named_when_it_does_not_fit() {
+    let dir = project("same-name");
+    write(&dir, ".pdd/gates/mine.toml", "name = \"tests\"\n");
+    assert!(refused(&dir, &wanted()).contains(".pdd/gates/mine.toml has the name"));
+
+    let dir = project("line-ends");
+    write(&dir, ".gitattributes", "* text eol=crlf\n");
+    commit(&dir);
+    assert!(refused(&dir, &wanted()).contains(".pdd/** -text"));
+
+    let dir = project("plan-ignored");
+    write(&dir, ".gitignore", "plan/\n");
+    let done = prepare(&dir, &wanted()).unwrap();
+    assert!(done.warnings[0].contains(".gitignore:1:plan/."), "{done:?}");
+    write(&dir, ".gitignore", "plan/*\n");
+    assert!(prepare(&dir, &wanted()).unwrap().warnings.is_empty());
+
+    // The gate is there, but `pdd.toml` does not fit: the next step is to read the problems.
+    let dir = project("bad-config");
+    write(&dir, "pdd.toml", "[pool]\nsessions = 0\n");
+    let (json, ready) = prepare(&dir, &wanted()).unwrap().report();
+    assert!(!ready && json["next"].as_str().unwrap().contains("listed in check"), "{json}");
 }
 
 #[test]
@@ -298,7 +395,7 @@ fn a_project_that_ignores_the_files_of_the_gate_is_told() {
     let dir = project("ignored");
     write(&dir, ".gitignore", ".pdd/\n");
     commit(&dir);
-    assert!(refused(&dir, &wanted()).contains("must be in a commit"));
+    assert!(refused(&dir, &wanted()).contains(":1:.pdd/"));
 }
 
 fn command(dir: &Path, args: &[&str]) -> (Output, Value) {
