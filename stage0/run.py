@@ -19,12 +19,14 @@ import gate_frozen  # noqa: E402
 import gate_method_commit  # noqa: E402
 import gate_mutant_count  # noqa: E402
 import gate_mutants  # noqa: E402
+import gate_shown  # noqa: E402
 import gate_verify  # noqa: E402
 
 # Cheap gates first, as the method orders gates by cost.
 GATES = {
     "frozen": gate_frozen,
     "method-commit": gate_method_commit,
+    "shown": gate_shown,
     "axioms": gate_axioms,
     "diff": gate_diff,
     "verify": gate_verify,

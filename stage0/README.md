@@ -15,6 +15,7 @@ counts as a failure.
 | --- | --- | --- |
 | frozen | `gate_frozen.py` | A `provisional` or `frozen` statement whose content differs from its `pdd-sha256`, or from the base revision. A status move other than provisional to frozen, or either to reopened. A deleted locked statement |
 | method-commit | `gate_method_commit.py` | A file under `statements/` or `extractions/` with no `pdd-method-commit`, or one that names a commit that did not change `docs/method.md`. A `pdd-stale` value that does not tell whether `docs/method.md` changed since that commit |
+| shown | `gate_shown.py` | A change of a path that `trusted.toml` lists under `[shown]`, when no commit has a `Shown-By:` line. Such a line that names no script `evidence/<name>.sh` of the repository and gives no reason (proposal 0015). It prints each reason |
 | axioms | `gate_axioms.py` | In `core/` and `statements/`: `assume`, `admit`, `axiom fn`, `assume_specification`, `uninterp`, `unsafe`, `cfg`, `include!`, `macro_rules!`, every `verifier` attribute outside a short safe list (so `external_body`, `external`, `truncate` and `rlimit` too), and any code outside the one `verus! { }` block of a file. `trusted.toml` can allow one item at one place |
 | diff | `gate_diff.py` | Against the base revision, in `core/`, for every struct, enum, spec fn and public fn (a private proof or exec fn is not checked, proposal 0008): a removed item; a changed fn signature or modifier; a changed `requires`, `recommends` or `decreases`; a removed or changed `ensures` clause; a changed spec fn body; a changed struct or enum. New `ensures` clauses and new items are allowed |
 | verify | `gate_verify.py` | A Verus version other than the pin. A `core/src/lib.rs` that does not verify with `--no-cheating`. A statement file that the core crate does not include |
@@ -48,6 +49,8 @@ CI (`.github/workflows/stage0.yml`) runs the self-test first, then the gates aga
   and CODEOWNERS on GitHub must enforce that. They are settings outside this repository.
 - That a rejected mutant was refuted. The mutant gate shows that no archived mutant verifies. A verification failure can
   come from a hard proof, not from a refutation at the distinguishing input.
+- Whether there is really nothing to see, when a commit says so, and whether a recording shows the right thing. The
+  gate prints the reason, and a person judges both.
 - The meaning of a statement against its source. Only the auditor checks that.
 - Red builds. The verify gate is the green build: it bans `external_body`, which red stubs need. The red build belongs
   to the loop.
