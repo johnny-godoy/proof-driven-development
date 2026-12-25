@@ -11,9 +11,10 @@ evidence/*.html
 target/
 # Worktrees of worker sessions (driver/src/worker.rs)
 .pdd/work/
-# Runtime files of the driver; only the operation files are committed (proposal 0010, open issue 2)
+# Runtime files of the driver; only the files of the operations and the units are committed (proposal 0010, open issue 2)
 plan/*
 !plan/operations/
+!plan/units/
 node_modules/
 # scripts/render_questionnaire.py scripts/page_check/control.toml
 scripts/page_check/control.html

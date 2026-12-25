@@ -39,7 +39,7 @@ fn main() {
                 continue;
             };
             fs::write(&path, [&old[..], b"\n// changed\n"].concat()).unwrap();
-            let end = match take_changes(repo, &unit, position, &head, folder.path(), "trial") {
+            let end = match take_changes(repo, &unit, position, &head, &head, folder.path(), "trial") {
                 Ok(commit) if commit != head => "changes",
                 Err(NotTaken::Forbidden(_)) => "reads",
                 other => panic!("{position:?}, {file}: {other:?}"),

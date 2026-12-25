@@ -26,7 +26,7 @@ const CONTROL: &str = "broken-file";
 const SCRIPT: &str = ".pdd/run_tests.sh";
 const SCRIPT_TEXT: &str = include_str!("run_tests.sh");
 /// What the driver writes in a project and nobody commits.
-const IGNORED: [&str; 3] = [".pdd/work/", "plan/*", "!plan/operations/"];
+const IGNORED: [&str; 4] = [".pdd/work/", "plan/*", "!plan/operations/", "!plan/units/"];
 
 /// What the owner says about the project.
 #[derive(Debug, Clone)]
@@ -258,7 +258,7 @@ fn try_gate(repo: &Path, files: &[NewFile], wanted: &Wanted, timeout: Duration) 
     let mark = mark(repo);
     let run = |place: &Path, base: &Path| -> (GateResult, String, String) {
         let start = Instant::now();
-        let (result, output) = run_gate(gate, place, Some((&commit, base)), timeout, &mark);
+        let (result, output) = run_gate(gate, place, Some((&commit, base)), &[], timeout, &mark);
         let why = match reason_in(&output) {
             Some(why) => why.to_string(),
             None if start.elapsed() >= timeout => format!("the tests did not end in {} seconds", timeout.as_secs()),
@@ -401,7 +401,7 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
 
     let mut warnings = Vec::new();
     let plan = git_bytes(repo, &["ls-files", "-z", "--", "plan"])?;
-    if String::from_utf8_lossy(&plan).split('\0').any(|p| !p.is_empty() && !p.starts_with("plan/operations/")) {
+    if String::from_utf8_lossy(&plan).split('\0').any(|p| !p.is_empty() && !["plan/operations/", "plan/units/"].iter().any(|own| p.starts_with(own))) {
         warnings.push("your project has files in plan/, where the driver also writes its own".into());
     }
     // `plan/*` is a rule of pdd, and the line after it takes the operation files out again.

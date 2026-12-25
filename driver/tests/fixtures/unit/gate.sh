@@ -1,0 +1,18 @@
+#!/bin/sh
+# The gates of the test unit: gate.sh STEP. A mutant holds a word, and the statements kill it when they hold the word too.
+[ -f IS_CONTROL ] && exit 1
+[ "$PDD_UNIT" = holders ] || exit 2
+case $1 in
+    spec) ! grep -q bad core/src/holders/spec.rs ;;
+    statements) grep -q by statements/holders/one.rs ;;
+    attack) [ -n "$(git diff --name-only --diff-filter=A "$PDD_STEP_BASE" HEAD -- mutants/)" ] ;;
+    kill)
+        found=0
+        for m in mutants/holders/*.rs; do
+            word=$(sed 's/word: //' "$m")
+            [ "$word" = crash ] && exit 2
+            grep -qx "$word" statements/holders/one.rs || { echo "survivor: $word"; found=1; }
+        done
+        exit $found ;;
+    code) ! grep -q bad core/src/holders/decide.rs ;;
+esac

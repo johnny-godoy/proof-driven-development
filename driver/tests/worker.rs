@@ -43,6 +43,7 @@ fn brief(phase: u32) -> Brief {
         operation: "op-7".into(),
         kind: "code".into(),
         phase,
+        unit: None,
         position: "implementer".into(),
         agent_file: ".claude/agents/implementer.md".into(),
         task: "Make example() return the sum.".into(),

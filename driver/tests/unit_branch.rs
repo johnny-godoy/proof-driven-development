@@ -174,7 +174,7 @@ fn allowed_changes_become_a_commit_that_keeps_every_hidden_file() {
     write(folder.path(), "core/src/holders/mod.rs", "whatever the session wrote\n");
     write(folder.path(), "core/src/holders/target/x", "ignored by git\n");
     write(folder.path(), ".pdd/brief.json", "of the driver\n");
-    let commit = take_changes(&repo.0, &unit, Implementer, &start, folder.path(), "code").unwrap();
+    let commit = take_changes(&repo.0, &unit, Implementer, &start, &start, folder.path(), "code").unwrap();
     assert_eq!(repo.git(&["rev-parse", &format!("{commit}^")]), start);
     let mut expected = repo.files(&start);
     expected.insert("core/src/holders/helper.rs".into());
@@ -185,7 +185,7 @@ fn allowed_changes_become_a_commit_that_keeps_every_hidden_file() {
     assert_eq!(repo.git(&["status", "--porcelain"]), "", "the main checkout does not change");
 
     fs::remove_file(folder.path().join("core/src/holders/decide.rs")).unwrap();
-    let commit = take_changes(&repo.0, &unit, Implementer, &start, folder.path(), "code").unwrap();
+    let commit = take_changes(&repo.0, &unit, Implementer, &start, &start, folder.path(), "code").unwrap();
     assert!(!repo.files(&commit).contains("core/src/holders/decide.rs"));
 }
 
@@ -205,7 +205,7 @@ fn the_two_lists_always_name_the_files_that_are_there() {
     fs::remove_file(folder.path().join("statements/holders/one_holder.rs")).unwrap();
     write(folder.path(), "statements/holders/at_most_one.rs", "new\n");
     write(folder.path(), list, "whatever the session wrote\n");
-    let commit = take_changes(&repo.0, &unit, KillWriter, &start, folder.path(), "x").unwrap();
+    let commit = take_changes(&repo.0, &unit, KillWriter, &start, &start, folder.path(), "x").unwrap();
     let text = repo.git(&["show", &format!("{commit}:{list}")]);
     assert_eq!(text + "\n", statement_list(&["holders/at_most_one", "ready/other_unit"]));
 }
@@ -228,7 +228,7 @@ fn a_session_without_a_change_gives_the_same_commit() {
     let (unit, start) = (unit(), repo.head());
     for position in Position::ALL {
         let folder = session_folder(&repo.0, &unit, position, &start).unwrap();
-        assert_eq!(take_changes(&repo.0, &unit, position, &start, folder.path(), "x"), Ok(start.clone()));
+        assert_eq!(take_changes(&repo.0, &unit, position, &start, &start, folder.path(), "x"), Ok(start.clone()));
     }
 }
 
@@ -255,7 +255,7 @@ fn a_change_that_the_position_may_not_make_is_refused() {
     ] {
         let folder = session_folder(&repo.0, &unit, position, &start).unwrap();
         write(folder.path(), path, "changed\n");
-        match take_changes(&repo.0, &unit, position, &start, folder.path(), "x") {
+        match take_changes(&repo.0, &unit, position, &start, &start, folder.path(), "x") {
             Err(NotTaken::Forbidden(why)) => assert!(why.len() == 1 && why[0].starts_with(path), "{why:?}"),
             other => panic!("{position:?} changed {path}: {other:?}"),
         }
@@ -270,9 +270,9 @@ fn a_deleted_or_linked_file_follows_the_same_rule() {
     let statement = folder.path().join("statements/holders/one_holder.rs");
     fs::remove_file(&statement).unwrap();
     let refused = |r| matches!(r, Err(NotTaken::Forbidden(_)));
-    assert!(refused(take_changes(&repo.0, &unit, Implementer, &start, folder.path(), "x")));
+    assert!(refused(take_changes(&repo.0, &unit, Implementer, &start, &start, folder.path(), "x")));
     std::os::unix::fs::symlink("../../core/src/holders/decide.rs", &statement).unwrap();
-    assert!(refused(take_changes(&repo.0, &unit, Implementer, &start, folder.path(), "x")));
+    assert!(refused(take_changes(&repo.0, &unit, Implementer, &start, &start, folder.path(), "x")));
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn a_git_repository_inside_the_folder_is_refused() {
     fs::create_dir(&inner.0).unwrap();
     inner.git(&["init", "-q"]);
     inner.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
-    match take_changes(&repo.0, &unit, Implementer, &start, folder.path(), "x") {
+    match take_changes(&repo.0, &unit, Implementer, &start, &start, folder.path(), "x") {
         Err(NotTaken::Forbidden(why)) => assert!(why[0].contains("repository of its own"), "{why:?}"),
         other => panic!("{other:?}"),
     }
@@ -299,13 +299,13 @@ fn the_branch_moves_only_from_the_known_commit_and_only_forward() {
     let tip = || repo.git(&["rev-parse", &unit_branch(&unit)]);
     let folder = session_folder(&repo.0, &unit, RedTeam, &start).unwrap();
     write(folder.path(), "mutants/holders/new.rs", "m\n");
-    let next = take_changes(&repo.0, &unit, RedTeam, &start, folder.path(), "round 1").unwrap();
+    let next = take_changes(&repo.0, &unit, RedTeam, &start, &start, folder.path(), "round 1").unwrap();
     assert_eq!(tip(), start, "taking the changes does not move the branch");
     move_unit_branch(&repo.0, &unit, &start, &next).unwrap();
     assert_eq!(tip(), next);
     assert!(move_unit_branch(&repo.0, &unit, &next, &start).is_err(), "back");
     write(folder.path(), "mutants/holders/new.rs", "other\n");
-    let other = take_changes(&repo.0, &unit, RedTeam, &start, folder.path(), "again").unwrap();
+    let other = take_changes(&repo.0, &unit, RedTeam, &start, &start, folder.path(), "again").unwrap();
     assert!(move_unit_branch(&repo.0, &unit, &start, &other).is_err(), "somebody moved the branch");
     assert_eq!(tip(), next);
 }
@@ -333,6 +333,6 @@ fn a_new_unit_gets_its_list_of_files_from_the_driver() {
     unit.directory = "core/src/fresh".into();
     let folder = session_folder(&repo.0, &unit, SpecWriter, &repo.head()).unwrap();
     write(folder.path(), "core/src/fresh/spec.rs", "spec\n");
-    let commit = take_changes(&repo.0, &unit, SpecWriter, &repo.head(), folder.path(), "x").unwrap();
+    let commit = take_changes(&repo.0, &unit, SpecWriter, &repo.head(), &repo.head(), folder.path(), "x").unwrap();
     assert_eq!(repo.git(&["show", &format!("{commit}:core/src/fresh/mod.rs")]) + "\n", module_list(&["spec"]));
 }

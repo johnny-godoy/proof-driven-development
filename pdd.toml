@@ -2,6 +2,11 @@
 
 [budgets.retries]
 driver-code = 2
+unit-spec = 2
+unit-statements = 2
+unit-attack = 2
+unit-kill = 2
+unit-code = 2
 
 # A due date in an answer counts in these days.
 [humans.owner]
