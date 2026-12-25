@@ -1,7 +1,7 @@
 {
   "name": "pdd",
   "version": "0.1.0",
-  "description": "The agents of Proof-Driven Development with Adversarial Mutants. The pdd driver reads them and starts the sessions.",
+  "description": "Proof-Driven Development with Adversarial Mutants: skills to set up a project, write tasks, run them and answer, and the agent files that the pdd driver gives to its sessions.",
   "author": { "name": "Johnny Godoy" },
   "repository": "https://github.com/johnny-godoy/proof-driven-development",
   "license": "MIT"

@@ -18,6 +18,7 @@
 use crate::agent_files::AgentFiles;
 use crate::changes::allowed_outputs;
 use crate::config::{Config, Problem};
+use crate::git::entry_type;
 use crate::operation::{
     begin_gates, begin_session, check_log, check_record, deliver, event_name, finish_gates, finish_session,
     give_up_reservation, load_record, now, record_path, reserve, start_again, valid_operation, write_pending, GateJob,
@@ -595,6 +596,18 @@ pub(crate) fn remove_worktrees_of_cancelled(writes: &mut OwnWrites, records: &mu
     Ok(())
 }
 
+/// The gate files come from the working tree, and the scripts and controls that they name come from a commit. So a gate that
+/// nobody committed can only fail, after the sessions did their work.
+fn refuse_gates_outside_the_commit(repo: &Path, config: &Config, commit: &str) -> Result<(), String> {
+    for gate in &config.gates {
+        let file = format!(".pdd/gates/{}", gate.path.file_name().unwrap_or_default().to_string_lossy());
+        if entry_type(repo, commit, &file)?.is_none() {
+            return Err(format!("{file} is not in the commit HEAD: commit pdd.toml and .pdd/ first"));
+        }
+    }
+    Ok(())
+}
+
 fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result<PlanEnd, String> {
     // The session and the gates run in other directories, so every path that they get must be absolute.
     let repo = &fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
@@ -602,6 +615,7 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
     if let Some(name) = only.filter(|n| plan.get(n).is_none()) {
         return Err(format!("plan/operations/{name}.toml is not in the commit HEAD: write the operation file and commit it"));
     }
+    refuse_gates_outside_the_commit(repo, config, &plan.commit)?;
     fs::create_dir_all(repo.join("plan")).map_err(|e| e.to_string())?;
     let _lock = Lock::take(repo)?;
     check_log(repo)?;
