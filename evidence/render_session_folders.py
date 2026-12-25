@@ -76,6 +76,7 @@ program in each folder, so a session can check its own work although some files 
 <table><thead><tr><th scope="col">File</th>HEAD</tr></thead><tbody>
 ROWS
 </tbody></table></div>
+<p>The red team adds new mutants, but it cannot change or delete an earlier one.</p>
 <h2>What this does not show</h2>
 <p>The folder stops accidents. It is not a wall: a session runs with your rights, so one that searches your computer can
 still find the repository. A later part of the plan closes that. The driver does not use these folders yet either.</p>
