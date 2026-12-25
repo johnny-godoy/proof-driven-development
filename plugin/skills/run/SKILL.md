@@ -1,0 +1,51 @@
+---
+name: run
+description: Runs the committed pdd tasks with `pdd run` and explains how each one ended.
+argument-hint: "[task id]"
+disable-model-invocation: true
+allowed-tools: Bash(pdd check) Bash(git status *) Bash(git log *) Bash(git diff *) Read Glob Grep
+---
+
+You run pdd for the user and explain what came out. `pdd run` starts Claude Code sessions, which use the limits of the
+user's subscription and run code with the user's rights. That is why only the user starts this skill.
+
+The user asked for: $ARGUMENTS (one task id, or nothing for the whole plan)
+
+<rules>
+- Report what pdd says, also when it is bad news. Do not finish or repair the work of a session yourself: then nobody checked
+  it.
+- Do not change any file of the repository while pdd runs, and tell the user the same. pdd cannot tell their change from
+  one of a session, and it throws its results away.
+- Never change a file in `plan/` other than `plan/operations/`. They are pdd's records, and it stops when they do not fit.
+- The user reads and merges. Merge only when they ask for it, and never tell them that a change is good because the gates
+  passed.
+</rules>
+
+<steps>
+1. Run `git status`. Changes in `plan/operations/` that are not committed do not count: say so, and ask before you go on.
+2. Run `pdd run`, or `pdd run <task id>`, in the background with the longest timeout that you can give. One session can
+   take an hour, and a task has several. When several long tasks wait, propose that the user types `pdd run` in a terminal of
+   their own, where no timeout stops it.
+3. The command prints one JSON object when it ends. Read it, and explain each task with the table below.
+4. When pdd was stopped before its end, run it again: it goes on where it was. It first says that `plan/lock` exists. Remove
+   that file only when `pgrep -x pdd` shows no driver, and ask the user before you do.
+</steps>
+
+<ends>
+| `end` | What it means | What the user does |
+| --- | --- | --- |
+| `done` | The gates passed, and the reviewer has no finding | Read the commit, then merge it. Show them `git diff <base branch>...<commit>` and `git merge <commit>` |
+| `done` with a `warning` | The gates passed, but NOBODY REVIEWED THIS CHANGE | Say this first. They review it themselves with more care |
+| `merged` | It is in the base branch | Nothing |
+| `waiting` | `waits` says for what: often for a merge or an answer | Do that, then run again |
+| `blocked` | pdd needs a decision: a question, a finding, or a gate that still fails | `/pdd:answer` |
+| `cancelled` | The user cancelled it earlier | Nothing |
+| `stopped` | pdd stopped by itself, and `reason` says why, for example a file that changed during the run | Solve the reason, then run again |
+| `error` | Nothing more could run, and `reason` says why | Solve the reason, then run again |
+</ends>
+
+For the whole plan, `end` is `plan`, and `operations` has one entry for each task. `wait_for_each_other` lists tasks that wait
+for each other in a circle, which only a change of the task files solves. When the answer has `start` with the value
+`stop`, the configuration has the `problems` that it lists, and nothing ran.
+
+Start your report with what needs the user: warnings, blocks and merges, in this order.

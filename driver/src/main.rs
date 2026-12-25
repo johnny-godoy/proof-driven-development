@@ -3,6 +3,7 @@
 //! - `pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME]`: prepare the project in this
 //!   directory (proposal 0012, part 2). COMMAND runs its tests. With FILE at PATH they must fail and print TEXT. It tries
 //!   both, writes only files that do not exist, and prints what it did as JSON.
+//! - `pdd --version`: print the version, for example "pdd 0.1.0". The plugin and this program must fit.
 //! - `pdd check [REPO]`: read and check the configuration, and print the plan and the retry budget of every kind as
 //!   JSON.
 //! - `pdd run`: run every operation of `plan/operations/` that may start, at most `[pool] sessions` sessions at once,
@@ -37,7 +38,7 @@ use std::time::Duration;
 
 const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] | \
                      pdd check [REPO] | pdd run | pdd run OPERATION [REPO] | pdd answer FILE [REPO] | \
-                     pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT";
+                     pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
 
 fn check(repo: &Path) -> ExitCode {
     match pdd_driver::config::load(repo).and_then(|c| pdd_driver::start::check(&c)) {
@@ -222,6 +223,10 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        ["--version"] => {
+            println!("pdd {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
         ["check"] => check(Path::new(".")),
         ["check", repo] => check(&PathBuf::from(repo)),
         ["run"] => run(Path::new("."), None),

@@ -223,3 +223,6 @@ Read on 2026-12-24: [Create a marketplace](https://code.claude.com/docs/en/plugi
   tests, so that a failure for another reason, such as a missing program, does not count as a rejection. `init` tries the
   gate in a fresh clone of the commit `HEAD`, where the tests must pass. In the copy of the project they must also pass
   without FILE, so FILE is the only reason when they fail.
+- 2026-12-26: Part 3 is built. `pdd --version` is new, because `/pdd:setup` needs it. Only the user starts `/pdd:run`, because
+  a run uses their subscription. A driver test compares the examples, commands and names in the skills with the program.
+  What Claude makes of a skill is not tested by a machine yet: that is the part "Tests of the prompts".
