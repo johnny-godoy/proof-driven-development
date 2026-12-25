@@ -10,6 +10,10 @@ time_zone = "America/Santiago"
 [review]
 max_deferral_days = 30
 
+# This repository has the plugin itself, so a change of an agent file is tried here first (proposal 0012, part 1).
+[plugin]
+directory = "plugin"
+
 # Worker and reviewer sessions together (proposal 0011, part 3). Each one uses the limits of your subscription.
 [pool]
 sessions = 2

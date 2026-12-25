@@ -57,6 +57,7 @@ fn fixture(test: &str, sessions: u32, operations: &[Op]) -> Fixture {
     fs::write(repo.join(".pdd/controls/no-no/says-no/x.txt"), "no\n").unwrap();
     fs::write(repo.join("start.txt"), "start\n").unwrap();
     fs::write(repo.join(".claude/agents/reviewer.md"), "You are the reviewer.\n").unwrap();
+    fs::write(repo.join(".claude/agents/implementer.md"), "You are the implementer.\n").unwrap();
     fs::write(repo.join(".gitignore"), "plan/*\n!plan/operations/\n.pdd/work/\n").unwrap();
     operations.iter().for_each(|op| write_operation(&repo, op));
     git(&repo, &["init", "-q"]);
@@ -347,9 +348,8 @@ fn a_file_that_leaves_the_outputs_stays_held_until_the_merge() {
 #[test]
 fn the_command_reports_the_whole_plan_and_says_when_nobody_reviewed() {
     let f = fixture("command", 2, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"])]);
-    let text = fs::read_to_string(f.repo.join("pdd.toml")).unwrap().replace("a=hang b=hang", "");
+    let text = fs::read_to_string(f.repo.join("pdd.toml")).unwrap().replace("a=hang b=hang", "") + "[review]\nreviewer = false\n";
     fs::write(f.repo.join("pdd.toml"), text).unwrap();
-    git(&f.repo, &["rm", "-q", ".claude/agents/reviewer.md"]);
     git(&f.repo, &["commit", "-qam", "no reviewer"]);
     let run = || {
         let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("run").current_dir(&f.repo).output().unwrap();
@@ -470,8 +470,9 @@ fn a_record_without_held_files_or_a_forged_one_still_protects_its_files() {
 #[test]
 fn an_operation_that_changes_nothing_and_that_nobody_reviews_is_not_reported_as_merged() {
     let f = fixture("nothing", 1, &[("a", &[], &[], &["a.txt"])]);
-    git(&f.repo, &["rm", "-q", ".claude/agents/reviewer.md"]);
-    git(&f.repo, &["commit", "-qm", "no reviewer"]);
+    let text = fs::read_to_string(f.repo.join("pdd.toml")).unwrap() + "[review]\nreviewer = false\n";
+    fs::write(f.repo.join("pdd.toml"), text).unwrap();
+    git(&f.repo, &["commit", "-qam", "no reviewer"]);
     let end = f.try_run("a=nothing").unwrap().operations.pop().unwrap().1;
     assert!(matches!(end, RunEnd::NoChange { no_reviewer: Some(_) }), "{end:?}");
 }

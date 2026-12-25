@@ -26,6 +26,15 @@ pub struct Project {
     pub review: Review,
     #[serde(default)]
     pub pool: Pool,
+    #[serde(default)]
+    pub plugin: PluginSource,
+}
+
+/// The table `[plugin]`: where the agent files come from (proposal 0012, part 1).
+#[derive(Debug, Default, Clone, Deserialize)]
+pub struct PluginSource {
+    /// A directory of this repository that holds the plugin. Without it, the driver takes the installed plugin.
+    pub directory: Option<String>,
 }
 
 /// The table `[pool]` (proposal 0011, section 3).
@@ -63,6 +72,14 @@ pub struct Human {
 pub struct Review {
     /// The longest time, in days, that a finding may be deferred.
     pub max_deferral_days: Option<u32>,
+    /// Whether a reviewer session reads each change. Without the field, it does.
+    pub reviewer: Option<bool>,
+}
+
+impl Review {
+    pub(crate) fn has_reviewer(&self) -> bool {
+        self.reviewer.unwrap_or(true)
+    }
 }
 
 /// The table `[worker]`: how the driver starts a worker session. The driver uses the `claude` command, not the
@@ -139,6 +156,12 @@ pub fn read_operation(path: &Path, text: &str) -> Result<Operation, Vec<Problem>
         return Err(vec![problem(path, format!("the id '{}' is not the file name", op.id))]);
     }
     Ok(op)
+}
+
+/// Check the text of a `pdd.toml`. `path` is for messages.
+pub(crate) fn read_project(path: &Path, text: &str) -> Result<Project, Vec<Problem>> {
+    let json = check_toml(path, text, PDD_SCHEMA)?;
+    serde_json::from_value(json).map_err(|e| vec![problem(path, format!("schema passed but the driver cannot read it: {e}"))])
 }
 
 /// Everything the driver read at start, in a fixed order: the gate files sorted by file name.

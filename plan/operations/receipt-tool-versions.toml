@@ -2,8 +2,8 @@ id = "receipt-tool-versions"
 kind = "driver-code"
 position = "implementer"
 task = """
-Fill the field tool_versions of each receipt. Today the driver always writes an empty list (finish_gates in
-driver/src/operation.rs). For each gate of a run, record one line for the program that the gate's command starts: run
+Fill the field tool_versions of each receipt. Today it names at most the plugin that has the agent file (finish_gates in
+driver/src/operation.rs). Keep that line. For each gate of a run, record one line for the program that the gate's command starts: run
 the program once with the argument --version, with a short timeout, and keep the first line of its output, for example
 "Python 3.11.9". When the program gives no version, record its name and "version unknown". Ask each program only once in
 a run, in the thread that runs the gates (GateJob::run), so that the other sessions do not wait. Put the function in

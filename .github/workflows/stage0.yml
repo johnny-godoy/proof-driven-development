@@ -2,7 +2,8 @@
 # The self-test runs every control through its gate. Each unit judges its spec
 # mutants and generates its code mutants in a job of its own, so the units run
 # in parallel. The driver job verifies the core and builds and tests the driver
-# against it (proposal 0009). The last job, stage0, takes the generated mutants
+# against it (proposal 0009). The plugin job checks the plugin with a pinned
+# Claude Code, which needs no sign-in (proposal 0012). The last job, stage0, takes the generated mutants
 # of every unit and runs the gates on the change. A change to this file goes through a proposal or a
 # direct approval of the owner (CLAUDE.md).
 name: stage0
@@ -128,10 +129,42 @@ jobs:
       - name: Driver tests, with every control in .pdd/controls/start
         run: cargo test --locked -p pdd-driver
 
+  plugin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CLAUDE_VERSION: 2.1.358
+      CLAUDE_SHA256: 2da49c7c61ec87f27789f9f2e0cbd40b39a1dffa156f10df74c3e674cd83368a
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Claude Code
+        run: |
+          package=claude-code-linux-x64
+          curl -fsSL -o "$RUNNER_TEMP/claude.tgz" \
+            "https://registry.npmjs.org/@anthropic-ai/$package/-/$package-$CLAUDE_VERSION.tgz"
+          echo "$CLAUDE_SHA256  $RUNNER_TEMP/claude.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/claude"
+          tar -xzf "$RUNNER_TEMP/claude.tgz" -C "$RUNNER_TEMP/claude"
+          echo "CLAUDE=$RUNNER_TEMP/claude/package/claude" >> "$GITHUB_ENV"
+
+      - name: The plugin has the format that Claude Code expects
+        run: '"$CLAUDE" plugin validate --strict plugin'
+
+      - name: The driver finds the plugin that Claude Code installed
+        # Cargo also passes when no test has this name, so the count is checked.
+        run: |
+          set -o pipefail
+          cargo test --locked -p pdd-driver --test agent_files -- --ignored --exact \
+            the_driver_finds_the_plugin_that_the_real_claude_code_installed | tee "$RUNNER_TEMP/plugin-test"
+          grep -q "1 passed; 0 failed" "$RUNNER_TEMP/plugin-test"
+
   # The branch rule requires the check named stage0. This job runs only
   # after every other job passed, so its result stands for the whole run.
   stage0:
-    needs: [selftest, unit, driver]
+    needs: [selftest, unit, driver, plugin]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
