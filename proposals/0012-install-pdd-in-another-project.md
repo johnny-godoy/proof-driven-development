@@ -213,3 +213,7 @@ Read on 2026-12-24: [Create a marketplace](https://code.claude.com/docs/en/plugi
 - 2026-12-24: Part 1 is built. The table in `pdd.toml` is `[plugin] directory`. The agent files of the project and of
   that directory come from the commit `HEAD` when the run starts. The reviewer gets its file from there too, and not from the
   older base commit of the operation. The log names the reviewer's agent file, and the receipts name the worker's.
+- 2026-12-25: Correction after an independent review. Section 1 says that a session cannot change the instructions of its
+  reviewer. That holds for the files in the commit. It does not hold for an installed plugin, because a session has the
+  rights of the user. The driver notices such a change while it runs, and then no result of that run counts. It does not
+  notice a change between two runs, other than by the hash in the log. A sandbox for the sessions closes this gap.
