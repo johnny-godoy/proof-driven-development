@@ -10,5 +10,6 @@ pub mod gate_plan;
 pub mod events;
 pub mod facts;
 pub mod ready;
+pub mod unit_loop;
 
 } // verus!

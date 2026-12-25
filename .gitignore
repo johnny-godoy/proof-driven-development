@@ -5,6 +5,8 @@ questionnaires/*.html
 mutants/*/generated/
 # scripts/mutate_code.py
 mutants/*/code/
+# evidence/render_unit_loop.py
+evidence/*.html
 # cargo build output
 target/
 # Worktrees of worker sessions (driver/src/worker.rs)

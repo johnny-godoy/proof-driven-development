@@ -224,5 +224,45 @@ pub use verify_rejects_a_first_entry_that_does_not_name_the_start_value::*;
 pub mod verify_rejects_an_entry_that_does_not_name_the_hash_before_it;
 pub use verify_rejects_an_entry_that_does_not_name_the_hash_before_it::*;
 
+#[path = "../../statements/unit_loop/agent_sends_back_at_most_twice_and_never_an_approved_text.rs"]
+pub mod agent_sends_back_at_most_twice_and_never_an_approved_text;
+pub use agent_sends_back_at_most_twice_and_never_an_approved_text::*;
+
+#[path = "../../statements/unit_loop/approval_counts_only_after_the_statement_review_and_for_the_same_text.rs"]
+pub mod approval_counts_only_after_the_statement_review_and_for_the_same_text;
+pub use approval_counts_only_after_the_statement_review_and_for_the_same_text::*;
+
+#[path = "../../statements/unit_loop/attack_round_leads_to_the_review_only_without_a_survivor.rs"]
+pub mod attack_round_leads_to_the_review_only_without_a_survivor;
+pub use attack_round_leads_to_the_review_only_without_a_survivor::*;
+
+#[path = "../../statements/unit_loop/code_goes_on_without_the_approval_and_the_last_check_waits_for_it.rs"]
+pub mod code_goes_on_without_the_approval_and_the_last_check_waits_for_it;
+pub use code_goes_on_without_the_approval_and_the_last_check_waits_for_it::*;
+
+#[path = "../../statements/unit_loop/more_rounds_come_only_from_the_owner_when_none_is_left.rs"]
+pub mod more_rounds_come_only_from_the_owner_when_none_is_left;
+pub use more_rounds_come_only_from_the_owner_when_none_is_left::*;
+
+#[path = "../../statements/unit_loop/new_statements_go_to_the_attack_without_an_approval.rs"]
+pub mod new_statements_go_to_the_attack_without_an_approval;
+pub use new_statements_go_to_the_attack_without_an_approval::*;
+
+#[path = "../../statements/unit_loop/new_unit_starts_at_the_spec_with_all_rounds_and_two_send_backs.rs"]
+pub mod new_unit_starts_at_the_spec_with_all_rounds_and_two_send_backs;
+pub use new_unit_starts_at_the_spec_with_all_rounds_and_two_send_backs::*;
+
+#[path = "../../statements/unit_loop/owner_sends_back_from_every_stage_and_gives_rounds_and_send_backs_again.rs"]
+pub mod owner_sends_back_from_every_stage_and_gives_rounds_and_send_backs_again;
+pub use owner_sends_back_from_every_stage_and_gives_rounds_and_send_backs_again::*;
+
+#[path = "../../statements/unit_loop/passed_step_leads_only_to_the_step_after_it.rs"]
+pub mod passed_step_leads_only_to_the_step_after_it;
+pub use passed_step_leads_only_to_the_step_after_it::*;
+
+#[path = "../../statements/unit_loop/work_before_the_code_follows_the_stage_and_asks_only_without_rounds.rs"]
+pub mod work_before_the_code_follows_the_stage_and_asks_only_without_rounds;
+pub use work_before_the_code_follows_the_stage_and_asks_only_without_rounds::*;
+
 verus! {
 } // verus!

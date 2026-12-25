@@ -67,3 +67,10 @@ spec = 21
 red_team = 26
 code = 2
 proposal = "proposals/0011-several-operations-at-once.md"
+
+[[mutants]]
+unit = "unit_loop"
+spec = 351
+red_team = 46
+code = 281
+proposal = "proposals/0014-full-loop-in-the-driver.md"
