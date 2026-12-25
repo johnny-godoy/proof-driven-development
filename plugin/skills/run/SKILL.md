@@ -55,4 +55,7 @@ For the whole plan, `end` is `plan`, and `operations` has one entry for each tas
 that wait for each other in a circle, which only a change of the task files solves. When the answer has `start` with the
 value `stop`, the configuration has the `problems` that it lists, and nothing ran.
 
+`answers_taken` lists each answer that arrived during the run. Show the user every `text`, and ask them to say so when one
+is not theirs, because a session could write one too. `not_taken` says why an answer changed nothing.
+
 Start your report with what needs the user: warnings, blocks and merges, in this order.

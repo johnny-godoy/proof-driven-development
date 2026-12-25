@@ -95,7 +95,11 @@ fn plan_as_json(end: PlanEnd) -> (Value, u8) {
             (a, b) => a.max(b),
         };
     }
-    (json!({ "end": "plan", "operations": operations, "wait_for_each_other": end.circles }), code)
+    let mut json = json!({ "end": "plan", "operations": operations, "wait_for_each_other": end.circles });
+    if !end.answers.is_empty() {
+        json["answers_taken"] = json!(end.answers);
+    }
+    (json, code)
 }
 
 fn run(repo: &Path, operation: Option<&str>) -> ExitCode {
@@ -139,6 +143,10 @@ fn answer(repo: &Path, file: &Path) -> ExitCode {
                 .collect();
             let next = format!("pdd run {}", answer.operation);
             (json!({ "answer": "applied", "warnings": warnings, "next": next }), 0)
+        }
+        Ok(AnswerEnd::Left) => {
+            let next = format!("the run that is going on takes it; if no pdd runs, remove plan/lock and type: pdd run {}", answer.operation);
+            (json!({ "answer": "left for the run", "next": next }), 0)
         }
         Ok(AnswerEnd::NotValid(mistakes)) => {
             (json!({ "answer": "not valid, nothing changed", "mistakes": mistakes }), 1)
