@@ -1,0 +1,441 @@
+//! `pdd init`: prepare a project (proposal 0012, part 2).
+//!
+//! It writes `pdd.toml`, the lines for `.gitignore`, and one gate that runs the project's tests, with one negative control.
+//! It changes no file that exists: it prints what it would have written there.
+//!
+//! The gate is tried before it is written, in a clone of the commit HEAD, because the driver runs gates in such a clone.
+//! The tests must pass there, and they must fail with the file that the owner names. A gate that fails one of these is not
+//! written. This is I/O outside the verified core (SAMPLED ON CODE).
+
+use crate::config::{load, Problem};
+use crate::gates::{checkout, clone_at, control_dir, run_gate, BASE};
+use crate::git::{git, git_bytes, git_line};
+use crate::receipts::{hex, sha256};
+use crate::start::{check, KindPlan};
+use crate::worker::stop_marked;
+use jiff::tz::TimeZone;
+use pdd_core::gate_plan::spec::GateResult;
+use serde_json::json;
+use std::fs;
+use std::io::Write;
+use std::path::{Component, Path};
+use std::time::{Duration, Instant};
+
+const GATE: &str = "tests";
+const CONTROL: &str = "broken-file";
+const SCRIPT: &str = ".pdd/run_tests.sh";
+const SCRIPT_TEXT: &str = include_str!("run_tests.sh");
+/// What the driver writes in a project and nobody commits.
+const IGNORED: [&str; 3] = [".pdd/work/", "plan/*", "!plan/operations/"];
+
+/// What the owner says about the project.
+#[derive(Debug, Clone)]
+pub struct Wanted {
+    /// The shell command that runs the tests, in a fresh clone.
+    pub test: String,
+    /// The content of a file that breaks the tests, and its path in the project.
+    pub broken: Vec<u8>,
+    pub broken_path: String,
+    /// Text that the tests print when they fail because of that file. Without it, nothing is written.
+    pub says: Option<String>,
+    /// The owner's time zone. Without it, the one of this computer.
+    pub time_zone: Option<String>,
+}
+
+/// A file that exists with another content, and what `pdd init` would have written.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct NotWritten {
+    pub file: String,
+    pub content: String,
+}
+
+/// What `pdd init` did.
+#[derive(Debug, serde::Serialize)]
+pub struct Prepared {
+    pub written: Vec<String>,
+    /// Files that already had exactly this content.
+    pub already_there: Vec<String>,
+    pub not_written: Vec<NotWritten>,
+    /// Whether the gate is in the project. It is not when one of its files exists with another content, because a mix of
+    /// old and new files is a gate that nobody tried.
+    pub has_gate: bool,
+    pub time_zone: String,
+    pub warnings: Vec<String>,
+    /// The result of `pdd check` afterwards.
+    pub check: Result<Vec<KindPlan>, Vec<Problem>>,
+}
+
+/// Why `pdd init` stopped, with the end of the output of the tests when they ran.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub reason: String,
+    pub output: Option<String>,
+}
+
+impl From<String> for Refused {
+    fn from(reason: String) -> Refused {
+        Refused { reason, output: None }
+    }
+}
+
+struct NewFile {
+    path: String,
+    content: Vec<u8>,
+}
+
+fn new_file(path: impl Into<String>, content: impl Into<Vec<u8>>) -> NewFile {
+    NewFile { path: path.into(), content: content.into() }
+}
+
+/// The path of the broken file must stay in the project and out of the directories of git and pdd.
+fn valid_path(path: &str) -> bool {
+    let mut parts = Path::new(path).components();
+    let normal = parts.clone().all(|c| matches!(c, Component::Normal(_)));
+    let first = parts.next().map(|c| c.as_os_str().to_ascii_lowercase());
+    normal && !path.ends_with('/') && !path.contains(['\n', '\r']) && first.is_some_and(|f| f != ".git" && f != ".pdd")
+}
+
+/// The name of the time zone that the owner gave, or of this computer.
+fn time_zone(given: Option<&str>) -> Result<String, String> {
+    match given {
+        Some(name) => TimeZone::get(name).map(|_| name.to_string()).map_err(|e| format!("the time zone '{name}': {e}")),
+        None => TimeZone::try_system()
+            .ok()
+            .and_then(|z| z.iana_name().map(str::to_string))
+            .ok_or_else(|| "this computer does not name its time zone: add --time-zone, for example America/Santiago".into()),
+    }
+}
+
+/// The rule that lets a session run the tests, when the command is one that a rule can name.
+fn test_tool(test: &str) -> Option<String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || " _./-=".contains(c);
+    test.chars().all(plain).then(|| format!(",Bash({test}:*)"))
+}
+
+fn toml_text(text: &str) -> String {
+    toml::Value::from(text).to_string()
+}
+
+fn project_file(test: &str, zone: &str) -> String {
+    let tool = test_tool(test);
+    let note = if tool.is_some() { "" } else { "# Add a rule for your test command, so a session can run it before the gate does.\n" };
+    let tools = format!("Read,Grep,Glob,Edit,Write{}", tool.unwrap_or_default());
+    format!(
+        "# The configuration of pdd for this project.\n\n\
+         # How often a session may try again when a gate fails, for each kind of operation.\n\
+         [budgets.retries]\ncode = 2\n\n\
+         # A due date in an answer counts in these days.\n\
+         [humans.owner]\ntime_zone = {}\n\n\
+         # Worker and reviewer sessions at the same time. Each one uses the limits of your subscription.\n\
+         [pool]\nsessions = 1\n\n\
+         [worker]\n\
+         # `dontAsk` denies every tool that the list does not name. The option that takes a list must not come last: the driver\n\
+         # adds the prompt as the last argument, and the list would take it.\n\
+         # This is not a sandbox: your tests run any code with your rights. Run only tasks that you wrote.\n\
+         {note}command = [\n    \"claude\", \"-p\",\n    \"--output-format\", \"json\",\n    \"--allowedTools\", {},\n    \
+         \"--permission-mode\", \"dontAsk\",\n]\ntimeout_seconds = 3600\n",
+        toml_text(zone),
+        toml_text(&tools),
+    )
+}
+
+/// The files of the gate. The gate file comes last, so a gate never exists without its control.
+fn gate_files(wanted: &Wanted, says: &str) -> Vec<NewFile> {
+    let control = format!(".pdd/controls/{GATE}/{CONTROL}");
+    let gate = format!(
+        "# Runs the tests of this project. `pdd init` tried it: it rejects its negative control.\n\
+         name = \"{GATE}\"\nkinds = [\"code\"]\nwhen = \"every-commit\"\ncost_rank = 10\n\
+         command = [\"sh\", \"{BASE}/{SCRIPT}\", {}]\ninputs = []\nnegative_controls = [\"{CONTROL}\"]\n",
+        toml_text(&wanted.test),
+    );
+    vec![
+        new_file(SCRIPT, SCRIPT_TEXT),
+        new_file(format!("{control}/content"), wanted.broken.clone()),
+        new_file(format!("{control}/path"), format!("{}\n", wanted.broken_path)),
+        new_file(format!("{control}/expect"), format!("{says}\n")),
+        new_file(format!(".pdd/gates/{GATE}.toml"), gate),
+    ]
+}
+
+/// Write one file of the project, and never over something that exists.
+fn write_new(root: &Path, file: &NewFile) -> Result<(), String> {
+    let path = root.join(&file.path);
+    let fail = |e: std::io::Error| format!("{}: {e}", file.path);
+    fs::create_dir_all(path.parent().unwrap_or(root)).map_err(fail)?;
+    let mut new = fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(fail)?;
+    new.write_all(&file.content).map_err(|e| {
+        // A part of a file would look like a file of the owner the next time.
+        let _ = fs::remove_file(&path);
+        fail(e)
+    })
+}
+
+/// Whether something is at the path of this file already, and if so, whether it is this file. A link is something else, also
+/// when it is one of the directories above, because a write through it can end outside the project. So is a file in place of
+/// a directory.
+fn existing(root: &Path, file: &NewFile) -> Option<bool> {
+    let mut path = root.to_path_buf();
+    for part in Path::new(&file.path) {
+        path.push(part);
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if meta.file_type().is_symlink() || (path != root.join(&file.path) && !meta.is_dir()) {
+            return Some(false);
+        }
+    }
+    Some(fs::read(&path).is_ok_and(|now| now == file.content))
+}
+
+/// Remove what is at `path`. A link is removed, and not what it points to.
+fn remove(path: &Path) -> Result<(), String> {
+    let done = match fs::symlink_metadata(path) {
+        Err(_) => return Ok(()),
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+    };
+    done.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Whether a file can be put at `path` below `root`: no link on the way, only directories above it, and no directory there.
+fn has_place(root: &Path, path: &str) -> bool {
+    let target = root.join(path);
+    let mut now = root.to_path_buf();
+    for part in Path::new(path) {
+        now.push(part);
+        let Ok(meta) = fs::symlink_metadata(&now) else { return true };
+        if meta.file_type().is_symlink() || meta.is_dir() != (now != target) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The line in which the script says why there is no result.
+fn reason_in(output: &str) -> Option<&str> {
+    output.lines().rev().find_map(|l| l.strip_prefix("pdd: "))
+}
+
+/// Try the gate in a clone of the commit HEAD. The tests must pass there. In the copy of the project that a control uses,
+/// they must pass without the broken file and fail with it, so the file is the only reason.
+fn try_gate(repo: &Path, files: &[NewFile], wanted: &Wanted, timeout: Duration) -> Result<(), Refused> {
+    let clone = clone_at(repo, "HEAD")?;
+    let dir = clone.path();
+    let path = &wanted.broken_path;
+    if !has_place(dir, path) {
+        return Err(format!("--as '{path}' must be a new or a normal file, and not a directory or behind a link").into());
+    }
+    // The gate must be the one that `pdd init` writes, also when the project has one with this name.
+    remove(&dir.join(".pdd"))?;
+    for file in files {
+        write_new(dir, file)?;
+    }
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    git_bytes(dir, &[&["--literal-pathspecs", "add", "--force", "--"], &paths[..]].concat())?;
+    let who = ["-c", "user.name=pdd", "-c", "user.email=pdd@invalid", "-c", "commit.gpgSign=false"];
+    // The commit is empty when the project has exactly this gate already.
+    git_bytes(dir, &[&who[..], &["commit", "-q", "--no-verify", "--allow-empty", "-m", "try the gate"]].concat())?;
+    let commit = git_line(dir, &["rev-parse", "HEAD"])?;
+    let base = checkout(dir, &commit)?;
+    if let Some(file) = files.iter().find(|f| fs::read(base.path().join(&f.path)).ok().as_ref() != Some(&f.content)) {
+        let why = "git changes this file when it checks it out, for example its line ends: add the line '.pdd/** -text' to \
+                   .gitattributes and commit it";
+        return Err(format!("{}: {why}", file.path).into());
+    }
+
+    // `load` refuses a test command that names a script of the project without `{base}`.
+    remove(&dir.join("pdd.toml"))?;
+    write_new(dir, &new_file("pdd.toml", ""))?;
+    let config = load(dir).map_err(|ps| {
+        let why = ps.into_iter().map(|p| p.reason).collect::<Vec<_>>().join("; ");
+        format!(
+            "{why}. Give the command that runs all your tests, for example 'python3 -m pytest', or a target of make or npm. A \
+             script that tests the directory where it starts can also have {{base}}/ before its name"
+        )
+    })?;
+    git_bytes(dir, &["checkout", "-q", "--force", "HEAD"])?;
+    let gate = config.gates.iter().find(|g| g.name == GATE).ok_or_else(|| "the gate was lost".to_string())?;
+
+    // One run of the script, and why it gave no pass.
+    let mark = mark(repo);
+    let run = |place: &Path, base: &Path| -> (GateResult, String, String) {
+        let start = Instant::now();
+        let (result, output) = run_gate(gate, place, Some((&commit, base)), timeout, &mark);
+        let why = match reason_in(&output) {
+            Some(why) => why.to_string(),
+            None if start.elapsed() >= timeout => format!("the tests did not end in {} seconds", timeout.as_secs()),
+            None => "the tests fail".into(),
+        };
+        (result, output, why)
+    };
+    let refuse = |reason: String, output: String| Err(Refused { reason, output: Some(output) });
+
+    let (result, output, why) = run(dir, base.path());
+    if !matches!(result, GateResult::Pass) {
+        let plain = clone_at(repo, "HEAD")?;
+        if matches!(run(plain.path(), base.path()).0, GateResult::Pass) {
+            let why = "your tests pass, but not when the files of pdd are there: they also read .pdd/, so exclude that directory";
+            return refuse(why.into(), output);
+        }
+        return refuse(
+            format!(
+                "'{}' does not pass in a fresh clone of the commit HEAD: {why}. A clone has no submodules and no file that git \
+                 ignores, such as installed packages",
+                wanted.test
+            ),
+            output,
+        );
+    }
+    // Code of the project ran, so take a new checkout each time, as the driver does.
+    let base = checkout(dir, &commit)?;
+    let control = control_dir(&base.path().join(".pdd/controls"), GATE, CONTROL);
+    remove(&control.join("path"))?;
+    if wanted.says.is_none() {
+        // An empty text is in every output.
+        remove(&control.join("expect"))?;
+    }
+    let (result, output, why) = run(&control, base.path());
+    if !matches!(result, GateResult::Pass) {
+        let copy = "without your file, in the copy of the project that the control uses (a copy with no .git)";
+        return refuse(format!("{copy}: {why}"), output);
+    }
+    let base = checkout(dir, &commit)?;
+    let control = control_dir(&base.path().join(".pdd/controls"), GATE, CONTROL);
+    let (result, output, why) = run(&control, base.path());
+    match (result, &wanted.says) {
+        (GateResult::Pass, _) => refuse(format!("the tests still pass with your file at {path}, so it breaks nothing"), output),
+        (GateResult::Unknown, _) => refuse(format!("with your file at {path}: {why}"), output),
+        (GateResult::Fail, Some(_)) => Ok(()),
+        (GateResult::Fail, None) => refuse(
+            "the tests fail with your file. Now add --says with a short text of this output that shows the reason, such as the \
+             name of the test that failed"
+                .into(),
+            output,
+        ),
+    }
+}
+
+/// The mark of the processes of `pdd init` in this project, so the next `pdd init` stops what an interrupted one left.
+fn mark(repo: &Path) -> String {
+    format!("pdd-init-{}", &hex(&sha256(repo.as_os_str().as_encoded_bytes()))[..16])
+}
+
+/// The rule by which git ignores `path`, as "file:line:pattern".
+fn ignored_by(repo: &Path, path: &str) -> Option<String> {
+    let out = git(repo).args(["check-ignore", "--verbose", "--", path]).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let rule = text.split('\t').next().filter(|r| !r.is_empty())?;
+    // With --verbose, git also prints the rule that says "do not ignore".
+    (!rule.splitn(3, ':').nth(2).unwrap_or_default().starts_with('!')).then(|| rule.to_string())
+}
+
+/// Another gate file of the project that has the name of this gate already.
+fn gate_with_this_name(repo: &Path) -> Option<String> {
+    let own = format!("{GATE}.toml");
+    fs::read_dir(repo.join(".pdd/gates")).ok()?.flatten().find_map(|e| {
+        let file = e.file_name().to_string_lossy().into_owned();
+        let table: toml::Table = fs::read_to_string(e.path()).ok()?.parse().ok()?;
+        let same = file.ends_with(".toml") && file != own && table.get("name")?.as_str() == Some(GATE);
+        same.then(|| format!(".pdd/gates/{file}"))
+    })
+}
+
+/// The lines of `.gitignore` that are missing, and the whole file when there is none.
+fn ignore_lines(repo: &Path) -> Vec<&'static str> {
+    let now = fs::read_to_string(repo.join(".gitignore")).unwrap_or_default();
+    IGNORED.into_iter().filter(|l| !now.lines().any(|have| have.trim_end() == *l)).collect()
+}
+
+/// Prepare the project at `repo`. `timeout` is for one run of its tests.
+pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared, Refused> {
+    let repo = &fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
+    let top = git_line(repo, &["rev-parse", "--show-toplevel"])?;
+    if fs::canonicalize(&top).ok().as_deref() != Some(repo) {
+        return Err(format!("run this in the top directory of the repository: {top}").into());
+    }
+    git_line(repo, &["rev-parse", "--verify", "HEAD^{commit}"])
+        .map_err(|_| "the repository has no commit yet: commit your project first".to_string())?;
+    let wanted = &Wanted {
+        test: wanted.test.trim().into(),
+        broken_path: wanted.broken_path.trim_start_matches("./").into(),
+        ..wanted.clone()
+    };
+    if !valid_path(&wanted.broken_path) {
+        return Err(format!("--as '{}' must be the path of a file in the project, and not in .git or .pdd", wanted.broken_path).into());
+    }
+    if let Some(file) = gate_with_this_name(repo) {
+        return Err(format!("{file} has the name \"{GATE}\", which this gate needs: rename that gate").into());
+    }
+    if wanted.test.is_empty() {
+        return Err("--test must be the command that runs your tests".to_string().into());
+    }
+    if wanted.says.as_ref().is_some_and(|s| s.trim().is_empty() || s.contains(['\n', '\r'])) {
+        return Err("--says must be one line of text".to_string().into());
+    }
+    let zone = time_zone(wanted.time_zone.as_deref())?;
+
+    // Without --says, any text will do, because the trial then ends with the question for it.
+    let gate = gate_files(wanted, wanted.says.as_deref().unwrap_or(""));
+    if let Some((file, rule)) = gate.iter().find_map(|f| Some((&f.path, ignored_by(repo, &f.path)?))) {
+        return Err(format!("the gate must be in a commit, but git ignores {file} because of this rule: {rule}").into());
+    }
+    stop_marked(&mark(repo))?;
+    try_gate(repo, &gate, wanted, timeout)?;
+
+    let (mut written, mut already_there, mut not_written) = (Vec::new(), Vec::new(), Vec::new());
+    let has_gate = !gate.iter().any(|f| existing(repo, f) == Some(false));
+    let mut files = vec![(true, new_file("pdd.toml", project_file(&wanted.test, &zone)))];
+    let lines = ignore_lines(repo);
+    if !lines.is_empty() {
+        files.push((true, new_file(".gitignore", format!("# Files of pdd that nobody commits\n{}\n", lines.join("\n")))));
+    }
+    files.extend(gate.into_iter().map(|f| (has_gate, f)));
+    for (may_write, file) in files {
+        match existing(repo, &file) {
+            Some(true) => already_there.push(file.path),
+            None if may_write => {
+                write_new(repo, &file).map_err(|e| format!("{e}. These files were written before: {written:?}"))?;
+                written.push(file.path);
+            }
+            _ => not_written.push(NotWritten { file: file.path, content: String::from_utf8_lossy(&file.content).into_owned() }),
+        }
+    }
+
+    let mut warnings = Vec::new();
+    let plan = git_bytes(repo, &["ls-files", "-z", "--", "plan"])?;
+    if String::from_utf8_lossy(&plan).split('\0').any(|p| !p.is_empty() && !p.starts_with("plan/operations/")) {
+        warnings.push("your project has files in plan/, where the driver also writes its own".into());
+    }
+    // `plan/*` is a rule of pdd, and the line after it takes the operation files out again.
+    if let Some(rule) = ignored_by(repo, "plan/operations/x.toml").filter(|r| !r.ends_with(":plan/*")) {
+        let why = "git ignores plan/operations/, where your tasks go, because of this rule";
+        warnings.push(format!("{why}: {rule}. Remove it: the line 'plan/*' does the same and lets the tasks through"));
+    }
+    let check = load(repo).and_then(|c| check(&c));
+    Ok(Prepared { written, already_there, not_written, has_gate, time_zone: zone, warnings, check })
+}
+
+impl Prepared {
+    /// The report as JSON, and whether the project is ready.
+    pub fn report(&self) -> (serde_json::Value, bool) {
+        let ready = self.has_gate && self.check.is_ok();
+        let next = if self.check.is_err() {
+            "the configuration has the problems listed in check: solve them, and type: pdd check"
+        } else if !ready {
+            "nothing that exists was changed: compare the files in not_written with yours"
+        } else if self.not_written.is_empty() {
+            "read these files and commit them; then write plan/operations/<id>.toml, commit it, and type: pdd run"
+        } else {
+            "add the content in not_written to your files, and commit everything; then write plan/operations/<id>.toml, commit \
+             it, and type: pdd run"
+        };
+        let check = match &self.check {
+            Ok(kinds) => json!({ "start": "ok", "kinds": kinds }),
+            Err(problems) => json!({ "start": "stop", "problems": problems }),
+        };
+        let json = json!({
+            "init": if ready { "done" } else { "not complete" },
+            "written": self.written, "already_there": self.already_there, "not_written": self.not_written,
+            "time_zone": self.time_zone, "warnings": self.warnings, "check": check, "next": next,
+        });
+        (json, ready)
+    }
+}
