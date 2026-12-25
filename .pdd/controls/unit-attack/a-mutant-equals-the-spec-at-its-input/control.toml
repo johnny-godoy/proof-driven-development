@@ -1,0 +1,16 @@
+unit = "events"
+expect = "not-different"
+
+[files]
+"plan/units/events.toml" = """
+id = "events"
+purpose = "Which events reach the state machine."
+requirements = ["docs/method.md"]
+directory = "core/src/events"
+functions = ["phase_after", "filtered_step"]
+"""
+
+[[edit]]
+file = "mutants/events/event_one_phase_older_reaches.rs"
+old = "Tag { phase: 5 }, Event"
+new = "Tag { phase: 4 }, Event"

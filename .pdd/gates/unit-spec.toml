@@ -1,0 +1,7 @@
+name = "unit-spec"
+kinds = ["unit-spec"]
+when = "every-commit"
+cost_rank = 40
+command = ["python3", "{base}/scripts/unit_gate.py", "spec"]
+inputs = ["core", "statements", "mutants", "plan/units"]
+negative_controls = ["a-function-has-no-spec", "a-golden-case-is-wrong", "a-source-is-not-named"]

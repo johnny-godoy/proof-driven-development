@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Check one step of a unit for the driver (proposal 0014, sections "The steps of a unit" and 4).
+
+    python3 {base}/scripts/unit_gate.py spec|statements|attack|kill|code
+
+The driver starts this file from a clean checkout of the commit where the unit started, the directory {base}. The
+working directory is the candidate, a clone at the commit of the step, and PDD_UNIT holds the id of the unit. Or the
+working directory is a negative control, a directory below {base}/.pdd/controls/.
+
+What each step must show:
+
+- spec: for each function f of the unit file there is a `spec_f` and a golden case that calls it. The spec names every
+  requirements file, defines no executable function, and verifies.
+- statements: each one has the right shape, there are at most ten, and they hold for the spec.
+- attack: there is a new mutant, and each new one is judged `killed` or `survivor`. So each one differs from the spec at its
+  input. Survivors are allowed, and the gate prints them.
+- kill: every mutant, red team and mechanical, is killed or proved equal to the spec, and the statements still hold for the
+  spec.
+- code: every function ensures every statement about it, the whole crate verifies, and each mutant of the code that
+  verifies is explained by `statements_determine_spec`.
+
+The first four steps look at the unit alone, with the units that its spec uses. In the steps before "kill", the proofs in
+complete.rs may be broken, because they use the statements, so these steps leave that file out.
+
+What this does not show: that the spec says what the requirements mean, and that each single requirement is cited. A
+later part gives the requirements numbers, and then a program can check that.
+
+A negative control is a file control.toml:
+
+    unit = "events"                 # the unit file in [files] has this id
+    expect = "a part of the finding"
+    [files]                         # files to write into a copy of {base}
+    "plan/units/events.toml" = "..."
+    [[edit]]                        # changes, each at a text that occurs once
+    file = "..."
+    old = "..."
+    new = "..."
+
+Exit code 0 is pass and 1 is fail. Everything else means that the gate gave no result. A control that fails for another
+reason than the expected one, or whose edit does not fit any more, exits with 2.
+"""
+
+import contextlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(BASE / "stage0"), str(BASE / "scripts")]
+sys.dont_write_bytecode = True
+import check_statements  # noqa: E402
+import judge_mutant  # noqa: E402
+from lib import run_verus, strip_rust  # noqa: E402
+from run import run_gate  # noqa: E402
+
+PASS, FAIL, NO_RESULT = 0, 1, 2
+JOBS = 4
+
+
+class Unit:
+    def __init__(self, repo, ident):
+        file = tomllib.loads((repo / "plan" / "units" / f"{ident}.toml").read_text())
+        self.repo = repo
+        self.directory = repo / file["directory"]
+        self.name = self.directory.name
+        self.functions = file["functions"]
+        self.requirements = file["requirements"]
+        if self.directory.parent != repo / "core" / "src":
+            raise ValueError("the scripts know only units in core/src/")
+
+    def mutants(self):
+        return sorted((self.repo / "mutants" / self.name).glob("*.rs"))
+
+
+@contextlib.contextmanager
+def alone(unit, keep):
+    """A copy of the crate with the unit alone: only the files `keep` of its directory, and its statements if named."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp) / "tree"
+        shutil.copytree(unit.repo, work, ignore=shutil.ignore_patterns(".git", "target", "mutants"))
+        directory = work / "core" / "src" / unit.name
+        for path in directory.iterdir():
+            if path.stem not in keep:
+                path.unlink() if path.is_file() else shutil.rmtree(path)
+        modules = "".join(f"pub mod {p.stem};\n" for p in sorted(directory.glob("*.rs")))
+        (directory / "mod.rs").write_text(f"use vstd::prelude::*;\n\n{modules}\nverus! {{\n}} // verus!\n")
+        if "statements" not in keep:
+            shutil.rmtree(work / "statements" / unit.name, ignore_errors=True)
+        check_statements.wire(work)
+        judge_mutant.keep_one_unit(work, unit.name)
+        yield work
+
+
+def verify(unit, keep):
+    with alone(unit, keep) as work:
+        status, out = run_verus(work)
+    if status == "pass":
+        return []
+    return [f"it does not verify ({status}):\n{out[-1500:]}"]
+
+
+def spec(unit):
+    text = (unit.directory / "spec.rs").read_text() if (unit.directory / "spec.rs").exists() else ""
+    code = strip_rust(text)
+    findings = []
+    golden = re.split(r"\bproof\s+fn\s+(?=golden_)", code)[1:]
+    for f in unit.functions:
+        if not re.search(rf"\bpub\s+open\s+spec\s+fn\s+spec_{f}\s*[(<]", code):
+            findings.append(f"spec.rs: no `pub open spec fn spec_{f}`")
+        elif not any(re.search(rf"\bspec_{f}\s*\(", case) for case in golden):
+            findings.append(f"spec.rs: no golden case calls spec_{f}")
+    for path in unit.requirements:
+        if path not in text:
+            findings.append(f"spec.rs: does not name its source {path}")
+    for line in code.splitlines():
+        if re.search(r"\bfn\s+\w+", line) and not re.search(r"\b(spec|proof)\s+fn\b", line) and "spec_fn" not in line:
+            findings.append(f"spec.rs: an executable function: {line.strip()}")
+    return findings or verify(unit, {"spec"})
+
+
+def statements(unit):
+    findings = check_statements.check(unit.repo, unit.name)
+    return findings or verify(unit, {"spec", "statements"})
+
+
+def judge_all(unit, paths):
+    """[(path, verdict)]. A file that the judge refuses gets its reason as the verdict.
+
+    A broken proof anywhere in the copy would make every verdict unknown, so complete.rs is not in it."""
+    def one(path):
+        try:
+            return path, judge_mutant.judge(work, unit.name, path)["verdict"]
+        except SystemExit as why:
+            return path, f"refused: {why}"
+
+    with alone(unit, {"spec", "statements"}) as work, ThreadPoolExecutor(JOBS) as pool:
+        return list(pool.map(one, paths))
+
+
+def attack(unit):
+    def is_new(path):
+        old = BASE / path.relative_to(unit.repo)
+        return not old.exists() or old.read_bytes() != path.read_bytes()
+
+    new = [p for p in unit.mutants() if is_new(p)]
+    if not new:
+        return [f"mutants/{unit.name}/: no new mutant"]
+    findings = []
+    for path in new:
+        for field in ("idea", "why-wrong"):
+            if not re.search(rf"^// pdd-{field}: \S", path.read_text(), re.M):
+                findings.append(f"{path.name}: header pdd-{field} is missing")
+    for path, verdict in judge_all(unit, new):
+        print(f"{verdict}: {path.stem}")
+        if verdict not in ("killed", "survivor"):
+            findings.append(f"{path.name}: {verdict}")
+    return findings
+
+
+def kill(unit):
+    findings = check_statements.check(unit.repo, unit.name)
+    findings += [f"{path.name}: {verdict}" for path, verdict in judge_all(unit, unit.mutants()) if verdict != "killed"]
+    findings = findings or verify(unit, {"spec", "statements", "complete"})
+    return findings or script("run_mutants.py", "--repo", unit.repo, "--unit", unit.name)
+
+
+def code(unit):
+    pairs = []
+    for f in unit.functions:
+        found = [p for p in sorted(unit.directory.glob("*.rs"))
+                 if p.stem not in ("spec", "complete", "mod") and re.search(rf"\bpub\s+fn\s+{f}\s*[(<]", strip_rust(p.read_text()))]
+        if len(found) != 1:
+            return [f"`pub fn {f}` is in {len(found)} files of the unit, not in one"]
+        pairs.append((found[0].relative_to(unit.repo).as_posix(), f))
+    findings = check_statements.check(unit.repo, unit.name)
+    findings += check_statements.check_implementations(unit.repo, unit.name, pairs)
+    if not findings:
+        status, out = run_verus(unit.repo)
+        findings = [] if status == "pass" else [f"the crate does not verify ({status}):\n{out[-1500:]}"]
+    for path in sorted({path for path, _ in pairs}):
+        findings = findings or script("mutate_code.py", path, "--repo", unit.repo, "--unit", unit.name)
+    return findings
+
+
+def script(name, *args):
+    r = subprocess.run([sys.executable, str(BASE / "scripts" / name), *map(str, args)], capture_output=True, text=True)
+    print(r.stderr[-1500:])
+    if r.returncode == 0:
+        return []
+    if r.returncode != 1 or "Traceback" in r.stderr:
+        raise RuntimeError(f"{name} crashed: {r.stderr[-1500:]}")
+    return [f"{name}:\n{r.stdout[-1500:]}"]
+
+
+STEPS = {"spec": spec, "statements": statements, "attack": attack, "kill": kill, "code": code}
+
+
+def run(step, repo, ident):
+    # No step may use a proof shortcut, also in a file that the step itself leaves out of the verification.
+    return run_gate("axioms", repo, None) or STEPS[step](Unit(repo, ident))
+
+
+def control(step, directory):
+    case = tomllib.loads((directory / "control.toml").read_text())
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / "tree"
+        shutil.copytree(BASE, tree, symlinks=True)
+        for name, text in case.get("files", {}).items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(text)
+        for edit in case.get("edit", []):
+            text = (tree / edit["file"]).read_text()
+            if text.count(edit["old"]) != 1:
+                print(f"{edit['file']}: the text of the edit is there {text.count(edit['old'])} times")
+                return NO_RESULT
+            (tree / edit["file"]).write_text(text.replace(edit["old"], edit["new"]))
+        findings = run(step, tree, case["unit"])
+    print("\n".join(findings))
+    if not findings:
+        return PASS
+    return FAIL if any(case["expect"] in f for f in findings) else NO_RESULT
+
+
+def main(args):
+    if len(args) != 1 or args[0] not in STEPS:
+        print(__doc__)
+        return NO_RESULT
+    here = Path.cwd().resolve()
+    # Decided by the place, as in local_gate.py: a candidate cannot pass for a control.
+    if (BASE / ".pdd" / "controls") in here.parents:
+        return control(args[0], here)
+    findings = run(args[0], here, os.environ["PDD_UNIT"])
+    print("\n".join(findings) or "pass")
+    if any("gate crashed:" in f for f in findings):
+        return NO_RESULT
+    return FAIL if findings else PASS
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as e:  # Python exits with 1 on an exception, which would read as fail.
+        print(f"the gate crashed: {e!r}")
+        sys.exit(NO_RESULT)
