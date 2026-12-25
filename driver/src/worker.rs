@@ -53,7 +53,7 @@ pub struct Brief {
     /// The path of the result schema, relative to the worktree. The driver puts a copy there.
     pub result_schema: String,
     pub budget_seconds: u64,
-    /// For a retry: the failure log of the last attempt. The schema has no `null`, so an absent log is no field.
+    /// For a retry: the failure log of the last attempt, then the logs of earlier ones. The schema has no `null`, so an absent log is no field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_log: Option<String>,
     /// After a block: the owner's answer (proposal 0010, part 5).

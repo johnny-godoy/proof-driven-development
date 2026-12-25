@@ -158,6 +158,43 @@ fn a_failed_gate_with_a_retry_left_starts_a_new_session_with_the_failure_log() {
     assert!(r.worktree.unwrap().ends_with(".pdd/work/op1-5"));
 }
 
+/// The `failure_log` of the brief that the session of `phase` got.
+fn brief_log(dir: &Path, phase: u32) -> Option<String> {
+    let brief = fs::read_to_string(dir.join(format!(".pdd/work/op1-{phase}/.pdd/brief.json"))).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&brief).unwrap();
+    v.get("failure_log").map(|l| l.as_str().unwrap().to_string())
+}
+
+#[test]
+fn each_retry_reads_the_logs_of_all_earlier_attempts() {
+    let dir = repo("all-failures", 5);
+    // The gate prints how often the task ran, so each attempt has a log of its own.
+    let gate = dir.join(".pdd/gates/has-answer.toml");
+    let text = fs::read_to_string(&gate).unwrap();
+    fs::write(&gate, text.replace("grep -qx yes answer.txt", "wc -l log.txt; grep -qx yes answer.txt")).unwrap();
+    git(&dir, &["commit", "-qam", "the gate counts"]);
+    assert!(matches!(run(&dir, "always-appends"), RunEnd::Blocked { .. }));
+    let same_gate = "failed at the same gate: has-answer";
+    assert_eq!(brief_log(&dir, 2), None);
+    let second = brief_log(&dir, 5).unwrap();
+    assert!(second.contains("1 log.txt") && !second.contains(same_gate) && !second.contains("Failed attempt"), "{second}");
+    let third = brief_log(&dir, 8).unwrap();
+    assert!(third.starts_with("has-answer: fail\n") && third.contains(same_gate), "{third}");
+    assert!(third.contains("2 log.txt") && third.contains("Failed attempt 1 said:\nhas-answer: fail"), "{third}");
+    // The brief stays short: the last log and three earlier ones.
+    let sixth = brief_log(&dir, 17).unwrap();
+    assert!(sixth.contains("1 older attempts failed too") && !sixth.contains("Failed attempt 1 said"), "{sixth}");
+    assert!(sixth.contains("Failed attempt 2 said") && sixth.contains("Failed attempt 4 said"), "{sixth}");
+    assert!(!sixth.contains("Failed attempt 5 said"), "the last log is there once: {sixth}");
+}
+
+#[test]
+fn a_passed_gate_run_forgets_the_earlier_failures() {
+    let dir = repo("forgets-failures", 1);
+    run(&dir, "fail-then-pass");
+    assert!(load_record(&dir, "op1").unwrap().unwrap().gate_failures.is_empty());
+}
+
 #[test]
 fn a_failed_gate_with_no_retry_left_blocks_and_writes_the_pending_entry() {
     let dir = repo("no-retry", 0);

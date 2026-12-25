@@ -45,6 +45,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// One attempt whose gates failed: which ones, and what they said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GateFailure {
+    pub gates: Vec<String>,
+    pub log: String,
+}
+
+/// A brief holds the logs of at most this many attempts before the last one, so that it stays short.
+const EARLIER_LOGS: usize = 3;
+
 /// What the driver stores for one operation, in `plan/ops/<operation>.json`: the machine's operation, the filter of
 /// the event filter, and what the next attempt needs. The driver writes it before it acts on a step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +70,10 @@ pub struct OpRecord {
     pub phase: u32,
     /// The failure log of the last attempt, for the next brief ("Attach the failure log to the next brief").
     pub failure_log: Option<String>,
+    /// Each attempt whose gates failed since the last one that passed them, the oldest first. The last one is also in
+    /// `failure_log` until something else replaces it there.
+    #[serde(default)]
+    pub gate_failures: Vec<GateFailure>,
     /// The worktree of the live session, once git made it.
     pub worktree: Option<String>,
     /// The commit that the operation started from. The gates and their controls come from it, not from the
@@ -117,6 +132,7 @@ impl OpRecord {
             blocks: 0,
             phase: 0,
             failure_log: None,
+            gate_failures: vec![],
             worktree: None,
             base: None,
             last_commit: None,
@@ -140,8 +156,38 @@ impl OpRecord {
         self.last_commit = None;
         self.worktree = None;
         self.failure_log = None;
+        self.gate_failures.clear();
         self.held = None;
         self.held_since = None;
+    }
+
+    /// What went wrong so far, for the brief of the next session: the last log, then the earlier attempts whose gates
+    /// failed. When the last two attempts failed at the same gate, it asks for what both assumed (proposal 0013, row 5).
+    fn failures_so_far(&self) -> Option<String> {
+        let last = self.failure_log.clone()?;
+        let mut earlier = self.gate_failures.as_slice();
+        if earlier.last().is_some_and(|f| f.log == last) {
+            earlier = &earlier[..earlier.len() - 1];
+        }
+        let mut parts = vec![last];
+        if let [.., before, now] = self.gate_failures.as_slice() {
+            let both: Vec<&str> = now.gates.iter().filter(|g| before.gates.contains(g)).map(String::as_str).collect();
+            if !both.is_empty() {
+                parts.push(format!(
+                    "The last two attempts failed at the same gate: {}. Before you write another fix, write down what both \
+                     attempts assumed, and test that.",
+                    both.join(", ")
+                ));
+            }
+        }
+        let shown = earlier.len().min(EARLIER_LOGS);
+        if shown < earlier.len() {
+            parts.push(format!("{} older attempts failed too. Their logs are left out.", earlier.len() - shown));
+        }
+        for (i, f) in earlier.iter().enumerate().skip(earlier.len() - shown) {
+            parts.push(format!("Failed attempt {} said:\n{}", i + 1, f.log));
+        }
+        Some(parts.join("\n\n"))
     }
 
     /// What the owner said, for the brief of the next session.
@@ -489,7 +535,7 @@ pub(crate) fn begin_session(
         result_file: format!(".pdd/result-{phase}-{}.json", nonce()),
         result_schema: SCHEMA_COPY.into(),
         budget_seconds: s.worker_timeout.as_secs(),
-        failure_log: record.failure_log.clone(),
+        failure_log: record.failures_so_far(),
         answer: record.words_of_the_owner(),
         change: None,
         decided: record.decided.clone(),
@@ -708,6 +754,7 @@ pub(crate) fn finish_gates(
     let GatesRan { candidate, controls, run } = ran;
     let tampered = changed.is_some();
     let mut failed: Vec<String> = changed.into_iter().collect();
+    let mut gates = Vec::new();
     if !tampered {
         writes.controls(&controls.path().join(CONTROLS_COPY))?;
     }
@@ -727,6 +774,7 @@ pub(crate) fn finish_gates(
         })?;
         if result_name(&g.result) != "pass" {
             failed.push(format!("{name}: {}\n{output}", result_name(&g.result)));
+            gates.push(name.clone());
         }
         for (control, r) in file.negative_controls.iter().zip(&g.control_results) {
             if result_name(r) != "fail" {
@@ -739,6 +787,14 @@ pub(crate) fn finish_gates(
     }
     record.running = None;
     record.failure_log = if failed.is_empty() { None } else { Some(failed.join("\n")) };
+    match &record.failure_log {
+        None => record.gate_failures.clear(),
+        // A run that something else changed says nothing about the work, and neither does a broken gate.
+        Some(log) if !tampered && !gates.is_empty() => {
+            record.gate_failures.push(GateFailure { gates, log: log.clone() });
+        }
+        Some(_) => {}
+    }
     writes.store(record)?;
     Ok(!tampered && !matches!(run.verdict, Verdict::Fail))
 }
