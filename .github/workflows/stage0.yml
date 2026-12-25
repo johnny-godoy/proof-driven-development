@@ -154,7 +154,12 @@ jobs:
         run: '"$CLAUDE" plugin validate --strict plugin'
 
       - name: The driver finds the plugin that Claude Code installed
-        run: cargo test --locked -p pdd-driver --test agent_files -- --ignored
+        # Cargo also passes when no test has this name, so the count is checked.
+        run: |
+          set -o pipefail
+          cargo test --locked -p pdd-driver --test agent_files -- --ignored --exact \
+            the_driver_finds_the_plugin_that_the_real_claude_code_installed | tee "$RUNNER_TEMP/plugin-test"
+          grep -q "1 passed; 0 failed" "$RUNNER_TEMP/plugin-test"
 
   # The branch rule requires the check named stage0. This job runs only
   # after every other job passed, so its result stands for the whole run.
