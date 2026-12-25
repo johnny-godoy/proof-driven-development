@@ -117,34 +117,130 @@ fn the_run_skill_explains_every_end_that_the_program_prints() {
     assert_eq!(explained, printed);
 }
 
-#[test]
-fn the_answer_skill_names_the_fields_of_the_record_of_a_blocked_task() {
-    let dir = empty("record");
-    let write = |path: &str, text: &str| {
-        let path = dir.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    };
-    // The command `true` ends well and leaves no result, which blocks.
-    write("pdd.toml", "[budgets.retries]\ncode = 0\n[worker]\ncommand = [\"true\"]\n[review]\nreviewer = false\n");
-    write(".claude/agents/implementer.md", "Work.\n");
-    write(".gitignore", "plan/*\n!plan/operations/\n.pdd/work/\n");
-    write("plan/operations/reject-empty-names.toml", &block(&skill("task"), "toml"));
+/// A committed project with the example task `reject-empty-names`, and `later`, which comes after it. The command `true`
+/// ends well and leaves no result, which blocks.
+fn project(test: &str) -> PathBuf {
+    let dir = empty(test);
+    let task = block(&skill("task"), "toml");
+    let later = task.replace("\"reject-empty-names\"", "\"later\"") + "after = [\"reject-empty-names\"]\n";
+    write(&dir, "pdd.toml", "[budgets.retries]\ncode = 0\n[worker]\ncommand = [\"true\"]\n[review]\nreviewer = false\n");
+    write(&dir, ".claude/agents/implementer.md", "Work.\n");
+    write(&dir, ".gitignore", "plan/*\n!plan/operations/\n.pdd/work/\n");
+    write(&dir, "plan/operations/reject-empty-names.toml", &task);
+    write(&dir, "plan/operations/later.toml", &later);
     for args in [&["init", "-q"][..], &["add", "-A"], &["commit", "-qm", "x"]] {
         let who = ["-c", "user.name=t", "-c", "user.email=t@invalid"];
         assert!(Command::new("git").args(who).args(args).current_dir(&dir).status().unwrap().success());
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("run").current_dir(&dir).output().unwrap();
-    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(json["operations"][0]["end"], "blocked", "{json}");
+    dir
+}
+
+fn write(dir: &Path, path: &str, text: &str) {
+    let path = dir.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// What the program prints.
+fn pdd(dir: &Path, args: &[&str]) -> Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(args).current_dir(dir).output().unwrap();
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{args:?}: {e}: {out:?}"))
+}
+
+/// Each name must be in the skill, in code quotes, and a field of what the program printed.
+fn names(name: &str, json: &Value, fields: &[&str]) {
+    let text = skill(name);
+    for field in fields {
+        assert!(text.contains(&format!("`{field}`")), "{name} does not name {field}");
+        assert!(json.get(field).is_some(), "{name} names {field}, which is not in {json}");
+    }
+}
+
+#[test]
+fn the_run_and_answer_skills_name_the_fields_that_the_program_prints() {
+    let dir = project("record");
+    let json = pdd(&dir, &["run"]);
+    names("run", &json, &["end", "operations", "wait_for_each_other"]);
+    assert_eq!((&json["operations"][0]["end"], &json["operations"][1]["end"]), (&"blocked".into(), &"waiting".into()));
+    names("run", &json["operations"][1], &["waits"]);
+
     let record = fs::read_to_string(dir.join("plan/ops/reject-empty-names.json")).unwrap();
     let record: Value = serde_json::from_str(&record).unwrap();
-    assert_eq!(record["state"], "Blocked");
-    assert_eq!(record["phase"], json["operations"][0]["phase"]);
-    assert!(record["pending"]["why"].is_string() && record["findings"].is_array());
-    assert!(dir.join(record["worktree"].as_str().unwrap()).is_dir());
+    names("answer", &record, &["state", "phase", "findings", "worktree"]);
+    assert_eq!((&record["state"], &record["phase"]), (&"Blocked".into(), &json["operations"][0]["phase"]));
+    assert!(record["pending"]["why"].is_string() && dir.join(record["worktree"].as_str().unwrap()).is_dir());
     let text = skill("answer");
-    for name in ["`plan/ops/<task id>.json`", "`state`", "`Blocked`", "`phase`", "`pending.why`", "`findings`", "`worktree`"] {
+    for name in ["`plan/ops/<task id>.json`", "`Blocked`", "`pending.why`"] {
         assert!(text.contains(name), "{name}");
+    }
+
+    let phase = record["phase"].as_u64().unwrap();
+    let file = dir.join("plan/answer.toml");
+    for (answer, fields) in [
+        ("x = 1".to_string(), &["answer", "problems"][..]),
+        (format!("operation = \"reject-empty-names\"\nblock = {phase}\ntext = \"\"\n"), &["answer", "mistakes"]),
+        ("operation = \"reject-empty-names\"\nblock = 0\ntext = \"x\"\n".into(), &["answer", "block"]),
+        ("operation = \"no-such-task\"\nblock = 1\ntext = \"x\"\n".into(), &["answer", "reason"]),
+        (format!("operation = \"reject-empty-names\"\nblock = {phase}\ntext = \"Go on.\"\n"), &["answer", "warnings"]),
+    ] {
+        fs::write(&file, answer).unwrap();
+        let json = pdd(&dir, &["answer", file.to_str().unwrap()]);
+        names("answer", &json, fields);
+        assert!(text.contains(&format!("`{}`", json["answer"].as_str().unwrap())), "{json}");
+    }
+    names("answer", &pdd(&dir, &["cancel", "reject-empty-names"]), &["would_cancel", "next"]);
+
+    write(&dir, "pdd.toml", "x = 1\n");
+    names("run", &pdd(&dir, &["run"]), &["start", "problems"]);
+}
+
+#[test]
+fn the_setup_skill_names_the_fields_and_the_ends_of_init() {
+    let dir = project("init");
+    write(&dir, ".git/broken", "x");
+    let options = ["init", "--test", "test ! -f broken || { echo no; exit 1; }", "--broken", ".git/broken", "--as", "broken"];
+    let text = skill("setup");
+    let not_done = pdd(&dir, &options);
+    names("setup", &not_done, &["init", "reason", "output"]);
+    let done = pdd(&dir, &[&options[..], &["--says", "no"]].concat());
+    names("setup", &done, &["init", "written", "not_written", "warnings", "time_zone", "next"]);
+    write(&dir, ".pdd/gates/tests.toml", "name = \"mine\"\n");
+    let not_complete = pdd(&dir, &[&options[..], &["--says", "no"]].concat());
+    for (json, end) in [(not_done, "not done"), (done, "done"), (not_complete, "not complete")] {
+        assert_eq!(json["init"], end);
+        assert!(text.contains(&format!("- `{end}`: ")), "{end}");
+    }
+    let note = "Add a rule for your test command";
+    assert!(include_str!("../src/init.rs").contains(note));
+    assert!(text.split_whitespace().collect::<Vec<_>>().join(" ").contains(note));
+}
+
+#[test]
+fn each_skill_names_the_lock_that_a_run_takes() {
+    let dir = project("lock");
+    write(&dir, "plan/lock", "");
+    assert!(pdd(&dir, &["run"])["reason"].as_str().unwrap().contains("plan/lock exists"));
+    for (name, text) in all() {
+        assert!(text.contains("`plan/lock`") && text.contains("`pgrep -x pdd`"), "{name}");
+    }
+}
+
+/// `allowed-tools` lets a tool run without a question. `git diff --output=FILE` writes a file, and a finding can hold text
+/// that a session wrote, so only commands that change nothing with any argument may be here.
+#[test]
+fn the_skills_allow_no_tool_that_can_change_something_and_only_the_user_starts_a_run() {
+    let allowed = [
+        ("answer", None),
+        ("run", Some("Bash(pdd check)")),
+        ("setup", Some("Bash(pdd --version) Bash(pdd check)")),
+        ("task", Some("Bash(pdd check)")),
+    ];
+    for ((name, text), (its, tools)) in all().iter().zip(allowed) {
+        let header = text.split("---\n").nth(1).unwrap();
+        assert_eq!(name, its);
+        assert_eq!(header.lines().find_map(|l| l.strip_prefix("allowed-tools: ")), tools, "{name}");
+        let fields = ["name", "description", "argument-hint", "allowed-tools", "disable-model-invocation"];
+        assert!(header.lines().all(|l| fields.contains(&l.split(':').next().unwrap())), "{name}: {header}");
+        assert_eq!(header.contains("\ndisable-model-invocation: true\n"), name == "run", "{name}");
     }
 }

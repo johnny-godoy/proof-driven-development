@@ -225,4 +225,5 @@ Read on 2026-12-24: [Create a marketplace](https://code.claude.com/docs/en/plugi
   without FILE, so FILE is the only reason when they fail.
 - 2026-12-26: Part 3 is built. `pdd --version` is new, because `/pdd:setup` needs it. Only the user starts `/pdd:run`, because
   a run uses their subscription. A driver test compares the examples, commands and names in the skills with the program.
+  `pdd run` now refuses a gate file that is not in the commit `HEAD`, because sessions would work for nothing.
   What Claude makes of a skill is not tested by a machine yet: that is the part "Tests of the prompts".
