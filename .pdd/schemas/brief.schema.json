@@ -54,7 +54,8 @@
       "type": "array",
       "items": { "type": "string" }
     },
+    "unit": { "description": "For a step of a unit: the id of the unit. Its file is plan/units/<unit>.toml.", "type": "string", "minLength": 1 },
     "answer": { "description": "After a block: the owner's answer.", "type": "string" },
-    "failure_log": { "description": "For a retry: the failure log of the last attempt.", "type": "string" }
+    "failure_log": { "description": "For a retry: the failure log of the last attempt, then those of earlier attempts.", "type": "string" }
   }
 }
