@@ -7,6 +7,26 @@ question with its default (preselected), the alternative readings and a box
 for the owner's own answer. It builds the full answer text as the owner
 clicks, with a Copy button, so the owner pastes one block back into the chat.
 The TOML file is the source; never edit the HTML by hand.
+
+A question can also hold these fields:
+
+    kind = "open"        asked in the owner's words: no recommended answer
+    must_choose = true   the recommended answer is shown, but not preselected
+    after = ["id"]       the questions that must be settled before this one
+
+One round of an interview (proposal 0013, "The interview") sets these fields too:
+
+    round = 2                          makes the file a round of an interview
+    understood = "..."                 what the agent understood; the owner corrects it
+    settled = [{id = "..", text = ".."}]  the answers so far, by question id
+    still_open = [".."]                what later rounds will ask
+    out_of_scope = [".."]              what the work leaves out
+    requirement = [{id = "..", text = ".."}]             on the last page
+    term = [{word = "..", meaning = "..", avoid = ".."}]  on the last page
+
+In a round, each question also has the answer "I do not know". A round has at
+most seven questions, and none that depends on a question that is not settled.
+The script refuses a file that breaks one of these rules.
 """
 
 import html
@@ -61,11 +81,17 @@ article.changed{border-color:var(--accent);box-shadow:inset 4px 0 0 var(--accent
 label.opt{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:8px;cursor:pointer;min-height:44px}
 label.opt:hover{background:var(--soft)}
 label.opt input{margin-top:4px;width:20px;height:20px;flex:none;accent-color:var(--accent)}
+label.opt>span{flex:1}
 .tag{font-size:13px;color:var(--muted);display:block}
 textarea{width:100%;font:16px/1.4 Inter,system-ui,sans-serif;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
 textarea.own{margin-top:6px;min-height:72px}
 aside{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--soft)}
 aside h2{margin-top:0}
+.box{border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.box h2{margin-top:0}
+.box li{margin-bottom:6px}
+.missing{color:var(--ink);font-weight:600}
+article.missing-answer{border-style:dashed;border-width:2px}
 #out{min-height:280px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 button{font:600 16px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
@@ -79,12 +105,12 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#1a0d00
 <h1 id="title"></h1>
 <p class="sub" id="subtitle"></p>
 <p class="meta" id="meta"></p>
-<div class="figs"><div class="fig"><b id="nq">0</b>questions</div><div class="fig changed"><b id="nc">0</b>changed from default</div></div>
+<div class="figs"><div class="fig"><b id="nq">0</b>questions</div><div class="fig changed"><b id="nc">0</b>changed from default</div><div class="fig" id="needed"><b id="nm">0</b>still need your answer</div></div>
 </div></header>
 <nav class="scroll" id="nav"></nav>
 <div class="band"><div class="wrap">
 <main>
-<div><p class="intro" id="intro"></p><div id="qs"></div></div>
+<div><p class="intro" id="intro"></p><div id="known"></div><div id="qs"></div></div>
 <aside id="answer">
 <h2>Your answer</h2>
 <p class="note">Copy this block and paste it into the chat. It lists every question with the answer that applies.</p>
@@ -103,24 +129,44 @@ let state = {};
 try { state = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { state = {}; }
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
-const choiceOf = q => state[q.id] || { pick: 'default', own: '' };
+const firstPick = q => q.kind === 'open' ? 'own' : q.must_choose ? '' : 'default';
+const mustAnswer = q => firstPick(q) !== 'default';
+const choiceOf = q => state[q.id] || { pick: firstPick(q), own: '' };
 const answerOf = q => {
   const c = choiceOf(q);
   if (c.pick === 'own' && c.own.trim()) return ['own answer', c.own.trim()];
+  if (c.pick === 'unknown') return ['unknown', 'I do not know.'];
   if (c.pick && c.pick.startsWith('alt') && q.alternatives[+c.pick.slice(3)] != null) return ['alternative', q.alternatives[+c.pick.slice(3)]];
+  if (mustAnswer(q) && c.pick !== 'default') return ['none', 'NOT ANSWERED YET'];
   return ['default', q.default];
 };
-const changed = q => answerOf(q)[0] !== 'default';
+const missing = q => answerOf(q)[0] === 'none';
+const changed = q => q.kind !== 'open' && !['default', 'none'].includes(answerOf(q)[0]);
 
 document.getElementById('title').textContent = D.title;
 document.getElementById('subtitle').textContent = D.subtitle;
-document.getElementById('meta').textContent = 'Method: docs/method.md at ' + D.method_commit.slice(0, 7) + ' · Source: ' + D.source;
+const from = D.method_commit ? 'docs/method.md at ' + D.method_commit.slice(0, 7) : '';
+document.getElementById('meta').textContent = [D.round && 'Round ' + D.round, from && 'Method: ' + from, 'Source: ' + D.source].filter(Boolean).join(' · ');
 document.getElementById('intro').textContent = D.intro;
 document.getElementById('nq').textContent = D.question.length;
 document.title = D.title;
 
 const nav = document.getElementById('nav');
 { const a = el('a', null, 'Your answer'); a.href = '#answer'; nav.append(a); }
+const known = document.getElementById('known');
+const box = (title, ...parts) => { const b = el('section', 'box'); b.append(el('h2', null, title), ...parts); known.append(b); };
+const listOf = texts => { const u = el('ul'); for (const t of texts) u.append(el('li', null, t)); return u; };
+if (D.understood) {
+  const ta = el('textarea'); ta.id = 'correction'; ta.placeholder = 'Write what is wrong or missing. Leave it empty if this is right.';
+  ta.setAttribute('aria-label', 'Your correction'); ta.value = state['#correction'] || '';
+  ta.addEventListener('input', () => { state['#correction'] = ta.value; update(); });
+  box('What I understood', el('p', null, D.understood), ta);
+}
+if (D.requirement.length) box('What will be built', listOf(D.requirement.map(x => x.text)));
+if (D.term.length) box('The words we use', listOf(D.term.map(t => t.word + ': ' + t.meaning + (t.avoid ? ' (We do not say: ' + t.avoid + '.)' : ''))));
+if (D.settled.length) box('Settled', listOf(D.settled.map(x => x.text)));
+if (D.still_open.length) box('Asked later', listOf(D.still_open));
+if (D.out_of_scope.length) box('Not part of this work', listOf(D.out_of_scope));
 const qs = document.getElementById('qs');
 for (const s of D.section) {
   const a = el('a', null, s.title); a.href = '#' + s.id; nav.append(a);
@@ -133,8 +179,9 @@ for (const s of D.section) {
     if (q.rows.length) head.append(el('span', 'rows', 'Rows ' + q.rows.join(', ')));
     art.append(head, el('p', 'q', q.question));
     if (q.example) art.append(el('p', 'ex', 'Example: ' + q.example));
-    const opts = [['default', q.title ? 'Recommended' : 'Default', q.default]].concat(q.alternatives.map((t, i) => ['alt' + i, q.title ? 'Other answer' : 'Alternative', t]));
-    opts.push(['own', 'Your own answer', '']);
+    const opts = q.kind === 'open' ? [] : [['default', q.title ? 'Recommended' : 'Default', q.default]].concat(q.alternatives.map((t, i) => ['alt' + i, q.title ? 'Other answer' : 'Alternative', t]));
+    opts.push(['own', q.kind === 'open' ? 'Your answer' : 'Your own answer', '']);
+    if (D.round) opts.push(['unknown', 'I do not know', 'Look it up, or show me something to try.']);
     for (const [val, tag, text] of opts) {
       const lab = el('label', 'opt');
       const inp = el('input'); inp.type = 'radio'; inp.name = 'r-' + q.id; inp.value = val; inp.id = 'r-' + q.id + '-' + val;
@@ -159,25 +206,36 @@ function update() {
   const ch = D.question.filter(changed);
   document.getElementById('nc').textContent = ch.length;
   for (const q of D.question) document.getElementById('card-' + q.id).classList.toggle('changed', changed(q));
-  const lines = ['Answers to ' + D.title + ': ' + D.subtitle + ' (docs/method.md at ' + D.method_commit.slice(0, 7) + ')',
-    'Changed from the recommended answer: ' + (ch.length ? ch.map(q => q.title || q.id).join('; ') : 'none'), ''];
+  const none = D.question.filter(missing);
+  document.getElementById('nm').textContent = none.length;
+  document.getElementById('needed').hidden = !D.question.some(mustAnswer);
+  for (const q of D.question) document.getElementById('card-' + q.id).classList.toggle('missing-answer', missing(q));
+  const lines = ['Answers to ' + D.title + ': ' + D.subtitle + (from ? ' (' + from + ')' : ''),
+    'Changed from the recommended answer: ' + (ch.length ? ch.map(q => q.title || q.id).join('; ') : 'none')];
+  if (none.length) lines.push('STILL WITHOUT AN ANSWER: ' + none.map(q => q.title || q.id).join('; '));
+  lines.push('');
+  if (D.understood) {
+    const c = (state['#correction'] || '').trim();
+    lines.push('What I understood: ' + (c ? 'correct it like this: ' + c : 'no correction'));
+  }
   for (const q of D.question) {
     const [kind, text] = answerOf(q);
-    lines.push((q.title || q.id) + ' (' + (kind === 'default' ? 'recommended' : kind) + '): ' + text);
+    lines.push((q.title || q.id) + ' (' + ({ default: 'recommended', none: 'no answer', unknown: 'does not know' }[kind] || (q.kind === 'open' ? 'open question' : kind)) + '): ' + text);
   }
   out.value = lines.join('\n');
 }
 document.getElementById('copy').addEventListener('click', async () => {
   const st = document.getElementById('status');
-  try { await navigator.clipboard.writeText(out.value); st.textContent = 'Copied. Paste it into the chat.'; }
+  try { await navigator.clipboard.writeText(out.value); st.textContent = D.question.some(missing) ? 'Copied, but some questions still need your answer.' : 'Copied. Paste it into the chat.'; }
   catch (e) { out.focus(); out.select(); st.textContent = 'Copy is blocked here: the text is selected, so press Ctrl+C or Cmd+C.'; }
 });
 document.getElementById('reset').addEventListener('click', () => {
   state = {};
   for (const q of D.question) {
-    document.getElementById('r-' + q.id + '-default').checked = true;
+    for (const i of document.getElementsByName('r-' + q.id)) i.checked = i.value === firstPick(q);
     document.getElementById('own-' + q.id).value = '';
   }
+  if (D.understood) document.getElementById('correction').value = '';
   update();
   document.getElementById('status').textContent = 'All answers are back on their defaults.';
 });
@@ -189,23 +247,60 @@ update();
 """
 
 
+MOST_QUESTIONS = 7
+ID = re.compile(r"\b(?:Q\d+|s\d\d|g\d\d|[CR]-?\d{2,})\b")
+
+
+def problems(data):
+    """Fill in the optional fields of a questionnaire, and return what is wrong with it."""
+    found = []
+    for key in ("settled", "still_open", "out_of_scope", "requirement", "term"):
+        data.setdefault(key, [])
+    sections = [s["id"] for s in data["section"]]
+    ids = [q["id"] for q in data["question"]]
+    settled = [s["id"] for s in data["settled"]]
+    for i in sorted({i for i in ids if ids.count(i) > 1 or i in settled}):
+        found.append(f"{i}: two questions have this id, or it is already settled")
+    if "round" in data and len(ids) > MOST_QUESTIONS:
+        found.append(f"{len(ids)} questions: a round has at most {MOST_QUESTIONS}; keep the rest for the next one")
+    for q in data["question"]:
+        q.setdefault("alternatives", [])
+        q.setdefault("rows", [])
+        name = q["id"]
+        if q["section"] not in sections:
+            found.append(f"{name}: unknown section {q['section']}")
+        for other in q.get("after", []):
+            if other in ids:
+                found.append(f"{name}: it depends on '{other}', which this page asks: keep it for the next round")
+            elif other not in settled:
+                found.append(f"{name}: it depends on '{other}', which is not settled")
+        if q.get("kind", "choice") not in ("choice", "open"):
+            found.append(f"{name}: the kind is \"choice\" or \"open\"")
+        is_open = q.get("kind") == "open"
+        if is_open and (q.get("default") or q["alternatives"] or q.get("must_choose")):
+            found.append(f"{name}: an open question has no recommended answer, no alternatives and no must_choose")
+        if not is_open and not q.get("default"):
+            found.append(f"{name}: a question that is not open needs a recommended answer")
+            continue
+        if "title" in q or "round" in data:
+            # The house style (CLAUDE.md): a plain title, an example, and "Yes" as the recommended answer.
+            if not q.get("title"):
+                found.append(f"{name}: a question of an interview needs a title")
+            if not q.get("example"):
+                found.append(f"{name}: a question with a title also needs an example")
+            if not is_open and not q["default"].startswith("Yes"):
+                found.append(f"{name}: phrase the question so that the recommended answer starts with \"Yes\"")
+            texts = [q.get("title", ""), q["question"], q.get("example", ""), q.get("default", ""), *q["alternatives"]]
+            if ID.search(" ".join(texts)):
+                found.append(f"{name}: name things instead of citing ids such as Q3, s07 or g92")
+    return found
+
+
 def main():
     src = Path(sys.argv[1])
     data = tomllib.loads(src.read_text())
-    ids = [s["id"] for s in data["section"]]
-    for q in data["question"]:
-        if q["section"] not in ids:
-            sys.exit(f"{q['id']}: unknown section {q['section']}")
-        q.setdefault("alternatives", [])
-        q.setdefault("rows", [])
-        if "title" in q:
-            # The house style (CLAUDE.md): a plain title, an example, and "Yes" as the recommended answer.
-            if not q.get("example"):
-                sys.exit(f"{q['id']}: a question with a title also needs an example")
-            if not q["default"].startswith("Yes"):
-                sys.exit(f"{q['id']}: phrase the question so that the recommended answer starts with \"Yes\"")
-            if re.search(r"\b(?:Q\d+|s\d\d|g\d\d|[CR]-?\d{2,})\b", " ".join([q["title"], q["question"], q["example"], q["default"], *q["alternatives"]])):
-                sys.exit(f"{q['id']}: name things instead of citing ids such as Q3, s07 or g92")
+    if found := problems(data):
+        sys.exit("\n".join(found))
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     page = TEMPLATE.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload)
     out = src.with_suffix(".html")
