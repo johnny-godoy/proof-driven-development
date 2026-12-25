@@ -1,0 +1,16 @@
+unit = "events"
+expect = "it does not verify (verify-fail)"
+
+[files]
+"plan/units/events.toml" = """
+id = "events"
+purpose = "Which events reach the state machine."
+requirements = ["docs/method.md"]
+directory = "core/src/events"
+functions = ["phase_after", "filtered_step"]
+"""
+
+[[edit]]
+file = "statements/events/event_of_an_older_phase_is_dropped.rs"
+old = "tag.phase < filter.phase ==> out"
+new = "tag.phase <= filter.phase ==> out"

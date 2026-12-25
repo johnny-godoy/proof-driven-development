@@ -360,7 +360,7 @@ pub fn take_changes(
             continue;
         };
         let words: Vec<&str> = info.split(' ').collect();
-        let [_, mode, _, hash, _] = words[..] else {
+        let [_, mode, _, hash, letter] = words[..] else {
             return Err(NotTaken::Failed(format!("git diff-tree gives '{info}'")));
         };
         if matches!(part_of(unit, path), Part::StatementList | Part::ModuleList) {
@@ -368,6 +368,9 @@ pub fn take_changes(
         }
         if !may_change(unit, position, path) {
             refused.push(format!("{path}: the {} may not change it", position.name()));
+        } else if part_of(unit, path) == Part::Mutant && letter != "A" {
+            // Each round judges every earlier mutant again (duty T2 of the unit `unit_loop`), so none may get easier.
+            refused.push(format!("{path}: the {} may add a mutant, and not change or delete an earlier one", position.name()));
         } else if mode == "160000" {
             refused.push(format!("{path}: it is a git repository of its own"));
         } else {

@@ -10,6 +10,7 @@ takes about a minute.
 
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -407,6 +408,20 @@ def equivalence_controls():
     return failures
 
 
+def step_gate_controls():
+    """Each negative control of the gates of a unit's steps is rejected, for the reason that it names."""
+    failures = 0
+    for case in sorted((ROOT / ".pdd" / "controls").glob("unit-*/*/")):
+        step = case.parent.name.removeprefix("unit-")
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "unit_gate.py"), step], cwd=case,
+                           capture_output=True, text=True)
+        print(f"{'ok  ' if r.returncode == 1 else 'FAIL'}  step gate: {step}, {case.name}")
+        if r.returncode != 1:
+            failures += 1
+            print(r.stdout[-1500:] + r.stderr[-1500:])
+    return failures
+
+
 def main():
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -454,6 +469,7 @@ def main():
         failures += second_function_controls(tmp)
         failures += two_unit_controls()
         failures += equivalence_controls()
+        failures += step_gate_controls()
     print("all controls behave as expected" if not failures else f"{failures} controls failed")
     return 1 if failures else 0
 

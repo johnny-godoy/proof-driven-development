@@ -242,6 +242,7 @@ fn a_change_that_the_position_may_not_make_is_refused() {
         (StatementWriter, "core/src/holders/spec.rs"),
         (StatementWriter, "statements/ready/new.rs"),
         (RedTeam, "statements/holders/one_holder.rs"),
+        (RedTeam, "mutants/holders/wrong.rs"),
         (KillWriter, "mutants/holders/wrong.rs"),
         (KillWriter, "core/src/holders/spec.rs"),
         (Implementer, "statements/holders/one_holder.rs"),
