@@ -13,16 +13,18 @@
 //!   session.
 //! - When something outside a session changed, the driver cannot tell who did it. It stops every live session, no result
 //!   of a session or a gate that ran at that time counts, and nothing new starts in this run.
+//! - `pdd answer` leaves an answer in `plan/answers/` during a run. The run takes it, and the blocked operation goes on.
 //! - Sessions outlive a crash of the driver. The next run stops them before it starts anything.
 
 use crate::agent_files::AgentFiles;
+use crate::answer::OwnerRules;
 use crate::changes::allowed_outputs;
-use crate::config::{Config, Problem};
+use crate::config::{Config, Operation, Problem};
 use crate::git::entry_type;
 use crate::operation::{
     begin_gates, begin_session, check_log, check_record, deliver, event_name, finish_gates, finish_session,
-    give_up_reservation, load_record, now, record_path, reserve, start_again, valid_operation, write_pending, GateJob,
-    GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped, NO_FACTS,
+    give_up_reservation, load_record, now, record_path, reserve, start_again, take_left_answers, valid_operation,
+    write_pending, GateJob, GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped, TakenAnswer, NO_FACTS,
 };
 use crate::own_writes::OwnWrites;
 use crate::review::{begin_review, finish_review, Review};
@@ -41,6 +43,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// How a run of the whole plan ended.
 #[derive(Debug)]
@@ -49,6 +52,8 @@ pub struct PlanEnd {
     pub operations: Vec<(String, RunEnd)>,
     /// Operations that wait for each other. The owner must cancel or edit one of each circle.
     pub circles: Vec<Vec<String>>,
+    /// Each answer that the run took. A session could write one too, so the owner must know every text here.
+    pub answers: Vec<TakenAnswer>,
 }
 
 /// How the work of another thread ended.
@@ -64,6 +69,9 @@ struct Job {
     stop: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
+
+/// How often a run looks for an answer that `pdd answer` left.
+const LOOK_FOR_ANSWERS: Duration = Duration::from_millis(500);
 
 /// The sessions and the gate run that are live, one for each operation at most.
 struct Live {
@@ -88,12 +96,12 @@ impl Live {
         self.jobs.insert(name.into(), Job { is_session, stop, thread });
     }
 
-    /// Wait until one of them ends.
+    /// Wait until one of them ends, but not longer than `LOOK_FOR_ANSWERS`.
     fn next(&mut self) -> Option<(String, JobEnd)> {
         if self.jobs.is_empty() {
             return None;
         }
-        let (name, end) = self.ended.recv().ok()?;
+        let (name, end) = self.ended.recv_timeout(LOOK_FOR_ANSWERS).ok()?;
         if let Some(job) = self.jobs.remove(&name) {
             let _ = job.thread.join();
         }
@@ -150,16 +158,45 @@ struct Run<'a> {
     writes: OwnWrites,
     /// Why this run starts nothing new.
     closed: Option<String>,
+    answers: Vec<TakenAnswer>,
 }
 
 impl Run<'_> {
     fn go(&mut self) {
         loop {
             while self.start_something() {}
-            let Some((name, end)) = self.live.next() else { return };
-            let done = self.finish(&name, end);
-            self.keep(&name, done);
+            if let Some((name, end)) = self.live.next() {
+                let done = self.finish(&name, end);
+                self.keep(&name, done);
+            } else if !self.take_answers() && self.live.jobs.is_empty() {
+                return;
+            }
         }
+    }
+
+    /// Take the answers that the owner left during this run. Returns whether there was one. A run that starts nothing new
+    /// leaves them for the next run.
+    fn take_answers(&mut self) -> bool {
+        if self.closed.is_some() {
+            return false;
+        }
+        let owner = || OwnerRules::read(&self.config.project);
+        let taken = match take_left_answers(&mut self.writes, &mut self.records, owner) {
+            Ok(taken) => taken,
+            Err(why) => {
+                // Else the loop would try the same file for ever.
+                self.closed = Some(format!("an answer could not be taken: {why}"));
+                return false;
+            }
+        };
+        for t in taken.iter().filter(|t| t.not_taken.is_none()) {
+            if let Some(doing) = self.doing.get_mut(&t.operation) {
+                *doing = Doing::Nothing;
+            }
+        }
+        let any = !taken.is_empty();
+        self.answers.extend(taken);
+        any
     }
 
     /// An error in the work for one operation ends that operation, and the others go on.
@@ -503,7 +540,7 @@ impl Run<'_> {
             };
             operations.push((r.operation.clone(), end));
         }
-        Ok(PlanEnd { operations, circles: circles(&waits) })
+        Ok(PlanEnd { operations, circles: circles(&waits), answers: self.answers })
     }
 }
 
@@ -629,13 +666,18 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
     let mut writes = OwnWrites::open(repo)?;
     stop_old_processes(&mut writes, &mut records)?;
     remove_worktrees_of_cancelled(&mut writes, &mut records)?;
+    // Answers that an earlier run did not take.
+    let answers = take_left_answers(&mut writes, &mut records, || OwnerRules::read(&config.project))?;
     let chosen: Vec<_> = plan.operations.iter().filter(|o| only.is_none_or(|n| n == o.id)).collect();
     // Without a session, a run needs no agent file. It can still say what waits for the owner.
-    let may_work = chosen.iter().filter(|o| {
-        let ended = matches!(records[&o.id].state.as_str(), "Done" | "Cancelled" | "Blocked");
-        !ended && all_finished(repo, &plan, &records, o, &plan.commit)
-    });
-    let agents = AgentFiles::read(repo, &plan.commit, &s.worker_command, may_work.map(|o| o.position.clone()))?;
+    let is = |o: &Operation, states: &[&str]| states.contains(&records[&o.id].state.as_str());
+    let may_work = |o: &&&Operation| {
+        !is(o, &["Done", "Cancelled", "Blocked"]) && all_finished(repo, &plan, &records, o, &plan.commit)
+    };
+    // While something runs, an answer can come for a blocked one.
+    let works = chosen.iter().any(|o| may_work(&o));
+    let needed = chosen.iter().filter(|o| works && (may_work(o) || is(o, &["Blocked"])));
+    let agents = AgentFiles::read(repo, &plan.commit, &s.worker_command, needed.map(|o| o.position.clone()))?;
     writes.watch(&agents.outside)?;
     let mut run = Run {
         config,
@@ -648,6 +690,7 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
         live: Live::new(),
         writes,
         closed: None,
+        answers,
     };
     run.drop_outdated_work()?;
     run.reserve_for_reopened()?;

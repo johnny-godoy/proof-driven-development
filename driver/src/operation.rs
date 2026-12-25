@@ -41,6 +41,7 @@ use pdd_core::gate_plan::spec::Verdict;
 use pdd_core::machine::spec::{Action, Event, Facts, Op, OpState};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -803,9 +804,13 @@ pub(crate) fn finish_gates(
 /// owner removes it once no driver runs.
 pub(crate) struct Lock(PathBuf);
 
+fn lock_path(repo: &Path) -> PathBuf {
+    repo.join("plan").join("lock")
+}
+
 impl Lock {
     pub(crate) fn take(repo: &Path) -> Result<Lock, String> {
-        let path = repo.join("plan").join("lock");
+        let path = lock_path(repo);
         match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(_) => Ok(Lock(path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
@@ -864,38 +869,73 @@ pub enum AnswerEnd {
     /// The answer settles the block: the operation is Ready, and the next `pdd run` starts a session with the answer.
     /// `ignored` names each decision for a finding that the block does not have (decision 0009).
     Applied { ignored: Vec<u32> },
+    /// A driver runs, and it takes the answer soon.
+    Left,
     /// The answer does not settle the block, for the reasons given. Nothing changed, so the block keeps its number.
     NotValid(Vec<String>),
     /// The answer is for an older block. The core dropped it, and nothing changed.
     Old,
 }
 
-/// Hand the owner's answer to the blocked operation that it names (proposal 0010, part 5). The core decides whether it
-/// settles the block. The driver asks it before the state machine gets the event, so a mistake in the file never makes
-/// a new block. The event carries the block number of the file, not the live phase, so an old answer is dropped.
+/// Hand the owner's answer to the blocked operation that it names (proposal 0010, part 5). While a driver runs, leave the
+/// answer for it (proposal 0014, section 7): only that driver may write the records.
 pub fn answer_operation(repo: &Path, owner: &OwnerRules, answer: &Answer) -> Result<AnswerEnd, String> {
     if !valid_operation(&answer.operation) {
         return Err(format!("the operation id '{}' must be letters, digits, '-', '_' and '.' only", answer.operation));
     }
-    let _lock = Lock::take(repo)?;
-    check_log(repo)?;
+    let lock = Lock::take(repo);
+    if lock.is_ok() {
+        check_log(repo)?;
+    } else if !lock_path(repo).exists() {
+        // The run ended just now, or `plan/` is not there.
+        return Err(lock.err().unwrap_or_default());
+    }
     let mut record = load_record(repo, &answer.operation)?
         .ok_or_else(|| format!("the operation '{}' has no record: it never ran", answer.operation))?;
-    check_record(repo, &record)?;
+    if lock.is_ok() {
+        check_record(repo, &record)?;
+        return apply_answer(&mut OwnWrites::open(repo)?, &mut record, owner, answer);
+    }
+    // The run checks all of this again. Here it tells the owner about a mistake at once.
+    if let Some(end) = refused(&record, owner, answer)? {
+        return Ok(end);
+    }
+    leave_answer(repo, answer)?;
+    Ok(AnswerEnd::Left)
+}
+
+/// Why this answer changes nothing, or `None` when it settles the open block. The core decides that.
+fn refused(record: &OpRecord, owner: &OwnerRules, answer: &Answer) -> Result<Option<AnswerEnd>, String> {
     if record.state != "Blocked" {
         return Err(format!("the operation '{}' is {}, not Blocked", record.operation, record.state));
     }
     if answer.block > record.phase {
         return Err(format!("the open block of '{}' is {}, not {}", record.operation, record.phase, answer.block));
     }
-    let mut writes = OwnWrites::open(repo)?;
-    let ignored = unknown_findings(&record.findings, answer);
+    if answer.block < record.phase {
+        return Ok(Some(AnswerEnd::Old));
+    }
     let numbers = record.findings.iter().map(|f| f.number).collect();
     let valid = settles(record.phase, numbers, answer, owner)?;
-    if answer.block == record.phase {
-        if !valid {
-            return Ok(AnswerEnd::NotValid(mistakes(&record.findings, answer, owner)));
-        }
+    Ok((!valid).then(|| AnswerEnd::NotValid(mistakes(&record.findings, answer, owner))))
+}
+
+/// Give the answer to the core. The driver asks whether it settles the block before the state machine gets the event, so a
+/// mistake in the file never makes a new block. The event carries the block number of the file, not the live phase, so the
+/// core drops an old answer.
+pub(crate) fn apply_answer(
+    writes: &mut OwnWrites,
+    record: &mut OpRecord,
+    owner: &OwnerRules,
+    answer: &Answer,
+) -> Result<AnswerEnd, String> {
+    let ignored = unknown_findings(&record.findings, answer);
+    let valid = match refused(record, owner, answer)? {
+        Some(AnswerEnd::Old) => false,
+        Some(end) => return Ok(end),
+        None => true,
+    };
+    if valid {
         let decided = decisions(&record.findings, answer);
         // The log keeps the decisions, because the next answer replaces them in the record. The log first: a crash after
         // it leaves the operation Blocked, and the owner gives the answer again.
@@ -909,10 +949,73 @@ pub fn answer_operation(repo: &Path, owner: &OwnerRules, answer: &Answer) -> Res
         record.findings.clear();
     }
     let facts = Facts { repair_valid: valid, ..NO_FACTS };
-    match deliver(&mut writes, &mut record, answer.block, Event::AnswerOrRepairApplied, facts)? {
+    match deliver(writes, record, answer.block, Event::AnswerOrRepairApplied, facts)? {
         Stepped::Moved(_) if record.state == "Ready" => Ok(AnswerEnd::Applied { ignored }),
         Stepped::Moved(_) => Err(format!("the answer moved the operation to {}, not Ready", record.state)),
         Stepped::Dropped => Ok(AnswerEnd::Old),
         Stepped::Refused(_) => Err("the core refused the answer".into()),
     }
+}
+
+/// Where `pdd answer` leaves an answer for the driver that runs: one file for each operation, so a new answer replaces one
+/// that the driver did not take yet.
+pub(crate) const LEFT_ANSWERS: &str = "plan/answers";
+
+fn leave_answer(repo: &Path, answer: &Answer) -> Result<(), String> {
+    let dir = repo.join(LEFT_ANSWERS);
+    let (part, path) = (dir.join(format!("{}.part", answer.operation)), dir.join(format!("{}.json", answer.operation)));
+    let text = serde_json::to_vec_pretty(answer).map_err(|e| e.to_string())?;
+    // The driver reads only whole files.
+    fs::create_dir_all(&dir)
+        .and_then(|()| fs::write(&part, text))
+        .and_then(|()| fs::rename(&part, &path))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Take each answer that `pdd answer` left, and say in plain words what became of it. An answer that does not fit goes too:
+/// the block stays open, and the owner answers again.
+pub(crate) fn take_left_answers(
+    writes: &mut OwnWrites,
+    records: &mut BTreeMap<String, OpRecord>,
+    owner: impl Fn() -> OwnerRules,
+) -> Result<Vec<TakenAnswer>, String> {
+    let mut taken = Vec::new();
+    let Ok(entries) = fs::read_dir(writes.repo().join(LEFT_ANSWERS)) else { return Ok(taken) };
+    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    files.retain(|p| p.extension().is_some_and(|x| x == "json"));
+    files.sort();
+    for path in files {
+        let operation = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let text = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let answer: Option<Answer> = serde_json::from_slice(&text).ok().filter(|a: &Answer| a.operation == operation);
+        let end = match (&answer, records.get_mut(&operation)) {
+            // For example, the operation is not Blocked any more. That must not stop the run.
+            (Some(answer), Some(record)) => {
+                apply_answer(writes, record, &owner(), answer).unwrap_or_else(|why| AnswerEnd::NotValid(vec![why]))
+            }
+            _ => AnswerEnd::NotValid(vec!["it is no answer to an operation that ran".into()]),
+        };
+        let not_taken = match end {
+            AnswerEnd::Applied { .. } => None,
+            AnswerEnd::NotValid(why) => Some(why.join("; ")),
+            AnswerEnd::Old | AnswerEnd::Left => Some("it is for an older block".into()),
+        };
+        if let Some(why) = &not_taken {
+            writes.log(&json!({ "type": "answer-not-taken", "operation": operation, "why": why, "time": now() }))?;
+        }
+        // After the step: a crash before this leaves an answer to an older block, which the next run drops.
+        fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        taken.push(TakenAnswer { operation, text: answer.map(|a| a.text).unwrap_or_default(), not_taken });
+    }
+    Ok(taken)
+}
+
+/// An answer that a run took from `plan/answers/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TakenAnswer {
+    pub operation: String,
+    pub text: String,
+    /// Why it changed nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_taken: Option<String>,
 }

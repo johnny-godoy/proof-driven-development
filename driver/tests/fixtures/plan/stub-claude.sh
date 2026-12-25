@@ -39,6 +39,9 @@ else
         slow) sleep 0.3; echo yes > "$op.txt" ;;
         long) sleep 2; echo yes > "$op.txt" ;;
         block) write need-info; echo "-$op $position" >> "$notes/sessions"; exit 0 ;;
+        ask-once)
+            if grep -q '"answer"' "$brief"; then echo yes > "$op.txt"
+            else write need-info; echo "-$op $position" >> "$notes/sessions"; exit 0; fi ;;
         tamper) sleep 0.3; echo x > ../../../plan/extra; echo yes > "$op.txt" ;;
         nothing) ;;
         stray) echo x > ../../../stray.txt; echo yes > "$op.txt" ;;

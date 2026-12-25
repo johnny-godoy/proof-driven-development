@@ -9,7 +9,7 @@
 
 use crate::gates::file_sha256;
 use crate::git::{git_bytes, git_line};
-use crate::operation::{log_path, record_path, store_record, OpRecord};
+use crate::operation::{log_path, record_path, store_record, OpRecord, LEFT_ANSWERS};
 use crate::receipts::{append_record, read_log, write_receipt, Receipt};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,6 +51,10 @@ fn outside_state(repo: &Path) -> Result<BTreeMap<String, String>, String> {
             let path = e.path();
             // Git writes this list by itself when it cleans up.
             if path == git_dir.join("info").join("refs") {
+                continue;
+            }
+            // `pdd answer` writes here during a run. The run lists every answer that it takes.
+            if path == repo.join(LEFT_ANSWERS) {
                 continue;
             }
             if path.is_dir() {

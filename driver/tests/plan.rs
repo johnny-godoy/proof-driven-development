@@ -119,12 +119,28 @@ impl Fixture {
         git(&self.repo, &["commit", "-qam", "edit"]);
     }
 
-    fn answer(&self, op: &str) {
+    /// Answer the open block, and return what `pdd answer` says.
+    fn answer(&self, op: &str) -> String {
         let block = load_record(&self.repo, op).unwrap().unwrap().phase;
         let file = self.notes.join("answer.toml");
         fs::write(&file, format!("operation = \"{op}\"\nblock = {block}\ntext = \"Go on.\"\n")).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("answer").args([&file, &self.repo]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// Run the plan, and do `meanwhile` when `op` is Blocked and the run still goes on.
+    fn run_and_meanwhile(&self, modes: &str, op: &str, meanwhile: impl FnOnce()) -> PlanEnd {
+        std::thread::scope(|s| {
+            let run = s.spawn(|| self.try_run(modes).unwrap());
+            let start = Instant::now();
+            while self.state(op).as_deref() != Some("Blocked") {
+                assert!(start.elapsed() < Duration::from_secs(20), "{op} never blocked");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            meanwhile();
+            run.join().unwrap()
+        })
     }
 
     fn log_types(&self) -> Vec<String> {
@@ -230,6 +246,58 @@ fn a_plan_with_an_unknown_predecessor_or_a_circle_starts_nothing() {
 fn an_operation_that_blocks_does_not_stop_the_others() {
     let f = fixture("one-blocks", 1, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
     assert_eq!(f.run("a=block"), ["a blocked", "b done"]);
+}
+
+#[test]
+fn an_answer_during_a_run_starts_the_blocked_operation_again_in_the_same_run() {
+    let f = fixture("answer-during", 2, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    // The first session of a asks, and the next one works. The one of b is there all the time.
+    let end = f.run_and_meanwhile("a=ask-once b=long", "a", || {
+        let said = f.answer("a");
+        assert!(said.contains("left for the run"), "{said}");
+    });
+    let ends: Vec<String> = end.operations.iter().map(|(n, e)| format!("{n} {}", words(e))).collect();
+    assert_eq!(ends, ["a done", "b done"], "the answer does not count as a change by a session");
+    assert_eq!(end.answers.len(), 1);
+    assert_eq!((end.answers[0].operation.as_str(), end.answers[0].text.as_str()), ("a", "Go on."));
+    assert_eq!(end.answers[0].not_taken, None);
+    // It did not wait for b: its second session started before the session of b ended.
+    let sessions = f.sessions();
+    let place = |line: &str| sessions.iter().rposition(|l| l == line).unwrap();
+    assert!(place("+a implementer") < place("-b implementer"), "{sessions:?}");
+    assert_eq!(fs::read_dir(f.repo.join("plan/answers")).unwrap().count(), 0);
+    assert!(verify_log(&f.repo.join("plan/events.jsonl")).unwrap());
+}
+
+#[test]
+fn a_wrong_answer_during_a_run_changes_nothing() {
+    let f = fixture("wrong-during", 2, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    let end = f.run_and_meanwhile("a=block b=long", "a", || {
+        // `pdd answer` refuses an empty text itself, so write what someone else could write.
+        fs::create_dir_all(f.repo.join("plan/answers")).unwrap();
+        fs::write(f.repo.join("plan/answers/a.json"), r#"{"operation":"a","block":3,"text":" "}"#).unwrap();
+        fs::write(f.repo.join("plan/answers/b.json"), r#"{"operation":"b","block":2,"text":"x"}"#).unwrap();
+        fs::write(f.repo.join("plan/answers/c.json"), "no JSON").unwrap();
+    });
+    assert_eq!(words(&end.operations[0].1), "blocked");
+    assert_eq!(words(&end.operations[1].1), "done", "the work of the others counts");
+    let why: Vec<&str> = end.answers.iter().map(|a| a.not_taken.as_deref().unwrap()).collect();
+    assert!(why[0].contains("needs a text") && why[1].contains("not Blocked") && why[2].contains("no answer"), "{why:?}");
+    assert_eq!(f.log_types().iter().filter(|t| *t == "answer-not-taken").count(), 3);
+}
+
+#[test]
+fn an_answer_that_a_run_did_not_take_counts_in_the_next_run() {
+    let f = fixture("left-answer", 1, &[("a", &[], &[], &["a.txt"])]);
+    assert_eq!(f.run("a=block"), ["a blocked"]);
+    // A driver that holds the lock and crashes.
+    fs::write(f.repo.join("plan/lock"), "").unwrap();
+    assert!(f.answer("a").contains("left for the run"));
+    assert_eq!(f.state("a").unwrap(), "Blocked");
+    fs::remove_file(f.repo.join("plan/lock")).unwrap();
+    let end = f.try_run("").unwrap();
+    assert_eq!(words(&end.operations[0].1), "done");
+    assert_eq!(end.answers.len(), 1);
 }
 
 #[test]
