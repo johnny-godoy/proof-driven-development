@@ -16,6 +16,7 @@ ROWS = [
     ("What to build", "proposals/0011-several-operations-at-once.md", "The requirements"),
     ("What to build", "core/src/ready/spec.rs", "The spec"),
     ("What to build", "statements/ready/{statement}", "A statement"),
+    ("What to build", "core/src/ready/complete.rs", "Proofs about the spec and the statements"),
     ("The attack", "mutants/ready/{mutant}", "A mutant (a wrong version)"),
     ("The attack", "core/src/ready/candidates.toml", "Inputs for the mutants"),
     ("The code", "core/src/ready/decide.rs", "The code of the unit"),
@@ -32,13 +33,14 @@ NAMES = {
     "reviewer": "Reviewer",
 }
 # "Must not see" in proposal 0014 and in the table of roles of docs/method.md, by row number.
+# The proofs use the statements, so they stay out as long as the statements can still change.
 MUST_NOT_SEE = {
-    "spec-writer": {5, 3, 4, 2},
-    "statement-writer": {5, 3, 4},
-    "red-team": {5},
-    "kill-writer": {5},
-    "implementer": {3, 4},
-    "reviewer": {3, 4},
+    "spec-writer": {6, 4, 5, 2, 3},
+    "statement-writer": {6, 4, 5, 3},
+    "red-team": {6, 3},
+    "kill-writer": {6},
+    "implementer": {4, 5},
+    "reviewer": {4, 5},
 }
 CELL = {
     "hidden": ("hidden", "Not there"),
@@ -68,7 +70,8 @@ td.reads{background:var(--read)}td.changes{background:var(--change);font-weight:
 <p>Each session of a unit gets a folder of its own. It holds only the files that its job may read. This table shows the
 real folders for one unit of pdd, the one that decides which tasks may start.</p>
 <p>For each file that was in a folder, a trial changed it and handed the folder back. “May change” means that the driver
-took the change. “Reads” means that the driver refused it.</p>
+took the change. “Reads” means that the driver refused it. The verifier also built the
+program in each folder, so a session can check its own work although some files are missing.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Files and sessions">
 <table><thead><tr><th scope="col">File</th>HEAD</tr></thead><tbody>
 ROWS
@@ -92,7 +95,7 @@ def main():
     run = ["cargo", "run", "-q", "--locked", "-p", "pdd-driver", "--example", "session_folders", "--", ".", unit_file]
     out = subprocess.run([*run, *(path for _, path, _ in rows)], check=True, capture_output=True, text=True).stdout
     seen = json.loads(out)
-    outside = {7, 8}
+    outside = {8, 9}
     for position, files in seen.items():
         hidden = {n for n, (_, path, _) in enumerate(rows) if files[path] == "hidden"}
         if hidden != MUST_NOT_SEE[position] | outside:

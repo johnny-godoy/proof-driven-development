@@ -11,12 +11,16 @@
 //! whole computer.
 //!
 //! The layout of a unit, whose directory is `core/src/<name>`:
-//! - `core/src/<name>/`: `spec.rs`, `complete.rs` (proofs about the spec), `candidates.toml` (inputs for the mutants).
-//!   Every other file there is code, and so is `mod.rs`, which the spec writer starts and the implementer adds to.
+//! - `core/src/<name>/`: `spec.rs`, `complete.rs` (proofs about the spec and the statements), `candidates.toml` (inputs
+//!   for the mutants), and `mod.rs`. Every other file there is code, with no directories.
 //! - `statements/<name>/` and `mutants/<name>/`.
 //!
-//! Every position sees `complete.rs`, because the crate does not build without it. It can hold copies of mutants, but
-//! only of those that are proved equal to the spec, so they show no wrong behavior.
+//! The driver writes two lists that the crate needs to build: `mod.rs`, with the files of the unit, and
+//! `core/src/statements.rs`, with all statements. A folder gets lists of the files that are in it, so a session can build
+//! although some files are hidden from it. A commit gets the lists of all files.
+//!
+//! The implementer sees `complete.rs`, because code can need its proofs. That file can hold copies of mutants, but only of
+//! those that are proved equal to the spec, so they show no wrong behavior.
 
 use crate::changes::entry_parts;
 use crate::config::Unit;
@@ -72,13 +76,15 @@ enum Part {
     Proofs,
     /// `candidates.toml`
     Candidates,
-    /// `mod.rs`
+    /// `mod.rs`. Only the driver writes it.
     ModuleList,
     Code,
     Statement,
     Mutant,
     /// The `lib.rs` or `mod.rs` next to the directory, which declares the unit.
     Parent,
+    /// The `statements.rs` next to the directory. Only the driver writes it.
+    StatementList,
     /// Not a file of this unit.
     Other,
 }
@@ -105,14 +111,20 @@ fn part_of(unit: &Unit, path: &str) -> Part {
         return Part::Mutant;
     }
     let beside = if parent.is_empty() { Some(path) } else { under(path, parent) };
-    if matches!(beside, Some("lib.rs" | "mod.rs")) { Part::Parent } else { Part::Other }
+    match beside {
+        Some("lib.rs" | "mod.rs") => Part::Parent,
+        Some("statements.rs") => Part::StatementList,
+        _ => Part::Other,
+    }
 }
 
 /// The table "The steps of a unit" of proposal 0014 and the table of roles in the method: what must stay hidden.
 fn hidden(position: Position, part: Part) -> bool {
     use Position::*;
     match part {
-        Part::Spec | Part::Proofs | Part::ModuleList | Part::Parent | Part::Other => false,
+        Part::Spec | Part::ModuleList | Part::Parent | Part::StatementList | Part::Other => false,
+        // They use the statements, so they can be broken while the spec or a statement is new. The kill writer repairs them.
+        Part::Proofs => !matches!(position, KillWriter | Implementer | Reviewer),
         Part::Code => !matches!(position, Implementer | Reviewer),
         Part::Mutant | Part::Candidates => !matches!(position, RedTeam | KillWriter),
         // The spec comes from the source alone, so its writer does not fit it to the statements.
@@ -123,11 +135,11 @@ fn hidden(position: Position, part: Part) -> bool {
 fn may_write(position: Position, part: Part) -> bool {
     use Position::*;
     match position {
-        SpecWriter => matches!(part, Part::Spec | Part::Proofs | Part::ModuleList | Part::Parent),
+        SpecWriter => matches!(part, Part::Spec | Part::Parent),
         StatementWriter => part == Part::Statement,
         RedTeam => part == Part::Mutant,
         KillWriter => matches!(part, Part::Statement | Part::Proofs | Part::Candidates),
-        Implementer => matches!(part, Part::Code | Part::ModuleList),
+        Implementer => part == Part::Code,
         Reviewer => false,
     }
 }
@@ -237,7 +249,59 @@ fn visible(repo: &Path, unit: &Unit, position: Position, commit: &str) -> Result
         }
     }
     files.retain(|(_, path)| sees(unit, &entries, position, path));
+    write_lists(repo, unit, &mut files)?;
     Ok(files)
+}
+
+/// Make the lists of the driver name the files that are in `files`. The list of statements has the same form as
+/// `scripts/check_statements.py --wire` gives it.
+fn write_lists(repo: &Path, unit: &Unit, files: &mut Vec<(String, String)>) -> Result<(), String> {
+    let mut modules: Vec<String> = Vec::new();
+    let mut statements: Vec<(String, String)> = Vec::new();
+    for (_, path) in files.iter() {
+        let Some(name) = path.strip_suffix(".rs") else { continue };
+        if let ["statements", of, name] = name.split('/').collect::<Vec<_>>()[..] {
+            statements.push((of.to_string(), name.to_string()));
+        }
+        modules.extend(under(name, &unit.directory).filter(|n| !n.contains('/') && *n != "mod").map(str::to_string));
+    }
+    statements.sort();
+    modules.sort();
+    let index = Index::new(repo, repo)?;
+    let store = |text: String| -> Result<String, String> {
+        let hash = index.run(&["hash-object", "-w", "--stdin"], text.as_bytes())?;
+        Ok(format!("100644 blob {}", String::from_utf8_lossy(&hash).trim()))
+    };
+    let (start, end) = ("use vstd::prelude::*;\n\n", "verus! {\n} // verus!\n");
+
+    let module_list = format!("{}/mod.rs", unit.directory);
+    let old = files.iter().position(|(_, path)| *path == module_list);
+    let mut named: Vec<String> = Vec::new();
+    if let Some(i) = old {
+        let hash = files[i].0.rsplit(' ').next().unwrap_or_default();
+        let text = String::from_utf8_lossy(&git_bytes(repo, &["cat-file", "blob", hash])?).into_owned();
+        let name = |l: &str| Some(l.trim().strip_prefix("pub mod ")?.strip_suffix(';')?.to_string());
+        named = text.lines().filter_map(name).collect();
+        named.sort();
+    }
+    // A list with the right names stays as it is, so a list in another form gives no change.
+    if old.is_none() || named != modules {
+        let list: String = modules.iter().map(|m| format!("pub mod {m};\n")).collect();
+        let info = store(format!("{start}{list}\n{end}"))?;
+        match old {
+            Some(i) => files[i].0 = info,
+            None => files.push((info, module_list)),
+        }
+    }
+
+    if let Some(list) = files.iter_mut().find(|(_, path)| part_of(unit, path) == Part::StatementList) {
+        let up = "../".repeat(list.1.matches('/').count());
+        let one = |(of, name): &(String, String)| {
+            format!("#[path = \"{up}statements/{of}/{name}.rs\"]\npub mod {name};\npub use {name}::*;\n\n")
+        };
+        list.0 = store(format!("{start}{}{end}", statements.iter().map(one).collect::<String>()))?;
+    }
+    Ok(())
 }
 
 /// Make the folder for a session: the files of `commit` that `position` may read, and nothing else.
@@ -266,7 +330,7 @@ impl From<String> for NotTaken {
 
 /// Take what a session changed in `folder`, which `session_folder` made from `commit`, as a new commit on top of
 /// `commit`. The unit branch does not move: that waits for the gates (`move_unit_branch`). Without a change, this gives
-/// `commit` back. The files of the driver (the brief, the result) are left out, and so is a file that git ignores.
+/// `commit` back. The files of the driver (the brief, the result, its two lists) are left out, and so is a file that git ignores.
 pub fn take_changes(
     repo: &Path,
     unit: &Unit,
@@ -285,7 +349,6 @@ pub fn take_changes(
     let after = index.tree()?;
 
     let out = git_bytes(repo, &["diff-tree", "-r", "-z", "--raw", "--no-renames", &before, &after, "--"])?;
-    let all = files_of(repo, commit)?;
     let (mut changes, mut refused) = (Vec::new(), Vec::new());
     let mut fields = out.split(|b| *b == 0);
     // Each change is two fields: ":<old mode> <new mode> <old hash> <new hash> <letter>", then the path.
@@ -300,6 +363,9 @@ pub fn take_changes(
         let [_, mode, _, hash, _] = words[..] else {
             return Err(NotTaken::Failed(format!("git diff-tree gives '{info}'")));
         };
+        if matches!(part_of(unit, path), Part::StatementList | Part::ModuleList) {
+            continue;
+        }
         if !may_change(unit, position, path) {
             refused.push(format!("{path}: the {} may not change it", position.name()));
         } else if mode == "160000" {
@@ -311,20 +377,24 @@ pub fn take_changes(
     if !refused.is_empty() {
         return Err(NotTaken::Forbidden(refused));
     }
+    if changes.is_empty() {
+        return Ok(commit.into());
+    }
+    let mut all = files_of(repo, commit)?;
+    all.retain(|(_, path)| !changes.iter().any(|(_, changed)| changed == path));
+    all.extend(changes.into_iter().filter(|(info, _)| !info.starts_with("000000")));
+    write_lists(repo, unit, &mut all)?;
     let whole = Index::new(repo, folder)?;
     whole.put(&all)?;
-    whole.put(&changes)?;
     Ok(whole.commit(commit, message)?)
 }
 
 /// Take the code out of the unit when its spec or its statements change, so that no writer of them finds code (duty T6
-/// of the unit `unit_loop`). The code files are again as in `before`, the last commit of the unit before its code.
-/// Gives the new commit on top of `commit`.
-pub fn take_code_out(repo: &Path, unit: &Unit, commit: &str, before: &str) -> Result<String, String> {
-    let is_code = |path: &str| matches!(part_of(unit, path), Part::Code | Part::ModuleList);
+/// of the unit `unit_loop`). Gives the new commit on top of `commit`.
+pub fn take_code_out(repo: &Path, unit: &Unit, commit: &str) -> Result<String, String> {
     let mut files = files_of(repo, commit)?;
-    files.retain(|(_, path)| !is_code(path));
-    files.extend(files_of(repo, before)?.into_iter().filter(|(_, path)| is_code(path)));
+    files.retain(|(_, path)| part_of(unit, path) != Part::Code);
+    write_lists(repo, unit, &mut files)?;
     let index = Index::new(repo, repo)?;
     index.put(&files)?;
     index.commit(commit, &format!("pdd: take the code of unit {} out, its statements change", unit.id))
@@ -358,7 +428,7 @@ mod tests {
     #[test]
     fn no_position_may_write_what_it_does_not_see() {
         use Part::*;
-        for part in [Spec, Proofs, Candidates, ModuleList, Code, Statement, Mutant, Parent, Other] {
+        for part in [Spec, Proofs, Candidates, ModuleList, Code, Statement, Mutant, Parent, StatementList, Other] {
             for position in Position::ALL {
                 assert!(!(hidden(position, part) && may_write(position, part)), "{position:?} {part:?}");
             }

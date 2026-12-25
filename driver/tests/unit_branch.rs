@@ -19,6 +19,7 @@ const FILES: &[&str] = &[
     "core/src/holders/mod.rs",
     "core/src/holders/spec.rs",
     "core/src/holders_old/decide.rs",
+    "core/src/statements.rs",
     "driver/src/old_holders.rs",
     "mutants/holders/wrong.rs",
     "mutants/ready/other.rs",
@@ -26,6 +27,7 @@ const FILES: &[&str] = &[
     "reports/how-the-statements-were-written.md",
     "requirements/file-holders.toml",
     "statements/holders/one_holder.rs",
+    "statements/ready/other_unit.rs",
 ];
 
 struct Repo(PathBuf);
@@ -47,6 +49,8 @@ impl Repo {
             write(&repo.0, path, &format!("{path}\n"));
         }
         write(&repo.0, ".gitignore", "target/\n");
+        write(&repo.0, "core/src/holders/mod.rs", &module_list(&["complete", "decide", "spec"]));
+        write(&repo.0, "core/src/statements.rs", &statement_list(&["holders/one_holder", "ready/other_unit"]));
         repo.git(&["add", "-A"]);
         repo.git(&["commit", "-qm", "x"]);
         repo
@@ -68,6 +72,19 @@ impl Repo {
     }
 }
 
+fn module_list(modules: &[&str]) -> String {
+    let list: String = modules.iter().map(|m| format!("pub mod {m};\n")).collect();
+    format!("use vstd::prelude::*;\n\n{list}\nverus! {{\n}} // verus!\n")
+}
+
+fn statement_list(statements: &[&str]) -> String {
+    let one = |s: &&str| {
+        let name = s.split_once('/').unwrap().1;
+        format!("#[path = \"../../statements/{s}.rs\"]\npub mod {name};\npub use {name}::*;\n\n")
+    };
+    format!("use vstd::prelude::*;\n\n{}verus! {{\n}} // verus!\n", statements.iter().map(one).collect::<String>())
+}
+
 fn write(dir: &Path, path: &str, text: &str) {
     fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
     fs::write(dir.join(path), text).unwrap();
@@ -81,7 +98,7 @@ fn unit() -> Unit {
         requirements = ["requirements/file-holders.toml"]
         directory = "core/src/holders"
         functions = ["holders"]
-        inputs = ["Cargo.toml", "core/", "mutants"]
+        inputs = ["Cargo.toml", "core/", "mutants", "statements"]
     "#;
     read_unit(Path::new("file-holders.toml"), text).unwrap()
 }
@@ -108,10 +125,11 @@ fn each_position_finds_only_the_files_that_it_may_read() {
     let never = ["driver/src/old_holders.rs", "reports/how-the-statements-were-written.md"];
     let (code, statement) = ("core/src/holders/decide.rs", "statements/holders/one_holder.rs");
     let mutants = ["mutants/holders/wrong.rs", "core/src/holders/candidates.toml"];
+    let proofs = "core/src/holders/complete.rs";
     for (position, hidden) in [
-        (SpecWriter, vec![code, statement, mutants[0], mutants[1]]),
-        (StatementWriter, vec![code, mutants[0], mutants[1]]),
-        (RedTeam, vec![code]),
+        (SpecWriter, vec![code, proofs, statement, mutants[0], mutants[1]]),
+        (StatementWriter, vec![code, proofs, mutants[0], mutants[1]]),
+        (RedTeam, vec![code, proofs]),
         (KillWriter, vec![code]),
         (Implementer, mutants.to_vec()),
         (Reviewer, mutants.to_vec()),
@@ -153,6 +171,7 @@ fn allowed_changes_become_a_commit_that_keeps_every_hidden_file() {
     let folder = session_folder(&repo.0, &unit, Implementer, &start).unwrap();
     write(folder.path(), "core/src/holders/decide.rs", "new\n");
     write(folder.path(), "core/src/holders/helper.rs", "helper\n");
+    write(folder.path(), "core/src/holders/mod.rs", "whatever the session wrote\n");
     write(folder.path(), "core/src/holders/target/x", "ignored by git\n");
     write(folder.path(), ".pdd/brief.json", "of the driver\n");
     let commit = take_changes(&repo.0, &unit, Implementer, &start, folder.path(), "code").unwrap();
@@ -161,11 +180,46 @@ fn allowed_changes_become_a_commit_that_keeps_every_hidden_file() {
     expected.insert("core/src/holders/helper.rs".into());
     assert_eq!(repo.files(&commit), expected);
     assert_eq!(repo.git(&["show", &format!("{commit}:core/src/holders/decide.rs")]), "new");
+    let list = repo.git(&["show", &format!("{commit}:core/src/holders/mod.rs")]);
+    assert_eq!(list + "\n", module_list(&["complete", "decide", "helper", "spec"]));
     assert_eq!(repo.git(&["status", "--porcelain"]), "", "the main checkout does not change");
 
     fs::remove_file(folder.path().join("core/src/holders/decide.rs")).unwrap();
     let commit = take_changes(&repo.0, &unit, Implementer, &start, folder.path(), "code").unwrap();
     assert!(!repo.files(&commit).contains("core/src/holders/decide.rs"));
+}
+
+/// The crate builds from the list, so a list that names a hidden or a deleted file stops every session.
+#[test]
+fn the_two_lists_always_name_the_files_that_are_there() {
+    let repo = Repo::new("list");
+    let (unit, start) = (unit(), repo.head());
+    let list = "core/src/statements.rs";
+    let folder = session_folder(&repo.0, &unit, SpecWriter, &start).unwrap();
+    assert_eq!(fs::read_to_string(folder.path().join(list)).unwrap(), statement_list(&["ready/other_unit"]));
+
+    let modules = fs::read_to_string(folder.path().join("core/src/holders/mod.rs")).unwrap();
+    assert_eq!(modules, module_list(&["spec"]));
+
+    let folder = session_folder(&repo.0, &unit, KillWriter, &start).unwrap();
+    fs::remove_file(folder.path().join("statements/holders/one_holder.rs")).unwrap();
+    write(folder.path(), "statements/holders/at_most_one.rs", "new\n");
+    write(folder.path(), list, "whatever the session wrote\n");
+    let commit = take_changes(&repo.0, &unit, KillWriter, &start, folder.path(), "x").unwrap();
+    let text = repo.git(&["show", &format!("{commit}:{list}")]);
+    assert_eq!(text + "\n", statement_list(&["holders/at_most_one", "ready/other_unit"]));
+}
+
+/// The driver and `scripts/check_statements.py --wire` must write the same list, or each would undo the other.
+#[test]
+fn the_list_of_this_repository_stays_as_the_script_wrote_it() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let text = std::fs::read_to_string(root.join("core/src/statements.rs")).unwrap();
+    let mut names: Vec<String> = Vec::new();
+    for line in text.lines().filter_map(|l| l.strip_prefix("#[path = \"../../statements/")) {
+        names.push(line.strip_suffix(".rs\"]").unwrap().into());
+    }
+    assert_eq!(text, statement_list(&names.iter().map(String::as_str).collect::<Vec<_>>()));
 }
 
 #[test]
@@ -256,24 +310,28 @@ fn the_branch_moves_only_from_the_known_commit_and_only_forward() {
 }
 
 #[test]
-fn taking_the_code_out_brings_back_the_module_list_and_keeps_the_rest() {
+fn taking_the_code_out_keeps_the_rest() {
     let repo = Repo::new("code-out");
     let unit = unit();
-    let old = "core/src/holders/decide.rs";
-    repo.git(&["rm", "-q", old]);
-    repo.git(&["commit", "-qm", "before the code"]);
-    let before = repo.head();
-    write(&repo.0, old, "code\n");
-    write(&repo.0, "core/src/holders/mod.rs", "with code\n");
-    write(&repo.0, "core/src/holders/spec.rs", "new spec\n");
-    write(&repo.0, "mutants/holders/later.rs", "a mutant of a later round\n");
+    write(&repo.0, "core/src/holders/helper.rs", "more code\n");
     repo.git(&["add", "-A"]);
     repo.git(&["commit", "-qm", "code"]);
-    let after = take_code_out(&repo.0, &unit, &repo.head(), &before).unwrap();
-    let show = |path: &str| repo.git(&["show", &format!("{after}:{path}")]);
-    assert!(!repo.files(&after).contains(old));
-    assert_eq!(show("core/src/holders/mod.rs"), "core/src/holders/mod.rs");
-    assert_eq!(show("core/src/holders/spec.rs"), "new spec");
-    assert!(repo.files(&after).contains("mutants/holders/later.rs"));
+    let after = take_code_out(&repo.0, &unit, &repo.head()).unwrap();
+    let mut expected: BTreeSet<String> = FILES.iter().map(|p| p.to_string()).collect();
+    expected.remove("core/src/holders/decide.rs");
+    assert_eq!(repo.files(&after), expected);
+    let list = repo.git(&["show", &format!("{after}:core/src/holders/mod.rs")]);
+    assert_eq!(list + "\n", module_list(&["complete", "spec"]));
     assert_eq!(repo.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_new_unit_gets_its_list_of_files_from_the_driver() {
+    let repo = Repo::new("new-unit");
+    let mut unit = unit();
+    unit.directory = "core/src/fresh".into();
+    let folder = session_folder(&repo.0, &unit, SpecWriter, &repo.head()).unwrap();
+    write(folder.path(), "core/src/fresh/spec.rs", "spec\n");
+    let commit = take_changes(&repo.0, &unit, SpecWriter, &repo.head(), folder.path(), "x").unwrap();
+    assert_eq!(repo.git(&["show", &format!("{commit}:core/src/fresh/mod.rs")]) + "\n", module_list(&["spec"]));
 }
