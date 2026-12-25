@@ -4,15 +4,16 @@
     python3 {base}/scripts/unit_gate.py spec|statements|attack|kill|code
 
 The driver starts this file from a clean checkout of the commit where the unit started, the directory {base}. The
-working directory is the candidate, a clone at the commit of the step, and PDD_UNIT holds the id of the unit. Or the
-working directory is a negative control, a directory below {base}/.pdd/controls/.
+working directory is the candidate, a clone at the commit of the step. PDD_UNIT holds the id of the unit, and
+PDD_STEP_BASE the commit that the step started from. Or the working directory is a negative control, a directory below
+{base}/.pdd/controls/. A session runs the same command on the script of its own folder, to check its work before it ends.
 
 What each step must show:
 
 - spec: for each function f of the unit file there is a `spec_f` and a golden case that calls it. The spec names every
   requirements file, defines no executable function, and verifies.
 - statements: each one has the right shape, there are at most ten, and they hold for the spec.
-- attack: there is a new mutant, and each new one is judged `killed` or `survivor`. So each one differs from the spec at its
+- attack: there is a new mutant since the step started (in a session's folder every mutant counts as new), and each new one is judged `killed` or `survivor`. So each one differs from the spec at its
   input. Survivors are allowed, and the gate prints them.
 - kill: every mutant, red team and mechanical, is killed or proved equal to the spec, and the statements still hold for the
   spec.
@@ -78,6 +79,15 @@ class Unit:
         return sorted((self.repo / "mutants" / self.name).glob("*.rs"))
 
 
+def write_lists(repo, directory):
+    """Write the two lists of the driver: the files of the unit, and the statements of every unit."""
+    if directory.is_dir():
+        names = sorted(p.stem for p in directory.glob("*.rs") if p.name != "mod.rs")
+        modules = "".join(f"pub mod {n};\n" for n in names)
+        (directory / "mod.rs").write_text(f"use vstd::prelude::*;\n\n{modules}\nverus! {{\n}} // verus!\n")
+    check_statements.wire(repo)
+
+
 @contextlib.contextmanager
 def alone(unit, keep):
     """A copy of the crate with the unit alone: only the files `keep` of its directory, and its statements if named."""
@@ -88,11 +98,10 @@ def alone(unit, keep):
         for path in directory.iterdir():
             if path.stem not in keep:
                 path.unlink() if path.is_file() else shutil.rmtree(path)
-        modules = "".join(f"pub mod {p.stem};\n" for p in sorted(directory.glob("*.rs")))
-        (directory / "mod.rs").write_text(f"use vstd::prelude::*;\n\n{modules}\nverus! {{\n}} // verus!\n")
+        (directory / "mod.rs").unlink(missing_ok=True)
         if "statements" not in keep:
             shutil.rmtree(work / "statements" / unit.name, ignore_errors=True)
-        check_statements.wire(work)
+        write_lists(work, directory)
         judge_mutant.keep_one_unit(work, unit.name)
         yield work
 
@@ -145,8 +154,12 @@ def judge_all(unit, paths):
 
 def attack(unit):
     def is_new(path):
-        old = BASE / path.relative_to(unit.repo)
-        return not old.exists() or old.read_bytes() != path.read_bytes()
+        name, commit = path.relative_to(unit.repo), os.environ.get("PDD_STEP_BASE")
+        if commit:
+            old = subprocess.run(["git", "cat-file", "blob", f"{commit}:{name}"], cwd=unit.repo, capture_output=True)
+            return old.returncode != 0 or old.stdout != path.read_bytes()
+        old = BASE / name
+        return BASE == unit.repo or not old.exists() or old.read_bytes() != path.read_bytes()
 
     new = [p for p in unit.mutants() if is_new(p)]
     if not new:
@@ -235,6 +248,9 @@ def main(args):
     # Decided by the place, as in local_gate.py: a candidate cannot pass for a control.
     if (BASE / ".pdd" / "controls") in here.parents:
         return control(args[0], here)
+    if here == BASE:
+        # A session tries its own work. The driver writes these lists after it, and ignores what the session does to them.
+        write_lists(here, Unit(here, os.environ["PDD_UNIT"]).directory)
     findings = run(args[0], here, os.environ["PDD_UNIT"])
     print("\n".join(findings) or "pass")
     if any("gate crashed:" in f for f in findings):
