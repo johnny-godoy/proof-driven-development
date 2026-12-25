@@ -2,19 +2,14 @@
 //
 //     node evidence/make_video.mjs /tmp/answer.json evidence/answer-during-a-run.mp4
 //
-// Beside it, it writes the picture to show first (.jpg), the captions (.vtt), and the same story as text (.txt) for
-// people who cannot see the video. Nothing is drawn that is not in the record: a caption belongs to an event, and the
-// script stops when that event is missing or when the record does not show what the caption says. Needs ffmpeg, a
-// browser (CHROME), and the packages of scripts/page_check.
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { readFile, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+// video.mjs also writes a picture, the captions and the story as text. Nothing is drawn that is not in the record: a
+// caption belongs to an event, and the script stops when that event is missing or when the record does not show what the
+// caption says.
+import { readFile } from 'node:fs/promises';
+import { must, video } from './video.mjs';
 
-const { chromium } = createRequire(new URL('../scripts/page_check/', import.meta.url))('playwright-core');
 const [source, target] = process.argv.slice(2);
 const D = JSON.parse(await readFile(source, 'utf8'));
-const must = (ok, what) => { if (!ok) { console.error('The record does not show this: ' + what); process.exit(1); } };
 
 const A = 'price-text', B = 'search-page';
 const state = (op, at) => D.states.filter(s => s.operation === op && s.at <= at).at(-1)?.state;
@@ -81,30 +76,4 @@ function draw([D, captions, t, end]) {
   $('cap').textContent = captions.filter(c => c[0] <= t).at(-1)[1];
 }
 
-const FPS = 10, LANES = 4, count = Math.ceil(length * FPS), frames = new Array(count);
-const browser = await chromium.launch({ executablePath: process.env.CHROME || '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
-await Promise.all(Array.from({ length: LANES }, async (_, lane) => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.5 });
-  await page.setContent(page_);
-  for (let i = lane; i < count; i += LANES) {
-    await page.evaluate(draw, [D, captions, i / FPS, end]);
-    frames[i] = await page.screenshot({ type: 'png' });
-  }
-}));
-const cover = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-await cover.setContent(page_);
-await cover.evaluate(draw, [D, captions, captions[1][0] + 1, end]);
-await cover.screenshot({ path: target.replace(/\.mp4$/, '.jpg'), type: 'jpeg', quality: 80 });
-await browser.close();
-const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'png', '-i', '-',
-  '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', '-movflags', '+faststart', target], { stdio: ['pipe', 'inherit', 'inherit'] });
-for (const f of frames) if (!ff.stdin.write(f)) await once(ff.stdin, 'drain');
-ff.stdin.end();
-const [code] = await once(ff, 'close');
-must(code === 0, 'ffmpeg made the video');
-
-const stamp = s => `00:00:${s.toFixed(3).padStart(6, '0')}`;
-const base = target.replace(/\.mp4$/, '');
-await writeFile(base + '.vtt', 'WEBVTT\n\n' + captions.map(([at, text], i) => `${stamp(at)} --> ${stamp(captions[i + 1]?.[0] ?? length)}\n${text}\n`).join('\n'));
-await writeFile(base + '.txt', captions.map(([at, text]) => `${at.toFixed(0)} s: ${text}`).join('\n') + '\n');
-console.log(`wrote ${target}: ${length.toFixed(0)} seconds, ${captions.length} captions`);
+await video({ page: page_, draw, record: D, captions, end, length, cover: captions[1][0] + 1, target });
