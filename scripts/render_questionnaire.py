@@ -14,6 +14,19 @@ A question can also hold these fields:
     must_choose = true   the recommended answer is shown, but not preselected
     after = ["id"]       the questions that must be settled before this one
 
+A question with a title shows its answers as pictures, or says why not. Give one of these:
+
+    path.default = ["The review finds a gap", "You: decide"]   what happens after an answer, as boxes with arrows.
+    path.1 = ["The review finds a gap", "The agent repairs it"]   "1" is the first alternative. "You: " marks what
+                                   the owner does. Each step has at most 60 characters.
+    image = {file = "x.png", alt = "..", caption = ".."}
+    video = {file = "x.mp4", poster = "x.jpg", captions = "x.vtt", text = "..", caption = ".."}
+                                   `text` tells the whole video in words; the poster shows before it plays
+    no_picture = "why"             printed by this script, not on the page
+
+A file name is relative to the TOML file, and the page holds the file itself. The page must work with a keyboard, a screen
+reader, a narrow screen and both themes: scripts/page_check/check.mjs tests that in a browser.
+
 One round of an interview (proposal 0013, "The interview") sets these fields too:
 
     round = 2                          makes the file a round of an interview
@@ -29,8 +42,10 @@ most seven questions, and none that depends on a question that is not settled.
 The script refuses a file that breaks one of these rules.
 """
 
+import base64
 import html
 import json
+import mimetypes
 import re
 import sys
 import tomllib
@@ -42,16 +57,19 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
-<meta name="claude:search" content="An interactive questionnaire for a software project's owner. Each question shows a recommended default, alternative answers and a box for a custom answer. The page builds the full answer text as you choose, with a button to copy it. It looks like a form of question cards under a sky-blue header band.">
+<meta name="claude:search" content="An interactive questionnaire for a software project's owner. Each question shows a recommended default, alternative answers and a box for a custom answer. The page builds the full answer text as you choose, with a button to copy it. Small flow pictures show what happens after each answer. It looks like a form of question cards under a sky-blue header band.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8eef6);--sky:light-dark(#4fb3e8,#123a5c);--soft:light-dark(#eef6fb,#11233a);--line:light-dark(#cfe0ea,#24405e);--accent:#ff7a1a;--muted:light-dark(#4a5d73,#a9b8c9)}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8eef6);--sky:light-dark(#4fb3e8,#123a5c);--soft:light-dark(#eef6fb,#11233a);--line:light-dark(#cfe0ea,#24405e);--accent:#ff7a1a;--mark:light-dark(#a84300,#ff9d57);--edge:light-dark(#66798c,#8397ac);--you:light-dark(#fff0e4,#3a2413);--muted:light-dark(#4a5d73,#a9b8c9)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
+html{scroll-padding-top:80px}
+.skip{position:absolute;left:-999px;top:8px;z-index:9;background:var(--bg);color:var(--ink);padding:12px 16px;border:2px solid var(--mark);border-radius:8px}
+.skip:focus{left:16px}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2{font-family:Outfit,Inter,system-ui,sans-serif;font-weight:600;line-height:1.05;margin:0}
+h1,h2,h3{font-family:Outfit,Inter,system-ui,sans-serif;font-weight:600;line-height:1.05;margin:0}
 h1{font-size:clamp(32px,5vw,48px)}
 h2{font-size:clamp(22px,3vw,28px);margin-block:28px 12px}
 .band{padding:clamp(24px,4vw,48px) max(5vw,16px)}
@@ -60,10 +78,9 @@ header.band{background:var(--sky);color:#0b1726}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) header.band{color:#e8eef6}}
 .wrap{max-width:1240px;margin:0 auto}
 .sub{font-size:18px;margin:8px 0 0}
-.meta{font-size:14px;margin:12px 0 0;opacity:.85}
+.meta{font-size:14px;margin:12px 0 0}
 .figs{display:flex;flex-wrap:wrap;gap:24px;margin-top:20px}
 .fig b{display:block;font:600 36px/1 Outfit,Inter,sans-serif}
-.fig.changed b{color:var(--accent)}
 nav.scroll{display:flex;gap:8px;padding:12px max(5vw,16px);border-bottom:1px solid var(--line);overflow-x:auto;background:var(--bg)}
 @media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
 nav a{flex:none;color:var(--ink);text-decoration:none;padding:8px 12px;border:1px solid var(--line);border-radius:999px;font-size:14px}
@@ -72,19 +89,31 @@ main{display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
 .intro{max-width:70ch}
 .note{color:var(--muted);max-width:70ch;margin:0 0 12px}
 article{border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px;background:var(--bg)}
-article.changed{border-color:var(--accent);box-shadow:inset 4px 0 0 var(--accent)}
+article.changed{border-color:var(--mark);box-shadow:inset 4px 0 0 var(--mark)}
+.state{font-size:14px;font-weight:600;color:var(--mark)}
+.state:empty{display:none}
 .qhead{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
-.qid{font:600 18px Outfit,Inter,sans-serif}
+.qid{font-size:18px}
 .rows{font-size:13px;color:var(--muted)}
 .q{margin:6px 0 10px;font-weight:600}
 .ex{margin:0 0 10px;padding:8px 12px;border-left:3px solid var(--line);color:var(--muted);max-width:70ch}
+.choice{border:1px solid var(--line);border-radius:10px;margin-top:8px}
+.choice:has(input:checked){border:2px solid var(--mark)}
+.path{list-style:none;display:flex;flex-wrap:wrap;gap:8px 26px;margin:0;padding:2px 12px 12px 14px;font-size:14px;line-height:1.35}
+.path li{position:relative;display:flex;align-items:center;max-width:205px;padding:8px 12px;border:1px solid var(--edge);border-radius:8px;background:var(--soft)}
+.path li:not(:last-child)::after{content:"";position:absolute;right:-22px;top:50%;width:18px;height:10px;transform:translateY(-50%);background:var(--edge);clip-path:polygon(0 40%,60% 40%,60% 0,100% 50%,60% 100%,60% 60%,0 60%)}
+.path li.you{background:var(--you);border:2px solid var(--mark);border-radius:20px;font-weight:600}
+figure{margin:0 0 12px}figure img,figure video{display:block;max-width:100%;height:auto;border:1px solid var(--edge);border-radius:8px}figcaption{font-size:14px;color:var(--muted);margin-top:6px;max-width:70ch}
+@media(max-width:600px){.path{flex-direction:column;gap:22px;padding-left:12px}.path li{max-width:none}.path li:not(:last-child)::after{right:auto;left:18px;top:auto;bottom:-17px;transform:rotate(90deg)}}
+@media(forced-colors:active){.path li:not(:last-child)::after{background:CanvasText;forced-color-adjust:none}}
 label.opt{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:8px;cursor:pointer;min-height:44px}
 label.opt:hover{background:var(--soft)}
 label.opt input{margin-top:4px;width:20px;height:20px;flex:none;accent-color:var(--accent)}
 label.opt>span{flex:1}
 .tag{font-size:13px;color:var(--muted);display:block}
-textarea{width:100%;font:16px/1.4 Inter,system-ui,sans-serif;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
-textarea.own{margin-top:6px;min-height:72px}
+textarea{width:100%;font:16px/1.4 Inter,system-ui,sans-serif;padding:10px;border:1px solid var(--edge);border-radius:8px;background:var(--bg);color:var(--ink)}
+textarea.own{display:block;width:calc(100% - 24px);margin:0 12px 12px;min-height:72px}
+::placeholder{color:var(--muted);opacity:1}
 aside{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--soft)}
 aside h2{margin-top:0}
 .box{border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
@@ -94,25 +123,27 @@ aside h2{margin-top:0}
 article.missing-answer{border-style:dashed;border-width:2px}
 #out{min-height:280px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
-button{font:600 16px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button{font:600 16px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--edge);background:var(--bg);color:var(--ink);cursor:pointer}
 button.primary{background:var(--accent);border-color:var(--accent);color:#1a0d00}
-:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+:focus-visible,video:focus,video:focus-within{outline:3px solid var(--mark);outline-offset:2px}
 #status{font-size:14px;color:var(--muted);min-height:1.5em}
 </style>
 </head>
 <body>
+<a class="skip" href="#qs">Go to the questions</a>
+<noscript><p class="band">This page needs JavaScript to show its questions.</p></noscript>
 <header class="band"><div class="wrap">
 <h1 id="title"></h1>
 <p class="sub" id="subtitle"></p>
 <p class="meta" id="meta"></p>
 <div class="figs"><div class="fig"><b id="nq">0</b>questions</div><div class="fig changed"><b id="nc">0</b>changed from default</div><div class="fig" id="needed"><b id="nm">0</b>still need your answer</div></div>
 </div></header>
-<nav class="scroll" id="nav"></nav>
+<nav class="scroll" id="nav" aria-label="Parts of this page"></nav>
 <div class="band"><div class="wrap">
 <main>
-<div><p class="intro" id="intro"></p><div id="known"></div><div id="qs"></div></div>
-<aside id="answer">
-<h2>Your answer</h2>
+<div><p class="intro" id="intro"></p><div id="known"></div><div id="qs" tabindex="-1"></div></div>
+<aside id="answer" aria-labelledby="answer-title">
+<h2 id="answer-title">Your answer</h2>
 <p class="note">Copy this block and paste it into the chat. It lists every question with the answer that applies.</p>
 <div class="btns"><button class="primary" id="copy" type="button">Copy answer</button><button id="reset" type="button">Reset all to defaults</button></div>
 <p id="status" role="status"></p>
@@ -175,27 +206,55 @@ for (const s of D.section) {
   for (const q of D.question.filter(x => x.section === s.id)) {
     const art = el('article'); art.id = 'card-' + q.id;
     const head = el('div', 'qhead');
-    head.append(el('span', 'qid', q.title || q.id));
+    const name = el('h3', 'qid', q.title || q.id); name.id = 'name-' + q.id;
+    const st = el('span', 'state'); st.id = 'state-' + q.id;
+    head.append(name, st);
     if (q.rows.length) head.append(el('span', 'rows', 'Rows ' + q.rows.join(', ')));
-    art.append(head, el('p', 'q', q.question));
-    if (q.example) art.append(el('p', 'ex', 'Example: ' + q.example));
+    const ask = el('p', 'q', q.question); ask.id = 'ask-' + q.id;
+    art.append(head, ask);
+    if (q.example) { const e = el('p', 'ex', 'Example: ' + q.example); e.id = 'ex-' + q.id; art.append(e); }
+    if (q.image) {
+      const f = el('figure'), im = el('img'); im.src = q.image.src; im.alt = q.image.alt;
+      f.append(im, el('figcaption', null, q.image.caption)); art.append(f);
+    }
+    if (q.video) {
+      const f = el('figure'), v = el('video'), t = el('track'), d = el('details');
+      v.controls = true; v.preload = 'metadata'; v.src = q.video.src; v.poster = q.video.first; v.setAttribute('aria-label', q.video.caption);
+      t.kind = 'captions'; t.srclang = 'en'; t.label = 'English'; t.default = true; t.src = q.video.track; v.append(t);
+      d.append(el('summary', null, 'Read the video as text'), el('p', null, q.video.text));
+      f.append(v, el('figcaption', null, q.video.caption), d); art.append(f);
+    }
+    const group = el('div'); group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-labelledby', name.id + ' ' + ask.id);
+    if (q.example) group.setAttribute('aria-describedby', 'ex-' + q.id);
     const opts = q.kind === 'open' ? [] : [['default', q.title ? 'Recommended' : 'Default', q.default]].concat(q.alternatives.map((t, i) => ['alt' + i, q.title ? 'Other answer' : 'Alternative', t]));
     opts.push(['own', q.kind === 'open' ? 'Your answer' : 'Your own answer', '']);
     if (D.round) opts.push(['unknown', 'I do not know', 'Look it up, or show me something to try.']);
     for (const [val, tag, text] of opts) {
+      const choice = el('div', 'choice');
       const lab = el('label', 'opt');
       const inp = el('input'); inp.type = 'radio'; inp.name = 'r-' + q.id; inp.value = val; inp.id = 'r-' + q.id + '-' + val;
       inp.checked = choiceOf(q).pick === val;
       const body = el('span'); body.append(el('span', 'tag', tag));
       if (text) body.append(el('span', null, text));
+      inp.addEventListener('change', () => { state[q.id] = { pick: val, own: (choiceOf(q).own || '') }; update(); });
+      lab.append(inp, body); choice.append(lab);
+      const steps = q.path && q.path[val === 'default' ? val : val.startsWith('alt') ? String(+val.slice(3) + 1) : ''];
+      if (steps) {
+        const ol = el('ol', 'path'); ol.id = 'path-' + q.id + '-' + val; ol.setAttribute('role', 'list');
+        ol.setAttribute('aria-label', 'What happens then');
+        for (const step of steps) ol.append(el('li', step.startsWith('You: ') ? 'you' : null, step));
+        inp.setAttribute('aria-describedby', ol.id); choice.append(ol);
+      }
       if (val === 'own') {
         const ta = el('textarea', 'own'); ta.id = 'own-' + q.id; ta.placeholder = 'Write your answer'; ta.value = choiceOf(q).own || '';
+        ta.setAttribute('aria-label', 'Your own answer: ' + (q.title || q.id));
         ta.addEventListener('input', () => { state[q.id] = { pick: 'own', own: ta.value }; inp.checked = true; update(); });
-        body.append(ta);
+        choice.append(ta);
       }
-      inp.addEventListener('change', () => { state[q.id] = { pick: val, own: (choiceOf(q).own || '') }; update(); });
-      lab.append(inp, body); art.append(lab);
+      group.append(choice);
     }
+    art.append(group);
     qs.append(art);
   }
 }
@@ -205,7 +264,10 @@ function update() {
   save();
   const ch = D.question.filter(changed);
   document.getElementById('nc').textContent = ch.length;
-  for (const q of D.question) document.getElementById('card-' + q.id).classList.toggle('changed', changed(q));
+  for (const q of D.question) {
+    document.getElementById('card-' + q.id).classList.toggle('changed', changed(q));
+    document.getElementById('state-' + q.id).textContent = missing(q) ? 'Needs your answer' : changed(q) ? 'Changed by you' : '';
+  }
   const none = D.question.filter(missing);
   document.getElementById('nm').textContent = none.length;
   document.getElementById('needed').hidden = !D.question.some(mustAnswer);
@@ -248,7 +310,57 @@ update();
 
 
 MOST_QUESTIONS = 7
+LONGEST_STEP = 60
+# The records up to this number are older than the rule that a question shows its answers. Nobody edits a record.
+LAST_WITHOUT_PICTURES = 13
 ID = re.compile(r"\b(?:Q\d+|s\d\d|g\d\d|[CR]-?\d{2,})\b")
+
+
+def picture_problems(q):
+    """What is wrong with the pictures of one question, or None when it has none."""
+    found, name = [], q["id"]
+    path = q.get("path", {})
+    if path:
+        answers = {"default": q.get("default")} | {str(i + 1): a for i, a in enumerate(q["alternatives"])}
+        for key in path.keys() - answers.keys():
+            found.append(f"{name}: path.{key} is no answer of this question")
+        for key in answers.keys() - path.keys():
+            found.append(f"{name}: path.{key} is missing: show every answer, so the owner can compare them")
+        for step in (s for steps in path.values() for s in steps):
+            if len(step) > LONGEST_STEP:
+                found.append(f"{name}: a step has more than {LONGEST_STEP} characters: {step}")
+        if len({tuple(steps) for steps in path.values()}) < len(path):
+            found.append(f"{name}: two answers have the same path, so the picture shows no difference")
+    for kind, fields in (("image", ("file", "alt", "caption")), ("video", ("file", "poster", "captions", "text", "caption"))):
+        if kind in q:
+            found += [f"{name}: the {kind} needs `{f}`, for people who cannot see or hear it" for f in fields if not q[kind].get(f)]
+    if not any(k in q for k in ("path", "image", "video", "no_picture")):
+        found.append(f"{name}: show the answers with a path, an image or a video, or say why not in no_picture")
+    if "no_picture" in q and not q["no_picture"]:
+        found.append(f"{name}: no_picture needs the reason")
+    return found
+
+
+def needs_pictures(data):
+    return not (data["id"].isdigit() and int(data["id"]) <= LAST_WITHOUT_PICTURES)
+
+
+def data_uri(path):
+    kind = "text/vtt" if path.suffix == ".vtt" else mimetypes.guess_type(path)[0]
+    return f"data:{kind};base64,{base64.b64encode(path.read_bytes()).decode()}"
+
+
+def embed(data, folder):
+    """Put the pictures and videos into the page, so that it stays one file."""
+    for q in data["question"]:
+        if "image" in q:
+            q["image"]["src"] = data_uri(folder / q["image"]["file"])
+        if "video" in q:
+            q["video"] |= {
+                "src": data_uri(folder / q["video"]["file"]),
+                "first": data_uri(folder / q["video"]["poster"]),
+                "track": data_uri(folder / q["video"]["captions"]),
+            }
 
 
 def problems(data):
@@ -283,7 +395,9 @@ def problems(data):
             found.append(f"{name}: a question that is not open needs a recommended answer")
             continue
         if "title" in q or "round" in data:
-            # The house style (CLAUDE.md): a plain title, an example, and "Yes" as the recommended answer.
+            if needs_pictures(data):
+                found += picture_problems(q)
+            # The house style (CLAUDE.md): a plain title, an example, a picture, and "Yes" as the recommended answer.
             if not q.get("title"):
                 found.append(f"{name}: a question of an interview needs a title")
             if not q.get("example"):
@@ -301,6 +415,10 @@ def main():
     data = tomllib.loads(src.read_text())
     if found := problems(data):
         sys.exit("\n".join(found))
+    embed(data, src.parent)
+    for q in data["question"]:
+        if "no_picture" in q:
+            print(f"no picture for {q['id']}: {q['no_picture']}")
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     page = TEMPLATE.replace("__TITLE__", html.escape(data["title"])).replace("__DATA__", payload)
     out = src.with_suffix(".html")
