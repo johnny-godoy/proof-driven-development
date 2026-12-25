@@ -7,7 +7,7 @@
 | Author | Agent (Claude Code session, 2026-12-25), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e`, sections "The loop", "Roles and isolation" and "Running it on Claude Code" |
 | Requires | Proposals 0012 and 0013 (both accepted) |
-| Questionnaire | `questionnaires/0012-full-loop.toml`, answered in `decisions/0011-full-loop.md`. One question is open |
+| Questionnaire | `questionnaires/0012-full-loop.toml`, answered in `decisions/0011-full-loop.md` and `decisions/0012-code-may-start-before-approval.md` |
 | Touches the trust root | Yes: `.pdd/schemas/`, `.pdd/gates/` and `.pdd/controls/`. Not stage 0, not the workflows, not `docs/method.md` |
 
 ## Abstract
@@ -23,7 +23,7 @@ statements, and for the merge of the code.
 | When | You | Meanwhile |
 | --- | --- | --- |
 | Before the unit | Answer the interview, and confirm the list of requirements | Other units run |
-| After the attack | Approve or reject each statement, on one page. Then merge the spec and the statements | Other units run. Whether the code of this unit may start already is the open question |
+| After the attack | Approve or reject each statement, on one page. Then merge the spec and the statements | The code and the proofs of this unit are already being written, and other units run |
 | At the end | Read one report and merge the code | Other units run |
 
 A question in between stops only the unit that asked it, as you decided for proposal 0013.
@@ -40,7 +40,7 @@ driver makes the steps from it, by a fixed rule. No agent writes the plan of a u
 | 3. Statements | Statement writer | Any code | Each one is proved for the spec, has the right form, and there are at most ten |
 | 4. Attack | Red team, and the mechanical mutants | How the statements were written | Each mutant has an input where it differs from the spec. Survivors are allowed: they are the result |
 | 5. Kill | Kill writer | How the mutants were written | Every mutant so far is killed or proved equal to the spec, and the statements still hold for the spec |
-| 6. Statement review | Reviewer, then you | Notes of the writers | Every finding is decided, you approved each statement, and you merged them. The driver marks them `frozen` |
+| 6. Statement review | Reviewer, then you | Notes of the writers | Every finding is decided. Then the driver marks the statements `provisional`, and step 7 can start. When you approved and merged them, it marks them `frozen` |
 | 7. Code | Implementer | The mutants | The code is proved, no statement changed, and each mutant of the code is rejected or explained |
 | 8. Code review | Reviewer | Mutants, notes of the implementer | Every finding is decided |
 | 9. Finish | The driver, then you | | All gates pass on the whole branch, and the approved statements are in your branch. Then you merge the code |
@@ -181,8 +181,7 @@ The statements of the new proved unit come to you for approval before they freez
 
 ## Open Issues
 
-1. **May the code start before you approved the statements?** The owner left this question open. Until it has an answer,
-   the work that depends on it waits: the statement about it in the proved unit, and that step of the driver.
+1. Closed: the code may start before you approved the statements (`decisions/0012-code-may-start-before-approval.md`).
 2. One unit may cost a lot: about nine sessions without a retry, and two more for each new attack round. The first real
    unit measures it.
 3. `docs/method.md` does not mention the interview, and it lets a task go on with a default answer where proposal
@@ -194,3 +193,4 @@ The statements of the new proved unit come to you for approval before they freez
 - 2026-12-25: Accepted by the owner on the questionnaire page ("Yes. Accept it, with my answers above."), with the
   changes to the protected files. One answer differs from the draft: the owner merges the spec and the statements first,
   and the code later. The text above now says so. One question has no answer yet (open issue 1).
+- 2026-12-25: The owner answered the open question in chat: "the code may start before statement approval".
