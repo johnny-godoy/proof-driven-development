@@ -321,8 +321,10 @@ fn what_the_project_has_already_is_named_when_it_does_not_fit() {
     write(&dir, ".gitignore", "plan/\n");
     let done = prepare(&dir, &wanted()).unwrap();
     assert!(done.warnings[0].contains(".gitignore:1:plan/."), "{done:?}");
-    write(&dir, ".gitignore", "plan/*\n");
-    assert!(prepare(&dir, &wanted()).unwrap().warnings.is_empty());
+    for fits in ["plan/*\n", "plan/*\n!plan/operations/\n!plan/operations/*\n"] {
+        write(&dir, ".gitignore", fits);
+        assert!(prepare(&dir, &wanted()).unwrap().warnings.is_empty(), "{fits}");
+    }
 
     // The gate is there, but `pdd.toml` does not fit: the next step is to read the problems.
     let dir = project("bad-config");
