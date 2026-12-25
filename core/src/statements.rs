@@ -224,5 +224,45 @@ pub use verify_rejects_a_first_entry_that_does_not_name_the_start_value::*;
 pub mod verify_rejects_an_entry_that_does_not_name_the_hash_before_it;
 pub use verify_rejects_an_entry_that_does_not_name_the_hash_before_it::*;
 
+#[path = "../../statements/unit_loop/approval_counts_only_after_the_statement_review_and_for_the_same_text.rs"]
+pub mod approval_counts_only_after_the_statement_review_and_for_the_same_text;
+pub use approval_counts_only_after_the_statement_review_and_for_the_same_text::*;
+
+#[path = "../../statements/unit_loop/attack_round_leads_to_the_review_only_without_a_survivor.rs"]
+pub mod attack_round_leads_to_the_review_only_without_a_survivor;
+pub use attack_round_leads_to_the_review_only_without_a_survivor::*;
+
+#[path = "../../statements/unit_loop/change_by_the_owner_takes_back_the_approval_and_restarts_the_rounds.rs"]
+pub mod change_by_the_owner_takes_back_the_approval_and_restarts_the_rounds;
+pub use change_by_the_owner_takes_back_the_approval_and_restarts_the_rounds::*;
+
+#[path = "../../statements/unit_loop/code_and_its_review_go_on_while_the_approval_is_open.rs"]
+pub mod code_and_its_review_go_on_while_the_approval_is_open;
+pub use code_and_its_review_go_on_while_the_approval_is_open::*;
+
+#[path = "../../statements/unit_loop/last_check_of_the_branch_waits_for_the_approval.rs"]
+pub mod last_check_of_the_branch_waits_for_the_approval;
+pub use last_check_of_the_branch_waits_for_the_approval::*;
+
+#[path = "../../statements/unit_loop/new_statements_go_to_the_attack_without_an_approval.rs"]
+pub mod new_statements_go_to_the_attack_without_an_approval;
+pub use new_statements_go_to_the_attack_without_an_approval::*;
+
+#[path = "../../statements/unit_loop/new_unit_starts_at_the_spec_with_all_rounds_and_no_approval.rs"]
+pub mod new_unit_starts_at_the_spec_with_all_rounds_and_no_approval;
+pub use new_unit_starts_at_the_spec_with_all_rounds_and_no_approval::*;
+
+#[path = "../../statements/unit_loop/passed_step_leads_only_to_the_step_after_it.rs"]
+pub mod passed_step_leads_only_to_the_step_after_it;
+pub use passed_step_leads_only_to_the_step_after_it::*;
+
+#[path = "../../statements/unit_loop/redo_of_the_code_and_more_rounds_keep_the_statements.rs"]
+pub mod redo_of_the_code_and_more_rounds_keep_the_statements;
+pub use redo_of_the_code_and_more_rounds_keep_the_statements::*;
+
+#[path = "../../statements/unit_loop/work_before_the_code_follows_the_stage_and_asks_only_without_rounds.rs"]
+pub mod work_before_the_code_follows_the_stage_and_asks_only_without_rounds;
+pub use work_before_the_code_follows_the_stage_and_asks_only_without_rounds::*;
+
 verus! {
 } // verus!
