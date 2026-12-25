@@ -80,6 +80,7 @@ kind = "open"
 title = "The goal"
 question = "What is it for?"
 example = "Sell more."
+no_picture = "It has no answers to compare."
 [[question]]
 id = "refund"
 section = "s"
@@ -89,6 +90,9 @@ title = "Refunds"
 question = "Is a refund full?"
 example = "You pay 10 and get 10 back."
 default = "Yes. Full."
+alternatives = ["No. Half."]
+path.default = ["You: send it back", "You get 10 back"]
+path.1 = ["You: send it back", "You get 5 back"]
 """
 
 
@@ -111,6 +115,16 @@ def questionnaire_cases():
     yield case("reject question without an example", "also needs an example", lambda d, goal, refund: goal.pop("example"))
     yield case("reject untitled question in an interview", "needs a title", lambda d, goal, refund: goal.pop("title"))
     yield case("reject unknown kind", "the kind is", lambda d, goal, refund: goal.update(kind="opne"))
+    yield case("reject question that shows nothing", "show the answers with", lambda d, goal, refund: refund.pop("path"))
+    yield case("accept record that is older than the pictures", None, lambda d, goal, refund: (d.update(id="0013"), refund.pop("path")))
+    yield case("reject record that is newer without a picture", "show the answers with", lambda d, goal, refund: (d.update(id="0014"), refund.pop("path")))
+    yield case("reject path that leaves out an answer", "path.1 is missing", lambda d, goal, refund: refund["path"].pop("1"))
+    yield case("reject path of an answer that does not exist", "path.2 is no answer", lambda d, goal, refund: refund["path"].update({"2": ["x"]}))
+    yield case("reject two answers with the same path", "the same path", lambda d, goal, refund: refund["path"].update({"1": refund["path"]["default"]}))
+    yield case("reject long step", "more than 60", lambda d, goal, refund: refund["path"].update({"1": ["x" * 61]}))
+    yield case("reject empty reason for no picture", "needs the reason", lambda d, goal, refund: goal.update(no_picture=""))
+    yield case("reject image without words for it", "needs `alt`", lambda d, goal, refund: refund.update(image={"file": "x.png", "caption": "x"}))
+    yield case("reject video without captions", "needs `captions`", lambda d, goal, refund: refund.update(video={"file": "x.mp4", "text": "x", "caption": "x"}))
     yield case("reject eight questions in a round", "at most 7", lambda d, goal, refund: d["question"].extend(dict(goal, id=f"q-{n}") for n in "abcdef"))
     yield case("accept many questions outside an interview", None, lambda d, goal, refund: (d.pop("round"), d["question"].extend(dict(goal, id=f"q-{n}") for n in "abcdef")))
 

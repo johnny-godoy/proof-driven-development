@@ -14,3 +14,6 @@ target/
 # Runtime files of the driver; only the operation files are committed (proposal 0010, open issue 2)
 plan/*
 !plan/operations/
+node_modules/
+# scripts/render_questionnaire.py scripts/page_check/control.toml
+scripts/page_check/control.html

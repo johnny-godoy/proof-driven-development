@@ -37,6 +37,19 @@
         }
       }
     },
+    "loop": {
+      "description": "The loop of a unit (proposal 0014, 'The steps of a unit').",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attack_rounds": {
+          "description": "After this many attack rounds with a survivor in the last one, the driver asks you. Default: 5.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      }
+    },
     "plugin": {
       "description": "Where the agent files come from (proposal 0012, part 1). Without this table, the driver takes the installed plugin.",
       "type": "object",

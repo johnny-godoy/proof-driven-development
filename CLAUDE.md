@@ -74,6 +74,16 @@ gate must reject. Until the first release exists, stage 0 alone is the gate.
   recommended answer, because a fixed default reads fastest. Name things by what they are ("the rule that a failed
   gate retries or blocks"), never by an id ("s07", "Q3 of decision 0003", "g92"). Give a concrete example of the case
   that the question decides.
+- Show the answers of each question, because a difference that is drawn is seen at once: a path of steps for each answer,
+  or an image or a video when something looks or moves differently. The script refuses a question that shows nothing and
+  gives no reason (`no_picture`). Read a path as a check of your own question: two answers with the same path are one.
+- Make each page work for everyone: with a keyboard, a screen reader, a narrow screen, and in both themes. Run
+  `node scripts/page_check/check.mjs PAGE.html` before you send a page, because half of these faults are invisible to
+  you.
+- Show that a feature works, do not only say it (`docs/method.md`, "Reports for the auditor"). A change that a person can
+  see or use comes with a recording of the real program, with a caption for each step, or a live page. Behavior without a
+  screen comes with a page that the compiled code feeds. Give the link in the pull request and in the chat. A caption
+  states only what the record shows, and the script that makes it must fail when the record does not show it.
 - Name files, functions and statements by what they do or check, so a text search for the behavior finds them:
   `failed_gate_retries_or_blocks.rs`, not `s07.rs`. Numbers are fine only as an ordering prefix of a record that is
   never renamed, such as `decisions/0003-state-machine.md`.

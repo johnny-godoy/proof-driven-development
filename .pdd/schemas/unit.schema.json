@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "unit.schema.json",
+  "title": "A unit file, plan/units/<id>.toml",
+  "description": "What one unit is (proposal 0014, 'The steps of a unit'). The driver makes the steps of the unit from it, by a fixed rule, and reads it from a commit, never from the working tree.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "purpose", "requirements", "directory", "functions"],
+  "properties": {
+    "id": { "description": "The file name without .toml.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "purpose": { "description": "What the unit decides or computes, in plain words.", "type": "string", "pattern": "[^\\s]" },
+    "requirements": {
+      "description": "The files that the spec is written from: requirements/<id>.toml from an interview, or a source such as a standard or an accepted proposal.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "directory": {
+      "description": "The directory of the spec, the proofs and the code. Its last part names the unit in statements/ and mutants/. Example: core/src/file_holders.",
+      "type": "string",
+      "pattern": "^([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[a-z][a-z0-9_]*$"
+    },
+    "functions": {
+      "description": "The functions to write, as the rest of the program will call them. The spec of f is spec_f.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+    },
+    "inputs": {
+      "description": "Other repository paths that every position of the unit may read, for example the types of another unit.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "after": {
+      "description": "The units that must be finished and merged before this one starts.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+    }
+  }
+}

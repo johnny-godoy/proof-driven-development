@@ -1,0 +1,5 @@
+id = "file-holders"
+purpose = "Which task holds which file, and since when."
+requirements = ["requirements/file-holders.toml"]
+directory = "core/src/file_holders"
+functions = ["holders::may_hold"]

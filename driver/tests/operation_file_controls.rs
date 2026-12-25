@@ -1,6 +1,6 @@
-//! Every control in `.pdd/controls/operation/`, and this repository's own configuration (proposal 0010, parts 1 and 3).
+//! Every control in `.pdd/controls/operation/` and `.pdd/controls/unit/`, and this repository's own configuration (proposal 0010, parts 1 and 3).
 
-use pdd_driver::config::{load, read_operation};
+use pdd_driver::config::{load, read_operation, read_unit, Problem};
 use pdd_driver::gates::{control_results, result_name, Record};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,14 +12,23 @@ fn root() -> PathBuf {
 
 #[test]
 fn every_operation_file_control_behaves_as_expected() {
+    every_control_behaves_as_expected("operation", "op-7.toml", |path, text| read_operation(path, text).map(drop));
+}
+
+#[test]
+fn every_unit_file_control_behaves_as_expected() {
+    every_control_behaves_as_expected("unit", "file-holders.toml", |path, text| read_unit(path, text).map(drop));
+}
+
+fn every_control_behaves_as_expected(kind: &str, file: &str, read: impl Fn(&Path, &str) -> Result<(), Vec<Problem>>) {
     let mut seen = (0, 0);
     let mut failed = Vec::new();
-    for case in fs::read_dir(root().join(".pdd/controls/operation")).unwrap().map(|e| e.unwrap().path()) {
+    for case in fs::read_dir(root().join(".pdd/controls").join(kind)).unwrap().map(|e| e.unwrap().path()) {
         let expect = fs::read_to_string(case.join("expect")).unwrap();
         let mut lines = expect.lines();
         let (verdict, reason) = (lines.next().unwrap(), lines.next().unwrap_or(""));
-        let path = case.join("op-7.toml");
-        let result = read_operation(&path, &fs::read_to_string(&path).unwrap());
+        let path = case.join(file);
+        let result = read(&path, &fs::read_to_string(&path).unwrap());
         let ok = match (verdict, &result) {
             ("accept", Ok(_)) => true,
             ("reject", Err(ps)) => ps.iter().any(|p| p.reason.contains(reason)),
