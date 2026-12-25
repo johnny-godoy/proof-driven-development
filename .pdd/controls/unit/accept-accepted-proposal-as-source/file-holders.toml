@@ -1,0 +1,5 @@
+id = "file-holders"
+purpose = "Which task holds which file, and since when."
+requirements = ["proposals/0014-full-loop-in-the-driver.md"]
+directory = "core/src/file_holders"
+functions = ["may_hold", "oldest_holder"]

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 const PDD_SCHEMA: &str = include_str!("../../.pdd/schemas/pdd.schema.json");
 const GATE_SCHEMA: &str = include_str!("../../.pdd/schemas/gate.schema.json");
 const OPERATION_SCHEMA: &str = include_str!("../../.pdd/schemas/operation.schema.json");
+const UNIT_SCHEMA: &str = include_str!("../../.pdd/schemas/unit.schema.json");
 
 /// `pdd.toml`, after its schema check. Only the tables that the driver reads so far.
 #[derive(Debug, Default, Deserialize)]
@@ -28,6 +29,26 @@ pub struct Project {
     pub pool: Pool,
     #[serde(default)]
     pub plugin: PluginSource,
+    #[serde(default, rename = "loop")]
+    pub unit_loop: UnitLoop,
+}
+
+/// The table `[loop]`: the loop of a unit (proposal 0014). Nothing reads it yet: the driver cannot run a unit so far.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UnitLoop {
+    /// How many attack rounds may run before the driver asks the owner. The schema refuses 0.
+    #[serde(default = "five_rounds")]
+    pub attack_rounds: u32,
+}
+
+fn five_rounds() -> u32 {
+    5
+}
+
+impl Default for UnitLoop {
+    fn default() -> Self {
+        UnitLoop { attack_rounds: five_rounds() }
+    }
 }
 
 /// The table `[plugin]`: where the agent files come from (proposal 0012, part 1).
@@ -147,15 +168,48 @@ pub struct Operation {
     pub after: Vec<String>,
 }
 
+/// One unit file, `plan/units/<id>.toml`, after its schema check: what one unit is (proposal 0014). The driver makes the
+/// steps of the unit from it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Unit {
+    pub id: String,
+    pub purpose: String,
+    /// The files that the spec is written from.
+    pub requirements: Vec<String>,
+    /// The directory of the spec, the proofs and the code.
+    pub directory: String,
+    pub functions: Vec<String>,
+    /// Other files that every position of the unit may read.
+    #[serde(default)]
+    pub inputs: Vec<String>,
+    /// The units that must be finished and merged before this one starts.
+    #[serde(default)]
+    pub after: Vec<String>,
+}
+
 /// Check the text of an operation file. Its id must be its file name, so a file cannot stand for another operation.
 pub fn read_operation(path: &Path, text: &str) -> Result<Operation, Vec<Problem>> {
-    let json = check_toml(path, text, OPERATION_SCHEMA)?;
-    let op: Operation = serde_json::from_value(json)
+    read_named(path, text, OPERATION_SCHEMA, |op: &Operation| &op.id)
+}
+
+/// Check the text of a unit file. Its id must be its file name, as for an operation file.
+pub fn read_unit(path: &Path, text: &str) -> Result<Unit, Vec<Problem>> {
+    read_named(path, text, UNIT_SCHEMA, |unit: &Unit| &unit.id)
+}
+
+fn read_named<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    text: &str,
+    schema: &str,
+    id: impl Fn(&T) -> &String,
+) -> Result<T, Vec<Problem>> {
+    let json = check_toml(path, text, schema)?;
+    let read: T = serde_json::from_value(json)
         .map_err(|e| vec![problem(path, format!("schema passed but the driver cannot read it: {e}"))])?;
-    if path.file_stem().and_then(|s| s.to_str()) != Some(op.id.as_str()) {
-        return Err(vec![problem(path, format!("the id '{}' is not the file name", op.id))]);
+    if path.file_stem().and_then(|s| s.to_str()) != Some(id(&read).as_str()) {
+        return Err(vec![problem(path, format!("the id '{}' is not the file name", id(&read)))]);
     }
-    Ok(op)
+    Ok(read)
 }
 
 /// Check the text of a `pdd.toml`. `path` is for messages.
