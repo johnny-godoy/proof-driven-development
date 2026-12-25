@@ -1,5 +1,8 @@
 //! The `pdd` command.
 //!
+//! - `pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME]`: prepare the project in this
+//!   directory (proposal 0012, part 2). COMMAND runs its tests. With FILE at PATH they must fail and print TEXT. It tries
+//!   both, writes only files that do not exist, and prints what it did as JSON.
 //! - `pdd check [REPO]`: read and check the configuration, and print the plan and the retry budget of every kind as
 //!   JSON.
 //! - `pdd run`: run every operation of `plan/operations/` that may start, at most `[pool] sessions` sessions at once,
@@ -15,14 +18,16 @@
 //! Exit codes:
 //! - 0: the check passes, the operation is Done or merged, the answer settles the block, or the cancel or the reopen
 //!   is made. For the whole plan: no operation has a problem. Some may wait, for example for your merge.
+//!   For `init`: the project is ready, though a file that exists may need the lines that it prints.
 //! - 1: the driver must stop, or an operation is Blocked. For one operation also: it is Cancelled or has to wait. For the
-//!   whole plan also: operations wait for each other in a circle. For `cancel` and `reopen`: nothing changed, for example
+//!   whole plan also: operations wait for each other in a circle. For `init`: the project is not ready. For `cancel` and `reopen`: nothing changed, for example
 //!   because the command must name more operations.
 //! - 2: a usage error.
 //! - 3: an operation is Done and nobody reviewed the change.
 
 use pdd_driver::answer::{read_answer, OwnerRules};
 use pdd_driver::cancel_and_reopen::{cancel, reopen, Change};
+use pdd_driver::init::{init, Refused, Wanted};
 use pdd_driver::operation::{answer_operation, AnswerEnd, RunEnd, Settings};
 use pdd_driver::run::{run_operation, run_plan, PlanEnd};
 use serde_json::{json, Value};
@@ -30,7 +35,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-const USAGE: &str = "usage: pdd check [REPO] | pdd run | pdd run OPERATION [REPO] | pdd answer FILE [REPO] | \
+const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] | \
+                     pdd check [REPO] | pdd run | pdd run OPERATION [REPO] | pdd answer FILE [REPO] | \
                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT";
 
 fn check(repo: &Path) -> ExitCode {
@@ -171,10 +177,51 @@ fn change(verb: &str, end: &str, target: &str, made: Result<Change, String>) -> 
     ExitCode::from(code)
 }
 
+/// Read the options of `pdd init`. Each one has a value and comes at most once. `None` is a usage error.
+fn init_options(args: &[&str]) -> Option<(Wanted, PathBuf)> {
+    let (mut test, mut broken, mut path, mut says, mut time_zone) = (None, None, None, None, None);
+    let (pairs, rest) = args.as_chunks::<2>();
+    for [name, value] in pairs {
+        let place = match *name {
+            "--test" => &mut test,
+            "--broken" => &mut broken,
+            "--as" => &mut path,
+            "--says" => &mut says,
+            "--time-zone" => &mut time_zone,
+            _ => return None,
+        };
+        if place.replace(value.to_string()).is_some() {
+            return None;
+        }
+    }
+    let wanted = Wanted { test: test?, broken: Vec::new(), broken_path: path?, says, time_zone };
+    rest.is_empty().then_some((wanted, broken?.into()))
+}
+
+fn prepare(mut wanted: Wanted, broken: &Path) -> ExitCode {
+    let made = std::fs::read(broken).map_err(|e| Refused::from(format!("--broken {}: {e}", broken.display()))).and_then(|b| {
+        wanted.broken = b;
+        init(Path::new("."), &wanted, Duration::from_secs(3600))
+    });
+    let (json, ready) = match made {
+        Ok(prepared) => prepared.report(),
+        Err(Refused { reason, output }) => (json!({ "init": "not done", "reason": reason, "output": output }), false),
+    };
+    println!("{json}");
+    ExitCode::from(if ready { 0 } else { 1 })
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
+        ["init", options @ ..] => match init_options(options) {
+            Some((wanted, broken)) => prepare(wanted, &broken),
+            None => {
+                eprintln!("{USAGE}");
+                ExitCode::from(2)
+            }
+        },
         ["check"] => check(Path::new(".")),
         ["check", repo] => check(&PathBuf::from(repo)),
         ["run"] => run(Path::new("."), None),

@@ -217,3 +217,8 @@ Read on 2026-12-24: [Create a marketplace](https://code.claude.com/docs/en/plugi
   reviewer. That holds for the files in the commit. It does not hold for an installed plugin, because a session has the
   rights of the user. The driver notices such a change while it runs, and then no result of that run counts. It does not
   notice a change between two runs, other than by the hash in the log. A sandbox for the sessions closes this gap.
+- 2026-12-25: Part 2 is built. The command is
+  `pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME]`. The control holds only FILE and TEXT.
+  The gate makes the copy of the project each time it runs, so the copy never gets old. TEXT must be in the output of the
+  tests, so that a failure for another reason, such as a missing program, does not count as a rejection. `init` tries the
+  gate in a fresh clone of the commit `HEAD`, where the tests must also pass without FILE.
