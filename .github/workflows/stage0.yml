@@ -35,6 +35,12 @@ jobs:
       - name: Controls of the loop scripts
         run: python3 scripts/test_loop.py
 
+      - name: Question pages work for everyone (each planted fault is found)
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/page_check
+          python3 scripts/render_questionnaire.py scripts/page_check/control.toml
+          CHROME="$(command -v google-chrome)" node scripts/page_check/check.mjs --controls
+
   unit:
     name: "unit ${{ matrix.unit }}"
     runs-on: ubuntu-24.04
