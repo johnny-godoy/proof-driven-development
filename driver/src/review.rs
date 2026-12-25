@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 const CHANGE: &str = ".pdd/change.diff";
 
 /// The files that Claude Code reads as instructions or settings when it finds them in a repository.
-fn gives_instructions(path: &str) -> bool {
+pub(crate) fn gives_instructions(path: &str) -> bool {
     let mut parts = path.split('/').rev();
     matches!(parts.next(), Some("CLAUDE.md" | "CLAUDE.local.md" | "AGENTS.md" | ".mcp.json" | ".claude"))
         || parts.any(|p| p == ".claude")

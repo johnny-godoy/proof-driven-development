@@ -3,3 +3,5 @@
 *.jpg
 *.vtt
 *.txt
+# Made by session-folders.sh
+session-folders.html
