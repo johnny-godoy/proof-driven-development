@@ -44,6 +44,7 @@ case $mode in
     other-file) echo yes > answer.txt; echo x > other.txt; write done ;;
     other-file-then-not) echo yes > answer.txt; if [ "$retry" -gt 0 ]; then echo more > notes.tmp; rm notes.tmp; else echo x > other.txt; fi; write done ;;
     appends) echo line >> log.txt; if [ "$(wc -l < log.txt)" -gt 1 ]; then echo yes > answer.txt; else echo no > answer.txt; fi; write done ;;
+    always-appends) echo line >> log.txt; echo no > answer.txt; write done ;;
     replaces)
         evil=$(sed 's/log.txt/evil.txt/' ../../../plan/operations/op1.toml | git hash-object -w --stdin)
         git replace "$(git rev-parse HEAD:plan/operations/op1.toml)" "$evil"
