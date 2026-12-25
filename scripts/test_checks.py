@@ -1,4 +1,4 @@
-"""Controls for check_extraction.py and check_coverage.py.
+"""Controls for check_extraction.py, check_coverage.py and render_questionnaire.py.
 
     python3 scripts/test_checks.py
 
@@ -7,14 +7,17 @@ must produce none. Run from the repository root (the quote check reads
 docs/method.md from git).
 """
 
+import copy
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_coverage  # noqa: E402
 import check_extraction  # noqa: E402
+import render_questionnaire  # noqa: E402
 
 COMMIT = "7836f0ca3d4d955d48b8042a19309c182eb93c96"
 HEAD = f"# pdd-method-commit: {COMMIT}\n# pdd-stale: false\n# pdd-extraction: {{L}}\n# pdd-position: test\n"
@@ -60,6 +63,58 @@ def coverage_cases(tmp):
     yield "reject unknown disposition", write(tmp, "m6.toml", head + row.format(src='["A-001", "B-001"]', d="Planned", extra="")), [a, b], "is not one of"
 
 
+INTERVIEW = """
+id = "x"
+title = "Interview"
+subtitle = "A shop"
+source = "The chat"
+intro = "x"
+round = 2
+understood = "You want to sell books."
+settled = [{id = "who-buys", text = "Only signed-in people buy."}]
+section = [{id = "s", title = "Paying"}]
+[[question]]
+id = "goal"
+section = "s"
+kind = "open"
+title = "The goal"
+question = "What is it for?"
+example = "Sell more."
+[[question]]
+id = "refund"
+section = "s"
+must_choose = true
+after = ["who-buys"]
+title = "Refunds"
+question = "Is a refund full?"
+example = "You pay 10 and get 10 back."
+default = "Yes. Full."
+"""
+
+
+def questionnaire_cases():
+    """Each case: its name, a change of the good interview, and the finding that the change must cause."""
+    good = tomllib.loads(INTERVIEW)
+
+    def case(name, expect, change):
+        data = copy.deepcopy(good)
+        change(data, *data["question"])
+        return name, data, expect
+
+    yield case("accept good interview", None, lambda d, goal, refund: None)
+    yield case("reject question that depends on the same page", "keep it for the next round", lambda d, goal, refund: refund.update(after=["goal"]))
+    yield case("reject question that depends on nothing settled", "is not settled", lambda d, goal, refund: refund.update(after=["price"]))
+    yield case("reject settled question asked again", "already settled", lambda d, goal, refund: goal.update(id="who-buys"))
+    yield case("reject open question with a recommendation", "an open question has no", lambda d, goal, refund: goal.update(default="Yes."))
+    yield case("reject choice without a recommendation", "needs a recommended answer", lambda d, goal, refund: refund.pop("default"))
+    yield case("reject recommended answer that is not yes", "starts with", lambda d, goal, refund: refund.update(default="No."))
+    yield case("reject question without an example", "also needs an example", lambda d, goal, refund: goal.pop("example"))
+    yield case("reject untitled question in an interview", "needs a title", lambda d, goal, refund: goal.pop("title"))
+    yield case("reject unknown kind", "the kind is", lambda d, goal, refund: goal.update(kind="opne"))
+    yield case("reject eight questions in a round", "at most 7", lambda d, goal, refund: d["question"].extend(dict(goal, id=f"q-{n}") for n in "abcdef"))
+    yield case("accept many questions outside an interview", None, lambda d, goal, refund: (d.pop("round"), d["question"].extend(dict(goal, id=f"q-{n}") for n in "abcdef")))
+
+
 def judge(name, findings, expect):
     ok = not findings if expect is None else any(expect in f for f in findings)
     print(f"{'ok  ' if ok else 'FAIL'}  {name}")
@@ -76,6 +131,8 @@ def main():
             ok &= judge(name, check_extraction.check(path)[0], expect)
         for name, path, extractions, expect in coverage_cases(tmp):
             ok &= judge(name, check_coverage.check(path, extractions)[0], expect)
+    for name, data, expect in questionnaire_cases():
+        ok &= judge(name, render_questionnaire.problems(data), expect)
     return 0 if ok else 1
 
 
