@@ -163,6 +163,27 @@ impl Fixture {
         git(&self.repo, &["commit", "-qm", path]);
     }
 
+    /// One session at a time, and one more operation that is no step of the unit.
+    fn with_one_session_and_the_operation(&self, name: &str) {
+        let config = fs::read_to_string(self.repo.join("pdd.toml")).unwrap();
+        self.commit("pdd.toml", &(config + "[pool]\nsessions = 1\n"));
+        write(&self.repo, ".pdd/controls/written/is-not/IS_CONTROL", "x\n");
+        self.commit(".pdd/gates/written.toml", &format!(
+            "name = \"written\"\nkinds = [\"code\"]\nwhen = \"every-commit\"\ncost_rank = 1\n\
+             command = [\"test\", \"-f\", \"{name}.txt\"]\ninputs = []\nnegative_controls = [\"is-not\"]\n"
+        ));
+        self.commit(&format!("plan/operations/{name}.toml"), &format!(
+            "id = \"{name}\"\nkind = \"code\"\nposition = \"implementer\"\ntask = \"Write it.\"\ninputs = []\n\
+             outputs = [\"{name}.txt\"]\nafter = []\n"
+        ));
+    }
+
+    /// Everything that started, in the order in which it did.
+    fn started(&self) -> Vec<String> {
+        let started = |e: &Value| e["event"] == "SlotAssigned" && e["outcome"] == "stepped";
+        self.log().iter().filter(|e| started(e)).map(|e| e["operation"].as_str().unwrap().to_string()).collect()
+    }
+
     fn statement_in(&self, revision: &str) -> String {
         git(&self.repo, &["show", &format!("{revision}:statements/holders/one.rs")])
     }
@@ -678,4 +699,27 @@ fn the_page_offers_a_later_day_only_up_to_the_limit() {
     assert_eq!(f.take(answer(&json!("2099-01-01"))).0, Some(1));
     let (code, json) = f.take(answer(&due["max"]));
     assert_eq!((code, &json["taken"][0]["answer"]), (Some(0), &json!("applied")), "{json}");
+}
+
+/// Proposal 0014, section 7, "Ask early". The names are against the order, so an order by name alone fails.
+#[test]
+fn a_short_task_starts_before_a_unit_that_needs_the_owner_later() {
+    let f = Fixture::new("early-task", NO_GAP());
+    f.with_one_session_and_the_operation("write-help");
+    waits_for_approval(f.run());
+    assert_eq!(load_record(&f.repo, "write-help").unwrap().unwrap().state, "Done");
+    assert_eq!(f.started()[..3], ["write-help", "holders.1-spec", "holders.2-statements"]);
+}
+
+#[test]
+fn a_unit_that_is_almost_at_the_approval_goes_on_before_a_new_task_starts() {
+    let f = Fixture::new("early-unit", json!({ "red-team": [KILLED], "reviewer": [["it is odd"], []] }));
+    blocked_at(f.run(), "4-statement-review");
+    f.with_one_session_and_the_operation("a-new-task");
+    let before = f.started().len();
+    f.answer("4-statement-review", "findings = [{ number = 1, decision = \"rejected\", clause = \"the unit file\" }]\n");
+    waits_for_approval(f.run());
+    assert_eq!(load_record(&f.repo, "a-new-task").unwrap().unwrap().state, "Done");
+    // The code and the new task need the owner equally soon, so the name decides.
+    assert_eq!(f.started()[before..], ["holders.4-statement-review", "a-new-task", "holders.5-code", "holders.6-code-review"]);
 }

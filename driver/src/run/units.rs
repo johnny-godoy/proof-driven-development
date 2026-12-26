@@ -155,7 +155,27 @@ fn furthest_back<'a>(findings: impl Iterator<Item = &'a String>) -> Option<Part>
     findings.map(|f| part_of(f)).collect::<Option<Vec<Part>>>()?.into_iter().min()
 }
 
+/// How many sessions a unit still needs before it waits for an approval or a merge, when each step passes. While the code is
+/// written the statements wait for the owner already, so this counts to the end of the code.
+pub(super) fn sessions_before_the_owner(stage: &str) -> u32 {
+    match stage {
+        // The spec, the statements, the attack and the review.
+        "Spec" => 4,
+        // A kill needs a new attack round after it.
+        "Statements" | "Kill" => 3,
+        "Attack" | "Code" => 2,
+        "StatementReview" | "CodeReview" => 1,
+        // The last check has gates and no session.
+        _ => 0,
+    }
+}
+
 impl Run<'_> {
+    /// The stage of a unit that started.
+    pub(super) fn stage_of(&self, id: &str) -> Option<&str> {
+        self.units.get(id)?.state.as_ref().map(|s| s.at.stage.as_str())
+    }
+
     /// Take one step with a unit that no session or gate run has to end for. Returns whether there was one.
     pub(super) fn advance_units(&mut self) -> bool {
         let ids: Vec<String> = self.units.iter().filter(|(_, u)| u.end.is_none()).map(|(id, _)| id.clone()).collect();
@@ -607,5 +627,49 @@ impl Run<'_> {
             ends.push((id.clone(), end));
         }
         Ok(ends)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sessions_before_the_owner;
+    use crate::unit_state::LoopState;
+    use pdd_core::unit_loop::decide::{after, new_unit, next_work};
+    use pdd_core::unit_loop::spec::{LoopUnit, Outcome, Work};
+
+    /// The number is right when it is the number of steps with a session that the core asks for up to the review.
+    #[test]
+    fn the_number_of_sessions_is_what_the_core_asks_for() {
+        fn walk(mut u: LoopUnit) {
+            let said = sessions_before_the_owner(&LoopState::of(&u).stage);
+            let mut count = 0;
+            loop {
+                let (text, was) = (u.text, next_work(&u).work);
+                let outcome = match was {
+                    Work::WriteSpec => Outcome::SpecDone,
+                    Work::WriteStatements | Work::KillSurvivors => Outcome::NewText { text: text + 1 },
+                    Work::AttackStatements => Outcome::RoundDone { text, survivors: false },
+                    Work::ReviewStatements => Outcome::StatementsReviewed { text },
+                    Work::WriteCode => Outcome::CodeDone { text },
+                    Work::ReviewCode => Outcome::CodeReviewed { text },
+                    _ => break,
+                };
+                count += 1;
+                u = after(5, u, outcome);
+                if matches!(was, Work::ReviewStatements | Work::ReviewCode) {
+                    break;
+                }
+            }
+            assert_eq!(said, count, "{}", LoopState::of(&u).stage);
+        }
+        let spec = || new_unit(5);
+        let statements = || after(5, spec(), Outcome::SpecDone);
+        let attack = || after(5, statements(), Outcome::NewText { text: 1 });
+        let kill = || after(5, attack(), Outcome::RoundDone { text: 1, survivors: true });
+        let review = || after(5, attack(), Outcome::RoundDone { text: 1, survivors: false });
+        let code = || after(5, review(), Outcome::StatementsReviewed { text: 1 });
+        let code_review = || after(5, code(), Outcome::CodeDone { text: 1 });
+        let check = || after(5, code_review(), Outcome::CodeReviewed { text: 1 });
+        [spec(), statements(), attack(), kill(), review(), code(), code_review(), check()].into_iter().for_each(walk);
     }
 }
