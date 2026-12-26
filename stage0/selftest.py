@@ -21,6 +21,9 @@ so a gate that rejects everything also fails the self-test.
 CI judges the mutants in parts (proposal 0016). So each control of that gate
 also runs in three parts, where one part alone must have the finding, and the
 self-test checks that no mutant and no job is lost between the parts.
+
+CI leaves out the jobs that a pull request cannot affect (proposal 0017). The
+self-test checks which files run which jobs, and which ends of the jobs count.
 """
 
 import re
@@ -32,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from changed import JOBS, changed_files, needed, verdict  # noqa: E402
 from gate_mutants import part_of  # noqa: E402
 from run import GATES, run_gate  # noqa: E402
 
@@ -103,10 +107,17 @@ def workflow_problems(text):
     needs = re.findall(r"^    needs: \[([^\]]*)\]$", last, re.M)
     if len(needs) != 1 or {n.strip() for n in needs[0].split(",")} != set(jobs) - {"stage0"}:
         problems.append("the job stage0 does not need every other job")
-    if "\n    if: always()\n" not in "\n" + last or "all(.[]; .result == \"success\")" not in last:
+    if "\n    if: always()\n" not in "\n" + last or "\n        run: python3 stage0/changed.py --verdict\n" not in last:
         problems.append("the job stage0 can be skipped, and GitHub may take that for a pass")
-    if re.findall(r"stage0/run\.py (.*)$", last, re.M) != ['--base "$BASE" --except mutants']:
-        problems.append("the job stage0 does not run every gate except mutants")
+    if re.findall(r"stage0/run\.py (.*)$", last, re.M) != ['--base "$BASE" --except mutants --except mutant-count']:
+        problems.append("the job stage0 does not run every gate except the ones of the mutants")
+    if "python3 stage0/run.py --gate mutant-count\n" not in mutants:
+        problems.append("the job mutants does not count the mutants")
+    if 'if git show "$BASE:stage0/changed.py" > "$RUNNER_TEMP/changed.py"; then\n' not in jobs.get("changes", ""):
+        problems.append("the job changes does not take the lists from the base branch")
+    for job, group in JOBS.items():
+        if re.findall(r"^    if: (.*)$", jobs.get(job, ""), re.M) != [f"needs.changes.outputs.{group} == 'true'"]:
+            problems.append(f"the job {job} does not run exactly when the group {group} needs it")
     if "continue-on-error" in text:
         problems.append("a job or a step may fail without a result")
     return problems
@@ -128,16 +139,67 @@ def check_parts():
         ("another-number-of-parts", "matrix.part }}/6", "matrix.part }}/7", "parts 1 to N"),
         ("the-parts-are-not-needed", "driver, plugin, mutants]", "driver, plugin]", "need every other job"),
         ("the-last-job-can-be-skipped", "    if: always()\n", "", "can be skipped"),
-        ("the-last-job-forgets-a-gate", "--except mutants", "--except mutants --except verify", "every gate except"),
+        ("the-last-job-forgets-a-gate", "--except mutant-count", "--except mutant-count --except verify", "every gate except"),
+        ("nobody-counts-the-mutants", "          python3 stage0/run.py --gate mutant-count\n", "", "does not count"),
+        ("the-change-brings-its-own-lists", 'git show "$BASE:stage0', 'git show "HEAD:stage0', "from the base branch"),
+        ("the-mutants-never-run", "outputs.mutants == 'true'", "outputs.mutants == 'yes'", "exactly when"),
+        ("the-driver-asks-for-the-wrong-group", "outputs.rest == 'true'", "outputs.mutants == 'true'", "exactly when"),
         ("a-part-may-fail", "    name: \"mutants ", "    continue-on-error: true\n    name: \"mutants ", "may fail"),
     ):
         broken = text.replace(old, new)
         yield f"workflow/reject-{name}", broken != text and any(reason in p for p in workflow_problems(broken))
 
 
+def check_changes():
+    """(name, whether it is as expected) for what a change runs, and for which ends of the jobs count."""
+    text, driver, everything = (False, False), (False, True), (True, True)
+    for name, paths, expect in (
+        ("a-proposal-runs-no-slow-job", ["proposals/0017-x.md", "CLAUDE.md"], text),
+        ("the-driver-runs-no-mutants", ["driver/src/run.rs", "decisions/0001-x.md"], driver),
+        ("one-core-file-runs-everything", ["proposals/0017-x.md", "core/src/lib.rs"], everything),
+        ("the-method-runs-everything", ["docs/method.md"], everything),
+        ("a-file-on-no-list-runs-everything", ["new-kind-of-file"], everything),
+        ("a-name-that-only-starts-the-same-runs-everything", ["CLAUDE.md.rs"], everything),
+        ("a-directory-inside-the-core-runs-everything", ["core/proposals/x.md"], everything),
+        ("a-script-of-the-loop-runs-everything", ["scripts/mutate_code.py"], everything),
+        ("changed-lists-run-everything", ["stage0/changed.py"], everything),
+        ("a-changed-workflow-runs-everything", [".github/workflows/stage0.yml"], everything),
+        ("no-changed-file-runs-everything", [], everything),
+    ):
+        found = needed(paths)
+        yield f"changes/{name}", (found["mutants"], found["rest"]) == expect
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, trees = Path(tmp) / "repo", Path(tmp) / "trees"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        for tree, path in (("old", "core/src/a.rs"), ("new", "proposals/a.rs")):
+            (trees / tree / path).parent.mkdir(parents=True)
+            (trees / tree / path).write_text("the same text\n" * 9)
+        base = commit_tree(repo, trees / "old", {}, "old")
+        commit_tree(repo, trees / "new", {}, "new")
+        yield "changes/a-file-that-left-the-core-runs-everything", needed(changed_files(repo, base))["mutants"]
+
+    def ends(need_mutants, need_rest, **results):
+        jobs = {job: {"result": results.get(job, "success")} for job in JOBS}
+        outputs = {"mutants": need_mutants, "rest": need_rest}
+        return {"changes": {"result": "success", "outputs": outputs}, **jobs}
+    left_out = {"unit": "skipped", "mutants": "skipped"}
+    for name, needs, passes in (
+        ("accept-all-passed", ends("true", "true"), True),
+        ("accept-mutants-left-out", ends("false", "true", **left_out), True),
+        ("reject-mutants-skipped-by-mistake", ends("true", "true", **left_out), False),
+        ("reject-skipped-without-a-reason", ends("", "", **left_out), False),
+        ("reject-driver-skipped-with-the-mutants", ends("false", "true", driver="skipped"), False),
+        ("reject-a-failed-job-that-could-be-left-out", ends("false", "false", unit="failure"), False),
+        ("reject-a-cancelled-job", ends("false", "true", driver="cancelled"), False),
+        ("reject-when-the-lists-were-not-read", {**ends("false", "false"), "changes": {"result": "failure"}}, False),
+        ("reject-a-missing-job", {k: v for k, v in ends("true", "true").items() if k != "mutants"}, False),
+    ):
+        yield f"verdict/{name}", (not verdict(needs)) == passes
+
+
 def main():
     failed = 0
-    for name, ok in check_parts():
+    for name, ok in [*check_parts(), *check_changes()]:
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")
         failed += not ok
     for gate in GATES:
