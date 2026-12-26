@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Proposed |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-26), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e`, section "Mechanical gates" |
@@ -74,3 +74,4 @@ released from a commit whose full run did not pass (proposal 0012). The verifier
 ## Change History
 
 - 2026-12-26: Draft. The owner asked in chat for fast paths, so that CI checks only what is relevant to a change.
+- 2026-12-26: Accepted. The owner allowed building it in chat ("yes, you may").

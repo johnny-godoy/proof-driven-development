@@ -4,7 +4,7 @@
 # in parallel. The driver job verifies the core and builds and tests the driver
 # against it (proposal 0009). The plugin job checks the plugin with a pinned
 # Claude Code, which needs no sign-in (proposal 0012). Six jobs share the generated mutants of every unit
-# and judge them (proposal 0016). The last job, stage0, runs the other gates on the change. A change to this file goes through a proposal or a
+# and judge them (proposal 0016). A pull request leaves out the jobs that it cannot affect (proposal 0017). The last job, stage0, runs the other gates on the change. A change to this file goes through a proposal or a
 # direct approval of the owner (CLAUDE.md).
 name: stage0
 
@@ -17,7 +17,36 @@ permissions:
   contents: read
 
 jobs:
+  # Which of the slow jobs this change can affect (proposal 0017). The script and
+  # its lists come from the base branch. Without them, everything runs.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      mutants: ${{ steps.changes.outputs.mutants }}
+      rest: ${{ steps.changes.outputs.rest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Say what this change can affect
+        id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          if git show "$BASE:stage0/changed.py" > "$RUNNER_TEMP/changed.py"; then
+            python3 "$RUNNER_TEMP/changed.py" --base "$BASE" --event "$EVENT" | tee -a "$GITHUB_OUTPUT"
+          else
+            printf 'mutants=true\nrest=true\n' | tee -a "$GITHUB_OUTPUT"
+          fi
+
   selftest:
+    needs: [changes]
+    if: needs.changes.outputs.rest == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -55,6 +84,8 @@ jobs:
 
   unit:
     name: "unit ${{ matrix.unit }}"
+    needs: [changes]
+    if: needs.changes.outputs.mutants == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -137,6 +168,8 @@ jobs:
           retention-days: 7
 
   driver:
+    needs: [changes]
+    if: needs.changes.outputs.rest == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -154,6 +187,8 @@ jobs:
         run: cargo test --locked -p pdd-driver
 
   plugin:
+    needs: [changes]
+    if: needs.changes.outputs.rest == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -189,7 +224,8 @@ jobs:
   # (proposal 0016). stage0/selftest.py checks these numbers.
   mutants:
     name: "mutants ${{ matrix.part }}"
-    needs: [unit]
+    needs: [changes, unit]
+    if: needs.changes.outputs.mutants == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -222,34 +258,25 @@ jobs:
   # the whole run. It runs always, because GitHub skips a job when one that it
   # needs failed, and a skipped job can count as a pass.
   stage0:
-    needs: [selftest, unit, driver, plugin, mutants]
+    needs: [changes, selftest, unit, driver, plugin, mutants]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - name: Every other job passed
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: jq -e 'all(.[]; .result == "success")' <<< "$NEEDS"
-
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Every other job passed, or this change cannot affect it
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 stage0/changed.py --verdict
+
       - name: Install the pinned Verus
         run: echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: mutants-*
-          path: ${{ runner.temp }}/mutants
-          merge-multiple: true
-
-      - name: Unpack the generated mutants of every unit
-        run: for f in "$RUNNER_TEMP"/mutants/mutants-*.tar; do tar -xf "$f"; done
 
       - name: Gates on this change
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: python3 stage0/run.py --base "$BASE" --except mutants
+        run: python3 stage0/run.py --base "$BASE" --except mutants --except mutant-count
