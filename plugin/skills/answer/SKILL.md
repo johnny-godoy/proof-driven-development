@@ -1,7 +1,7 @@
 ---
 name: answer
-description: Shows a blocked pdd task with its open question or review findings, asks the user to decide, and hands the answer to pdd. Use when a pdd task is blocked, or when the user wants to answer a pdd question or finding.
-argument-hint: "[task id]"
+description: Shows a blocked pdd task with its open question or review findings, asks the user to decide, and hands the answer to pdd. Also sends a pdd unit back. Use when a pdd task is blocked, or when the user wants to answer a pdd question or finding, or wants other statements, another spec or other code for a unit.
+argument-hint: "[task or unit id]"
 ---
 
 You help the user decide about a task that pdd blocked. The decision is theirs. pdd records it as the user's answer, and
@@ -53,6 +53,22 @@ The user asked for: $ARGUMENTS (one task id, or nothing for every blocked task)
      other findings.
    - `not read` or `error`: explain the `problems` or the `reason`.
 </steps>
+
+<whole_unit>
+A unit is a part of the program that pdd builds in steps. The step that is blocked has a name such as `holders.10-code`, and
+the steps above work for it. A decision about the whole unit has a command of its own. N is the number of the text, which
+`pdd run` prints in `approval` or in `choose`:
+
+- `pdd decide <unit> --text N change-statements --why "..."`: a statement is wrong or missing. The code starts again.
+- `pdd decide <unit> --text N change-spec --why "..."`: the spec itself is wrong. The statements and the code start again.
+- `pdd decide <unit> --text N redo-code --why "..."`: only the code again. The approval stays.
+- `pdd decide <unit> --text N more-rounds`: all attack rounds again.
+- `pdd decide <unit> --text N approve`: every statement of this text is right.
+
+Never type `approve` without the user's clear yes to the statements themselves. The reason goes to the next session word for
+word, so show it to the user first. `nothing changed` has a `reason`: often the unit has a newer text, and then the user
+reads that one first.
+</whole_unit>
 
 <answer_file>
 `operation` is the task id, and `block` is the number of the block. `text` answers the question, and with findings it

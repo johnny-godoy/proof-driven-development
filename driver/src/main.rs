@@ -13,6 +13,9 @@
 //! - `pdd run UNIT [REPO]`: run the steps of the unit of `plan/units/UNIT.toml`, until it waits for the owner (proposal
 //!   0014). `pdd run` does this for every unit too.
 //! - `pdd answer FILE [REPO]`: hand the owner's answer to the blocked operation that FILE names (proposal 0010, part 5).
+//! - `pdd decide UNIT --text N approve`: the owner read text N of the statements, and each one is right. It counts when their
+//!   branch is merged too. `more-rounds` allows all attack rounds again. `change-statements`, `change-spec` and `redo-code`
+//!   send the unit back, and need `--why TEXT`. The run that is going on takes the decision, or the next one.
 //! - `pdd cancel OPERATION...`: cancel the first operation, for ever. The others must be the unfinished operations that
 //!   wait for it, which are cancelled too. When a name is missing, nothing changes and the command says what to type.
 //! - `pdd reopen OPERATION... --why TEXT`: do an operation that is Done again. The others must be the operations behind it
@@ -32,7 +35,8 @@ use pdd_driver::answer::{read_answer, OwnerRules};
 use pdd_driver::cancel_and_reopen::{cancel, reopen, Change};
 use pdd_driver::init::{init, Refused, Wanted};
 use pdd_driver::operation::{answer_operation, AnswerEnd, RunEnd, Settings};
-use pdd_driver::run::{run_operation, run_plan, run_unit, PlanEnd, UnitEnd};
+use pdd_driver::run::{run_operation, run_plan, run_unit, OpenApproval, PlanEnd, UnitEnd};
+use pdd_driver::unit_decision::{leave_decision, UnitDecision, Wish};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -40,6 +44,8 @@ use std::time::Duration;
 
 const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] | \
                      pdd check [REPO] | pdd run | pdd run OPERATION-OR-UNIT [REPO] | pdd answer FILE [REPO] | \
+                     pdd decide UNIT --text N approve|more-rounds | \
+                     pdd decide UNIT --text N change-statements|change-spec|redo-code --why TEXT | \
                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
 
 fn check(repo: &Path) -> ExitCode {
@@ -82,27 +88,43 @@ fn end_as_json(end: RunEnd) -> (Value, u8) {
     }
 }
 
+/// The statements that wait for the owner, with what is missing.
+fn approval_as_json(unit: &str, open: &OpenApproval) -> Value {
+    let OpenApproval { text, branch, said_yes, merged } = open;
+    let say = format!("pdd decide {unit} --text {text} approve");
+    let next = match (said_yes, merged) {
+        (false, false) => format!("read the statements on {branch}; when they are right, merge that branch and type: {say}"),
+        (true, _) => format!("merge {branch} into your branch"),
+        (false, true) => format!("the statements are merged; when they are right, type: {say}"),
+    };
+    json!({ "text": text, "branch": branch, "next": next })
+}
+
 /// The end of the work on one unit, with what the owner does next.
-fn unit_as_json(end: UnitEnd) -> (Value, u8) {
-    match end {
-        UnitEnd::WaitForApproval { branch, not_reviewed } => {
-            let next = "read the statements on this branch; the driver cannot take your approval yet";
-            let mut json = json!({ "end": "waits for your approval", "branch": branch, "next": next });
-            if !not_reviewed.is_empty() {
-                json["warning"] = format!("NOBODY REVIEWED THIS: {}", not_reviewed.join("; ")).into();
-            }
-            (json, if not_reviewed.is_empty() { 0 } else { 3 })
+fn unit_as_json(unit: &str, end: UnitEnd) -> (Value, u8) {
+    let warn = |mut json: Value, not_reviewed: Vec<String>| {
+        if !not_reviewed.is_empty() {
+            json["warning"] = format!("NOBODY REVIEWED THIS: {}", not_reviewed.join("; ")).into();
         }
-        UnitEnd::AskAfterLastRound { survivors } => {
-            (json!({ "end": "no attack round is left", "still_open": survivors }), 1)
+        (json, if not_reviewed.is_empty() { 0 } else { 3 })
+    };
+    match end {
+        UnitEnd::WaitForApproval { not_reviewed } => warn(json!({ "end": "waits for your approval" }), not_reviewed),
+        UnitEnd::AskAfterLastRound { text, survivors } => {
+            let choices = Wish::ALL.into_iter().filter(|w| !matches!(w, Wish::Approve | Wish::RedoCode));
+            let typed = |w: Wish| {
+                format!("pdd decide {unit} --text {text} {}{}", w.name(), if w.needs_why() { " --why '...'" } else { "" })
+            };
+            let choices: Vec<String> = choices.map(typed).collect();
+            (json!({ "end": "no attack round is left", "still_open": survivors, "choose": choices }), 1)
         }
         UnitEnd::Blocked { step, phase } => {
             (json!({ "end": "blocked", "step": step, "phase": phase, "pending": "plan/pending.jsonl" }), 1)
         }
         UnitEnd::Waiting(waits) => (json!({ "end": "waiting", "waits": waits }), 0),
-        UnitEnd::Finished { branch, merged: true } => (json!({ "end": "merged", "branch": branch }), 0),
-        UnitEnd::Finished { branch, merged: false } => {
-            (json!({ "end": "done", "branch": branch, "next": "read this branch and merge it" }), 0)
+        UnitEnd::Finished { branch, merged: true, .. } => (json!({ "end": "merged", "branch": branch }), 0),
+        UnitEnd::Finished { branch, merged: false, not_reviewed } => {
+            warn(json!({ "end": "done", "branch": branch, "next": "read this branch and merge it" }), not_reviewed)
         }
         UnitEnd::Stopped(reason) => (json!({ "end": "stopped", "reason": reason }), 1),
     }
@@ -130,9 +152,13 @@ fn plan_as_json(end: PlanEnd) -> (Value, u8) {
         };
     }
     let mut json = json!({ "end": "plan", "operations": operations, "wait_for_each_other": end.circles });
+    let end_approvals = end.approvals;
     if !end.units.is_empty() {
         let units = end.units.into_iter().map(|(name, end)| {
-            let (mut json, its) = unit_as_json(end);
+            let (mut json, its) = unit_as_json(&name, end);
+            if let Some(open) = end_approvals.get(&name) {
+                json["approval"] = approval_as_json(&name, open);
+            }
             json["unit"] = name.into();
             code = if code == 1 || its == 1 { 1 } else { code.max(its) };
             json
@@ -141,6 +167,9 @@ fn plan_as_json(end: PlanEnd) -> (Value, u8) {
     }
     if !end.answers.is_empty() {
         json["answers_taken"] = json!(end.answers);
+    }
+    if !end.decisions.is_empty() {
+        json["decisions_taken"] = json!(end.decisions);
     }
     (json, code)
 }
@@ -168,6 +197,28 @@ fn run(repo: &Path, operation: Option<&str>) -> ExitCode {
         None => run_plan(repo, &config, &settings).map(plan_as_json),
     };
     let (json, code) = end.unwrap_or_else(|reason| (json!({ "end": "error", "reason": reason }), 1));
+    println!("{json}");
+    ExitCode::from(code)
+}
+
+/// Leave a decision of the owner about a whole unit.
+fn decide(repo: &Path, unit: &str, text: &str, wish: &str, why: &str) -> ExitCode {
+    let wish = Wish::ALL.into_iter().find(|w| w.name() == wish);
+    let (Some(decision), Ok(text)) = (wish, text.parse()) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let left = leave_decision(repo, &UnitDecision { unit: unit.into(), text, decision, why: why.into() });
+    let (json, code) = match left {
+        Ok(old) => {
+            let mut json = json!({ "decide": "left for the run", "next": format!("pdd run {unit}, if no run is going on") });
+            if let Some(old) = old {
+                json["replaces"] = json!(old);
+            }
+            (json, 0)
+        }
+        Err(reason) => (json!({ "decide": "nothing changed", "reason": reason }), 1),
+    };
     println!("{json}");
     ExitCode::from(code)
 }
@@ -288,6 +339,8 @@ fn main() -> ExitCode {
         ["run", op, repo] => run(&PathBuf::from(repo), Some(op)),
         ["answer", file] => answer(Path::new("."), Path::new(file)),
         ["answer", file, repo] => answer(&PathBuf::from(repo), Path::new(file)),
+        ["decide", unit, "--text", text, wish] => decide(Path::new("."), unit, text, wish, ""),
+        ["decide", unit, "--text", text, wish, "--why", why] => decide(Path::new("."), unit, text, wish, why),
         ["cancel", names @ ..] if !names.is_empty() => {
             let owned: Vec<String> = names.iter().map(|n| n.to_string()).collect();
             change("cancel", "", names[0], cancel(Path::new("."), &owned))

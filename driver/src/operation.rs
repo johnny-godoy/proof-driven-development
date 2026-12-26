@@ -34,7 +34,7 @@ use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
 use crate::receipts::{log_contents, verify_log, Receipt};
 use crate::unit_branch::{session_folder, take_changes, NotTaken};
-use crate::unit_state::UnitStep;
+use crate::unit_state::{UnitStep, CHECK};
 use crate::waits::{Files, Wait};
 use crate::worker::{create_worktree, event_of, remove_worktree, write_session_files, Brief, AGENT_COPY, SCHEMA_COPY, SESSION_FILES, UNIT, WorkerEnd};
 use pdd_core::events::filter::filtered_step;
@@ -126,6 +126,9 @@ pub struct OpRecord {
     /// For an attack that passed: what the statements do not kill yet, or `None` when the whole round had no survivor.
     #[serde(default)]
     pub survivors: Option<String>,
+    /// For the last check of a unit: every gate that did not pass said "fail", so the fault is in the work.
+    #[serde(default)]
+    pub fault_in_the_work: bool,
     /// For a review of a unit: the findings that the owner accepted in the last answer. They send the unit back.
     #[serde(default)]
     pub accepted: Vec<String>,
@@ -161,6 +164,7 @@ impl OpRecord {
             running: None,
             unit: op.step.as_ref().map(|s| s.unit.id.clone()),
             survivors: None,
+            fault_in_the_work: false,
             accepted: vec![],
             pending: None,
         }
@@ -765,6 +769,8 @@ pub(crate) struct GatesRan {
 
 const ATTACK: &str = "unit-attack";
 const WHOLE_ROUND: &str = "unit-kill";
+/// What the last check of a unit runs. The attack is no part of it: it judges only new mutants.
+const WHOLE_BRANCH: [&str; 4] = ["unit-spec", "unit-statements", "unit-kill", "unit-code"];
 
 /// The commit that a step of a unit started from, for its gates.
 pub(crate) const STEP_BASE: &str = "PDD_STEP_BASE";
@@ -787,7 +793,17 @@ impl GateJob {
             env: &env,
         };
         let run_all = |kind: &str| run_kind(&self.gates, kind, &places).map_err(|e| e.to_string());
-        let run = run_all(&self.kind)?;
+        let mut run = run_all(if self.kind == CHECK { WHOLE_BRANCH[0] } else { &self.kind })?;
+        if self.kind == CHECK {
+            for kind in &WHOLE_BRANCH[1..] {
+                let next = run_all(kind)?;
+                run.runs.extend(next.runs);
+                run.outputs.extend(next.outputs);
+                if matches!(next.verdict, Verdict::Fail) {
+                    run.verdict = next.verdict;
+                }
+            }
+        }
         let whole = self.kind == ATTACK && !matches!(run.verdict, Verdict::Fail);
         let round = if whole { Some(run_all(WHOLE_ROUND)?) } else { None };
         Ok(GatesRan { candidate, controls: self.controls, run, round })
@@ -884,6 +900,11 @@ pub(crate) fn finish_gates(
     }
     // The verdict of the core on the step's own gates does not cover the round, whose gate can be broken too.
     let round_is_known = failed.is_empty() || round.is_none();
+    let failures = run.runs.iter().filter(|g| result_name(&g.result) != "pass");
+    record.fault_in_the_work = !tampered
+        && !gates.is_empty()
+        && failed.len() == gates.len()
+        && failures.clone().all(|g| result_name(&g.result) == "fail");
     record.survivors = (!survivors.is_empty()).then(|| survivors.join("\n"));
     record.running = None;
     record.failure_log = if failed.is_empty() { None } else { Some(failed.join("\n")) };

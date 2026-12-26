@@ -33,6 +33,7 @@ use crate::own_writes::OwnWrites;
 use crate::review::{begin_review, finish_review, Review};
 use crate::start::{check, KindPlan};
 use crate::unit_branch::Position;
+use crate::unit_decision::TakenDecision;
 use crate::waits::{all_finished, circles, has_room, is_merged, read_plan, waits_for, Files, Plan, Records};
 use crate::worker::{remove_worktree_directory, run_worker, stop_marked, WorkerEnd, SESSION_FILES};
 use pdd_core::events::spec::Refusal;
@@ -48,7 +49,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
-pub use units::UnitEnd;
+pub use units::{OpenApproval, UnitEnd};
 use units::UnitRun;
 
 /// How a run of the whole plan ended.
@@ -62,6 +63,10 @@ pub struct PlanEnd {
     pub answers: Vec<TakenAnswer>,
     /// Each unit of `plan/units/`, in the order of the names.
     pub units: Vec<(String, UnitEnd)>,
+    /// The statements that wait for the owner, also while the code is written.
+    pub approvals: BTreeMap<String, OpenApproval>,
+    /// Each decision about a unit that the run took. The owner must know every one here too.
+    pub decisions: Vec<TakenDecision>,
 }
 
 /// How the work of another thread ended.
@@ -124,6 +129,13 @@ impl Live {
         self.jobs.values().any(|j| !j.is_session)
     }
 
+    /// Stop the session of one operation. Its end still comes.
+    fn stop_session(&self, name: &str) {
+        if let Some(job) = self.jobs.get(name) {
+            job.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Stop every session. A gate run goes on to its end.
     fn stop_sessions(&self) {
         self.jobs.values().for_each(|j| j.stop.store(true, Ordering::Relaxed));
@@ -168,16 +180,18 @@ struct Run<'a> {
     closed: Option<String>,
     answers: Vec<TakenAnswer>,
     units: BTreeMap<String, UnitRun>,
+    decisions: Vec<TakenDecision>,
 }
 
 impl Run<'_> {
     fn go(&mut self) {
         loop {
+            self.take_decisions();
             while self.start_something() {}
             if let Some((name, end)) = self.live.next() {
                 let done = self.finish(&name, end);
                 self.keep(&name, done);
-            } else if !self.take_answers() && self.live.jobs.is_empty() {
+            } else if !self.take_answers() && !self.take_decisions() && self.live.jobs.is_empty() {
                 return;
             }
         }
@@ -499,6 +513,12 @@ impl Run<'_> {
         let changed = self.closed.clone();
         let op = self.plan.get(name).ok_or("the operation is not in the plan")?;
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
+        if record.state == "Cancelled" {
+            // The owner sent the unit back while this ran.
+            record.running = None;
+            self.writes.store(record)?;
+            return Ok(Doing::Ended(RunEnd::Cancelled));
+        }
         let phase = record.phase;
         match (doing, end) {
             (Some(Doing::Session(start)), JobEnd::Session(end)) => {
@@ -566,7 +586,8 @@ impl Run<'_> {
             operations.push((r.operation.clone(), end));
         }
         let units = self.unit_ends()?;
-        Ok(PlanEnd { operations, circles: circles(&waits), answers: self.answers, units })
+        let approvals = self.open_approvals();
+        Ok(PlanEnd { operations, circles: circles(&waits), answers: self.answers, units, approvals, decisions: self.decisions })
     }
 }
 
@@ -738,6 +759,7 @@ fn run(repo: &Path, config: &Config, only: Only, s: &Settings) -> Result<PlanEnd
         closed: None,
         answers,
         units,
+        decisions: vec![],
     };
     run.drop_outdated_work()?;
     run.reserve_for_reopened()?;

@@ -94,6 +94,18 @@ pub struct UnitState {
     pub reasons: Vec<String>,
     /// Each review that no reviewer did, with the reason. The owner must know it.
     pub not_reviewed: Vec<String>,
+    /// Reasons of the owner for the statement writer, while the spec writer still works.
+    #[serde(default)]
+    pub for_the_statements: Vec<String>,
+    /// The commit with the statements that the owner reads and merges, from the end of their review on.
+    #[serde(default)]
+    pub statements: Option<String>,
+    /// The owner said that every statement of the current text is right. The core hears it when they are merged too.
+    #[serde(default)]
+    pub said_yes: bool,
+    /// The commit of the base branch that the last check of the branch has in it.
+    #[serde(default)]
+    pub base: Option<String>,
 }
 
 /// The last state of each unit in the log.
@@ -158,10 +170,32 @@ impl UnitStep {
     }
 }
 
+/// The last check of the whole branch. It is a step with no session.
+pub(crate) const CHECK: &str = "unit-check";
+
+impl UnitState {
+    /// A unit that starts from `commit`.
+    pub(crate) fn new(at: LoopState, commit: &str) -> UnitState {
+        UnitState {
+            at,
+            start: commit.into(),
+            commit: commit.into(),
+            step: 1,
+            survivors: None,
+            reasons: vec![],
+            not_reviewed: vec![],
+            for_the_statements: vec![],
+            statements: None,
+            said_yes: false,
+            base: None,
+        }
+    }
+}
+
 impl Operation {
     /// Whether this is a review of a unit. Such a step has no worker and no gates of its own.
     pub(crate) fn is_unit_review(&self) -> bool {
-        self.step.as_ref().is_some_and(|s| s.position == Position::Reviewer)
+        self.step.as_ref().is_some_and(|s| s.position == Position::Reviewer) && self.kind != CHECK
     }
 }
 
@@ -175,7 +209,9 @@ fn step_of(work: &Work) -> Option<(Position, &'static str, &'static str)> {
         Work::ReviewStatements => (Position::Reviewer, "unit-statement-review", "statement-review"),
         Work::WriteCode => (Position::Implementer, "unit-code", "code"),
         Work::ReviewCode => (Position::Reviewer, "unit-code-review", "code-review"),
-        Work::CheckBranch | Work::AskAfterLastRound | Work::WaitForApproval | Work::Finished => return None,
+        // Nobody works in this step, so the position only says that nothing may change.
+        Work::CheckBranch => (Position::Reviewer, CHECK, "check"),
+        Work::AskAfterLastRound | Work::WaitForApproval | Work::Finished => return None,
     })
 }
 
@@ -211,6 +247,7 @@ fn task(repo: &Path, unit: &Unit, position: Position, state: &UnitState) -> Resu
         Position::RedTeam => "Attack the statements of this unit with new mutants",
         Position::KillWriter => "Kill every survivor of the last attack round, or prove that it is equal to the spec",
         Position::Implementer => "Write the code of this unit, and prove that it ensures every statement",
+        Position::Reviewer if state.at.stage == "BranchCheck" => "Check the whole branch of this unit",
         Position::Reviewer if state.at.stage == "StatementReview" => {
             "Review the spec and the statements of this unit against its requirements"
         }

@@ -5,15 +5,22 @@
 //! outcome changes (`after`, PROVEN ON CODE). This module gives it the true outcomes. The duties T1 to T10 are in the spec
 //! of the unit `unit_loop`.
 //!
-//! What it does not do yet: take the owner's approval, the owner's other decisions about a whole unit, and the last check of
-//! the branch. A unit stops at `WaitForApproval` or `AskAfterLastRound`, and says so.
+//! The owner decides about a whole unit with `pdd decide` (`unit_decision.rs`). An approval counts when the owner merged the
+//! statements too. Then the driver joins the base branch and the unit, marks the statements `frozen`, and runs the gates of
+//! every step on the result.
 
 use super::{Doing, Only, Run};
 use crate::config::{Operation, Unit};
 use crate::operation::{begin_session, now, OpRecord, RunEnd, NO_FACTS};
 use crate::start::KindPlan;
-use crate::unit_branch::{bring_unit_branch, take_code_out, unit_branch, Position};
-use crate::unit_state::{operation_of, parse_unit, unit_ids, unit_states, unit_text, LoopState, UnitState, UnitStep, KINDS};
+use crate::unit_branch::{
+    bring_statements_branch, bring_unit_branch, mark_statements, merge_base_into, same_text, statements_branch,
+    take_code_out, unit_branch, Mark, Position,
+};
+use crate::unit_decision::{does_not_count, left_decision, remove_decision, TakenDecision, UnitDecision, Wish};
+use crate::unit_state::{
+    operation_of, parse_unit, unit_ids, unit_states, unit_text, LoopState, UnitState, UnitStep, CHECK, KINDS,
+};
 use crate::waits::{is_in, waits_for, Plan, Wait};
 use pdd_core::machine::spec::{Event, Facts};
 use pdd_core::unit_loop::decide::{after, new_unit, next_work};
@@ -25,18 +32,30 @@ use std::path::Path;
 /// How the work on one unit ended in this run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnitEnd {
-    /// The statements wait for the owner on the branch, and every step before the last check is done.
-    WaitForApproval { branch: String, not_reviewed: Vec<String> },
+    /// The statements wait for the owner, and every step before the last check is done. `PlanEnd::approvals` has more.
+    WaitForApproval { not_reviewed: Vec<String> },
     /// The allowed attack rounds are used, and this is what the statements still do not kill.
-    AskAfterLastRound { survivors: String },
+    AskAfterLastRound { text: u64, survivors: String },
     /// This step is Blocked and waits for an answer.
     Blocked { step: String, phase: u32 },
     /// It cannot start yet.
     Waiting(Vec<Wait>),
     /// It is finished, and `merged` says whether its last commit is in the base branch.
-    Finished { branch: String, merged: bool },
+    Finished { branch: String, merged: bool, not_reviewed: Vec<String> },
     /// The driver could not go on, for this reason.
     Stopped(String),
+}
+
+/// Statements that the owner can approve now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenApproval {
+    /// The number of the text, for `pdd decide`.
+    pub text: u64,
+    /// The branch to read and to merge.
+    pub branch: String,
+    /// The owner said yes, and only the merge is missing.
+    pub said_yes: bool,
+    pub merged: bool,
 }
 
 pub(super) struct UnitRun {
@@ -160,12 +179,18 @@ impl Run<'_> {
     }
 
     fn advance_unit(&mut self, id: &str) -> Result<bool, String> {
+        if self.approved(id)? {
+            return Ok(true);
+        }
         let Some(step) = self.units[id].step.clone() else { return self.start_step(id) };
         if let Doing::Ended(RunEnd::Failed(why) | RunEnd::Stopped(why)) = &self.doing[&step] {
             return Err(format!("{step}: {why}"));
         }
         let record = self.records[&step].clone();
         let is_review = self.plan.get(&step).is_some_and(Operation::is_unit_review);
+        if record.kind == CHECK && record.state != "Done" {
+            return self.advance_check(id, &step, &record);
+        }
         match record.state.as_str() {
             "Done" => self.passed(id, &record).map(|()| true),
             // The owner accepted a finding, so the review ends and the unit goes back.
@@ -193,31 +218,28 @@ impl Run<'_> {
                 return Ok(false);
             }
             // The unit starts here. The log names the commit, so a later merge does not move the ground under the unit.
-            let first = UnitState {
-                at: LoopState::of(&new_unit(self.config.project.unit_loop.attack_rounds)),
-                start: self.plan.commit.clone(),
-                commit: self.plan.commit.clone(),
-                step: 1,
-                survivors: None,
-                reasons: vec![],
-                not_reviewed: vec![],
-            };
+            let at = LoopState::of(&new_unit(self.config.project.unit_loop.attack_rounds));
+            let first = UnitState::new(at, &self.plan.commit);
             return self.keep_unit(id, first).map(|()| true);
         };
         let u = &self.units[id];
         let unit = u.unit.clone();
-        bring_unit_branch(&repo, &unit, &state.commit)?;
+        self.bring_branches(id, &state)?;
         let work = next_work(&state.at.core()?).work;
         let end = match work {
             Work::AskAfterLastRound => {
-                UnitEnd::AskAfterLastRound { survivors: state.survivors.clone().unwrap_or_default() }
+                let survivors = state.survivors.clone().unwrap_or_default();
+                UnitEnd::AskAfterLastRound { text: state.at.text, survivors }
             }
             Work::WaitForApproval => {
-                UnitEnd::WaitForApproval { branch: unit_branch(&unit), not_reviewed: state.not_reviewed.clone() }
+                UnitEnd::WaitForApproval { not_reviewed: state.not_reviewed.clone() }
             }
-            Work::CheckBranch => UnitEnd::Stopped("the driver cannot do the last check of a branch yet".into()),
+            Work::CheckBranch if state.base.as_ref() != Some(&self.plan.commit) => {
+                return self.prepare_check(id, state).map(|()| true);
+            }
             Work::Finished => {
-                UnitEnd::Finished { branch: unit_branch(&unit), merged: is_in(&repo, &state.commit, &self.plan.commit) }
+                let merged = is_in(&repo, &state.commit, &self.plan.commit);
+                UnitEnd::Finished { branch: unit_branch(&unit), merged, not_reviewed: state.not_reviewed.clone() }
             }
             _ => {
                 let op = operation_of(&repo, &unit, &state, &work)?.ok_or("no step does this work")?;
@@ -242,7 +264,7 @@ impl Run<'_> {
         let text = state.at.text;
         let mut next = state.clone();
         next.commit = record.last_commit.clone().ok_or("a step that passed has no commit")?;
-        next.reasons.clear();
+        next.reasons = std::mem::take(&mut next.for_the_statements);
         let outcome = match next_work(&state.at.core()?).work {
             Work::WriteSpec => Outcome::SpecDone,
             // T1: each hand-in gets the next number, also one with the same words.
@@ -254,9 +276,14 @@ impl Run<'_> {
                 next.survivors = record.survivors.clone();
                 Outcome::RoundDone { text, survivors: record.survivors.is_some() }
             }
-            Work::ReviewStatements => Outcome::StatementsReviewed { text },
+            Work::ReviewStatements => {
+                next.commit = mark_statements(self.writes.repo(), &self.units[id].unit, &next.commit, Mark::Provisional)?;
+                next.statements = Some(next.commit.clone());
+                Outcome::StatementsReviewed { text }
+            }
             Work::WriteCode => Outcome::CodeDone { text },
             Work::ReviewCode => Outcome::CodeReviewed { text },
+            Work::CheckBranch => Outcome::BranchChecked { text },
             _ => return Err(format!("{} passed, and the core did not ask for it", record.operation)),
         };
         if let Some(why) = &record.no_reviewer {
@@ -296,20 +323,197 @@ impl Run<'_> {
             Some(Part::Code) if of_the_code => Outcome::RedoCode { text, by },
             _ => Outcome::ChangeStatements { text, by },
         };
-        let mut next = state;
-        next.reasons = findings.to_vec();
-        if !matches!(outcome, Outcome::RedoCode { .. }) {
-            // T6: no writer of the spec or the statements may find code.
-            next.commit = take_code_out(self.writes.repo(), &self.units[id].unit, &next.commit)?;
-        }
+        let next = self.before_going_back(id, state, findings, &outcome)?;
         self.move_unit(id, next, outcome)
+    }
+
+    /// The branch and the reasons of a unit that goes back. The code step keeps everything (duty T6).
+    fn before_going_back(
+        &self,
+        id: &str,
+        mut next: UnitState,
+        reasons: &[String],
+        outcome: &Outcome,
+    ) -> Result<UnitState, String> {
+        // Earlier reasons are still there when their session did not end.
+        next.reasons.extend(reasons.iter().cloned());
+        if !matches!(outcome, Outcome::RedoCode { .. }) {
+            let (repo, unit) = (self.writes.repo(), &self.units[id].unit);
+            // T6: no writer of the spec or the statements may find code.
+            next.commit = take_code_out(repo, unit, &next.commit)?;
+            next.commit = mark_statements(repo, unit, &next.commit, Mark::Red)?;
+            (next.statements, next.said_yes, next.base) = (None, false, None);
+        }
+        Ok(next)
+    }
+
+    /// T2: an approval counts when the owner said yes and merged the statements of the same text.
+    fn approved(&mut self, id: &str) -> Result<bool, String> {
+        let Some(state) = self.units[id].state.as_ref().filter(|s| s.said_yes && !s.at.approved) else { return Ok(false) };
+        let is_merged = |c: &String| is_in(self.writes.repo(), c, &self.plan.commit);
+        if !state.statements.as_ref().is_some_and(is_merged) {
+            return Ok(false);
+        }
+        let mut next = state.clone();
+        let text = next.at.text;
+        next.at = LoopState::of(&after(self.limit_of_rounds(), next.at.core()?, Outcome::Approved { text }));
+        if !next.at.approved {
+            return Err(format!("the core did not take the approval of text {text}: this is an error of the driver"));
+        }
+        // The live step goes on: its text did not change.
+        self.store_unit(id, next, None)?;
+        Ok(true)
+    }
+
+    fn limit_of_rounds(&self) -> u32 {
+        self.config.project.unit_loop.attack_rounds
+    }
+
+    /// Before the last check: the base branch in the work of the unit, and the marks of the approval. The approved text must
+    /// be the text that the code was proved against (T2), so the merge may not change it.
+    fn prepare_check(&mut self, id: &str, mut next: UnitState) -> Result<(), String> {
+        let (repo, unit) = (self.writes.repo().to_path_buf(), self.units[id].unit.clone());
+        let read = next.statements.clone().ok_or("an approval with no statements")?;
+        let joined = merge_base_into(&repo, &unit, &next.commit, &self.plan.commit)?;
+        if !same_text(&repo, &unit, &read, &joined)? {
+            return Err("the spec or a statement of this unit changed in your branch after you read it: put it back, or send the unit \
+                        back with `pdd decide`"
+                .into());
+        }
+        next.commit = mark_statements(&repo, &unit, &joined, Mark::Frozen)?;
+        next.base = Some(self.plan.commit.clone());
+        // A check of an earlier run was about another base branch.
+        let was_live = self.stop_step(id, next.step)?;
+        next.step = next.step.checked_add(u32::from(was_live)).ok_or("no step number is left")?;
+        self.keep_unit(id, next)
+    }
+
+    /// The last check did not pass. A fault in the work goes back to the implementer when the core allows it (duty T4), and else
+    /// it is a question for the owner.
+    fn advance_check(&mut self, id: &str, step: &str, record: &OpRecord) -> Result<bool, String> {
+        let state = self.state_of_unit(id)?;
+        let may_go_back = record.fault_in_the_work && !matches!(next_work(&state.at.core()?).agent_may, AgentMay::AskOnly);
+        if record.state == "Cancelled" {
+            if !may_go_back {
+                return Err(format!("{step} was cancelled"));
+            }
+            let why = record.failure_log.clone().unwrap_or_default();
+            let why = format!("The last check of the whole branch failed. The statements are approved and stay.\n{why}");
+            let outcome = Outcome::RedoCode { text: state.at.text, by: Sender::Agent };
+            let next = self.before_going_back(id, state, &[why], &outcome)?;
+            return self.move_unit(id, next, outcome).map(|()| true);
+        }
+        if record.state == "Blocked" && may_go_back {
+            self.step(step, record.phase, Event::RepairRemovesNode, NO_FACTS)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Take the decision that the owner left for each unit of this run. Returns whether there was one.
+    pub(super) fn take_decisions(&mut self) -> bool {
+        let mut any = false;
+        // A unit that waits for another one, or that the driver stopped, keeps its decision for a later run.
+        let can = |u: &UnitRun| !matches!(u.end, Some(UnitEnd::Waiting(_) | UnitEnd::Stopped(_)));
+        let ids: Vec<String> = self.units.iter().filter(|(_, u)| can(u)).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            if self.closed.is_some() {
+                break;
+            }
+            match self.take_decision(&id) {
+                Ok(taken) => any |= taken,
+                Err(why) => {
+                    self.end_unit(&id, UnitEnd::Stopped(why));
+                    any = true;
+                }
+            }
+        }
+        any
+    }
+
+    fn take_decision(&mut self, id: &str) -> Result<bool, String> {
+        let repo = self.writes.repo().to_path_buf();
+        let Some(d) = left_decision(&repo, id)? else { return Ok(false) };
+        let not_taken = match &self.units[id].state {
+            None => Some("the unit did not start yet".to_string()),
+            Some(state) => does_not_count(&state.at, &d),
+        };
+        if let Some(why) = &not_taken {
+            self.writes.log(&json!({ "type": "decision-not-taken", "decision": d, "why": why, "time": now() }))?;
+        } else {
+            self.decided(id, &d)?;
+        }
+        remove_decision(&repo, id)?;
+        self.decisions.push(TakenDecision { decision: d, not_taken });
+        Ok(true)
+    }
+
+    /// T5: do what the owner decided. The command and `take_decision` checked that it counts.
+    fn decided(&mut self, id: &str, d: &UnitDecision) -> Result<(), String> {
+        let mut next = self.state_of_unit(id)?;
+        let outcome = d.decision.outcome(d.text);
+        let at = LoopState::of(&after(self.limit_of_rounds(), next.at.core()?, d.decision.outcome(d.text)));
+        match d.decision {
+            // The core hears it when the statements are merged (`approved`). The live step goes on.
+            Wish::Approve => next.said_yes = true,
+            Wish::MoreRounds => next.at = at,
+            Wish::ChangeStatements if next.at.stage == "Spec" => {
+                // The spec writer goes on, and the statement writer reads the reason after it.
+                next.at = at;
+                next.for_the_statements.push(d.why.clone());
+            }
+            Wish::ChangeStatements | Wish::ChangeSpec | Wish::RedoCode => {
+                let was_live = self.stop_step(id, next.step)?;
+                if next.at.stage == "Done" && is_in(self.writes.repo(), &next.commit, &self.plan.commit) {
+                    // Its work is in the base branch, and other work came on top of it.
+                    (next.start, next.commit) = (self.plan.commit.clone(), self.plan.commit.clone());
+                }
+                next = self.before_going_back(id, next, std::slice::from_ref(&d.why), &outcome)?;
+                next.at = at;
+                next.step = next.step.checked_add(u32::from(was_live)).ok_or("no step number is left")?;
+            }
+        }
+        if let Some(u) = self.units.get_mut(id) {
+            u.end = None;
+        }
+        self.store_unit(id, next, Some(d))
+    }
+
+    /// The owner sent the unit back, so the step with this number must not count any more. It can also be a step of an earlier
+    /// run, which this run did not take up yet. Returns whether there was one.
+    fn stop_step(&mut self, id: &str, number: u32) -> Result<bool, String> {
+        self.units.get_mut(id).ok_or("no such unit")?.step = None;
+        let start = format!("{id}.{number}-");
+        let is_it = |(name, r): &(&String, &OpRecord)| r.unit.as_deref() == Some(id) && name.starts_with(&start);
+        let Some(name) = self.records.iter().find(is_it).map(|(name, _)| name.clone()) else { return Ok(false) };
+        self.live.stop_session(&name);
+        let record = &self.records[&name];
+        if !matches!(record.state.as_str(), "Done" | "Cancelled") {
+            self.step(&name, record.phase, Event::RepairRemovesNode, NO_FACTS)?;
+        }
+        Ok(true)
+    }
+
+    /// The statements that the owner can approve now, for each unit.
+    pub(super) fn open_approvals(&self) -> BTreeMap<String, OpenApproval> {
+        let one = |(id, u): (&String, &UnitRun)| {
+            let state = u.state.as_ref()?;
+            let statements = state.statements.as_ref().filter(|_| !state.at.approved)?;
+            let open = OpenApproval {
+                text: state.at.text,
+                branch: statements_branch(&u.unit),
+                said_yes: state.said_yes,
+                merged: is_in(self.writes.repo(), statements, &self.plan.commit),
+            };
+            Some((id.clone(), open))
+        };
+        self.units.iter().filter_map(one).collect()
     }
 
     /// Hand the outcome to the core, and keep what it gives.
     fn move_unit(&mut self, id: &str, mut next: UnitState, outcome: Outcome) -> Result<(), String> {
-        let limit = self.config.project.unit_loop.attack_rounds;
         let old = next.at.clone();
-        next.at = LoopState::of(&after(limit, old.core()?, outcome));
+        next.at = LoopState::of(&after(self.limit_of_rounds(), old.core()?, outcome));
         // T9: each outcome of this module comes from the work that the core asked for, so it must change something.
         if next.at == old {
             return Err(format!("the core ignored the outcome of step {}: this is an error of the driver", next.step));
@@ -318,16 +522,29 @@ impl Run<'_> {
         self.keep_unit(id, next)
     }
 
-    /// Store the state, and then move the branch. A crash in between leaves the branch behind, and the next run brings it
-    /// on.
+    /// Store the state of a unit whose step ended.
     fn keep_unit(&mut self, id: &str, state: UnitState) -> Result<(), String> {
-        self.writes.log(&json!({ "type": "unit", "unit": id, "state": state, "time": now() }))?;
-        let repo = self.writes.repo().to_path_buf();
-        let u = self.units.get_mut(id).ok_or("no such unit")?;
-        u.step = None;
-        bring_unit_branch(&repo, &u.unit, &state.commit)?;
-        u.state = Some(state);
+        self.units.get_mut(id).ok_or("no such unit")?.step = None;
+        self.store_unit(id, state, None)
+    }
+
+    /// Store the state, and then move the branches. A crash in between leaves them behind, and the next run brings them on.
+    /// `by` is the decision of the owner that led to it. One write holds both, so a crash never loses it.
+    fn store_unit(&mut self, id: &str, state: UnitState, by: Option<&UnitDecision>) -> Result<(), String> {
+        let mut entry = json!({ "type": "unit", "unit": id, "state": state, "time": now() });
+        if let Some(d) = by {
+            entry["by_the_owner"] = json!(d);
+        }
+        self.writes.log(&entry)?;
+        self.bring_branches(id, &state)?;
+        self.units.get_mut(id).ok_or("no such unit")?.state = Some(state);
         Ok(())
+    }
+
+    fn bring_branches(&self, id: &str, state: &UnitState) -> Result<(), String> {
+        let (repo, unit) = (self.writes.repo(), &self.units[id].unit);
+        bring_unit_branch(repo, unit, &state.commit)?;
+        state.statements.as_ref().map_or(Ok(()), |commit| bring_statements_branch(repo, unit, commit))
     }
 
     /// Start the session of a step, when there is room and no other work holds the files of the unit.
@@ -356,7 +573,7 @@ impl Run<'_> {
         }
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
         if step.position == Position::Reviewer {
-            // Nobody writes in this step. What it hands in is the commit that the steps before it made.
+            // No session writes in this step. What it hands in is the commit that the steps before it made.
             record.last_commit = Some(step.from.clone());
             self.writes.store(record)?;
             let phase = record.phase;

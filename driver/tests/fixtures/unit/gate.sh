@@ -3,7 +3,7 @@
 [ -f IS_CONTROL ] && exit 1
 [ "$PDD_UNIT" = holders ] || exit 2
 case $1 in
-    spec) ! grep -q bad core/src/holders/spec.rs ;;
+    spec) [ ! -f never ] && ! grep -q bad core/src/holders/spec.rs ;;
     statements) grep -q by statements/holders/one.rs ;;
     attack) [ -n "$(git diff --name-only --diff-filter=A "$PDD_STEP_BASE" HEAD -- mutants/)" ] ;;
     kill)
@@ -14,5 +14,6 @@ case $1 in
             grep -qx "$word" statements/holders/one.rs || { echo "survivor: $word"; found=1; }
         done
         exit $found ;;
-    code) ! grep -q bad core/src/holders/decide.rs ;;
+    # The base branch can bring a rule that the code must keep.
+    code) ! grep -q bad core/src/holders/decide.rs && { [ ! -f rule ] || grep -qf rule core/src/holders/decide.rs; } ;;
 esac

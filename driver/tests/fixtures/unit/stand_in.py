@@ -9,7 +9,7 @@ Each session takes the first entry, and the last one stays:
 - red-team: the word of its mutant. A word that no statement holds survives (gate.sh).
 - reviewer: its findings.
 - "seconds": how long each session takes. "question": what "ask" asks. Both are no lists.
-- another position: "work", "bad" (work that its gate refuses), "forbidden" (a change of a mutant) or "ask".
+- another position: "wait" (until the file NOTES/go is there), "work", "bad" (work that its gate refuses), "forbidden" (a change of a mutant) or "ask".
 """
 
 import json
@@ -41,6 +41,10 @@ result = {k: [] for k in ("outputs", "events", "notes", "concerns", "deviations"
 result["status"] = "done"
 
 
+while do == "wait" and not (notes / "go").exists():
+    time.sleep(0.05)
+
+
 def write(path, text):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(text)
@@ -60,7 +64,7 @@ elif position == "spec-writer":
     write("core/src/holders/spec.rs", f"spec {op}\n")
 elif position == "statement-writer":
     old = Path("statements/holders/one.rs")
-    write(old, (old.read_text() if old.exists() else "by\n") + f"{op}\n")
+    write(old, (old.read_text() if old.exists() else "// pdd-status: red\n// pdd-claim: One.\nby\n") + f"{op}\n")
 elif position == "kill-writer":
     words = re.findall(r"survivor: (\w+)", brief["task"])
     with open("statements/holders/one.rs", "a") as file:

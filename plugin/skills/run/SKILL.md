@@ -43,8 +43,8 @@ The user asked for: $ARGUMENTS (one task id, one unit id, or nothing for the who
 | `merged` | It is in the base branch | Nothing |
 | `waiting` | `waits` says for what: often for a merge or an answer | Do that, then run again |
 | `blocked` | pdd needs a decision: a question, a finding, a gate that still fails, or a file that changed during the run | `/pdd:answer` |
-| `waits for your approval` | Only for a unit: the statements and the code are on the `branch`, and every gate passed | Read the statements on that branch. pdd cannot take the approval yet, so nothing is merged |
-| `no attack round is left` | Only for a unit: the red team still found wrong code that the statements allow. `still_open` lists it | Decide with them whether the statements miss a rule. pdd cannot take this decision yet |
+| `waits for your approval` | Only for a unit: the code is ready, and nobody approved its statements | See "The statements" below |
+| `no attack round is left` | Only for a unit: the red team still found wrong code that the statements allow. `still_open` lists it | Decide, with the commands in `choose`: more rounds, other statements, or another spec. Often the unit is too big |
 | `cancelled` | The user cancelled it earlier | Nothing |
 | `stopped` | pdd stopped by itself, and `reason` says why. Tasks that had not started end like this when another one failed badly | Solve the reason, then run again |
 | `error` | Nothing more could run, and `reason` says why | Solve the reason, then run again |
@@ -61,7 +61,14 @@ A unit is a part of the program that pdd builds in steps: the spec, the statemen
 code. `units` has one entry for each. Its steps have names such as `holders.3-attack`, and an answer names the step. After
 a crash or an answer, run again: the unit goes on at its last step.
 
-`answers_taken` lists each answer that arrived during the run. Show the user every `text`, and ask them to say so when one
+The statements: an `approval` in the entry of a unit means that its statements can be read now, also while the code is still
+written. Show the user each statement on the `branch` that it names, in plain words, with a case that it forbids. Do not
+recommend a yes only because the gates passed: they do not know what the user wants. Two things make an approval, in any
+order, and only the user can decide both: they merge that branch, and they type the command in `next`. The merge has no
+code. Then `pdd run` checks the whole branch, and `done` names the branch with the code for the second merge. When a
+statement is wrong, `/pdd:answer <unit id>` sends the unit back.
+
+`answers_taken` and `decisions_taken` list each answer and each decision that the run took. Show the user each one, and ask them to say so when one
 is not theirs, because a session could write one too. `not_taken` says why an answer changed nothing.
 
 Start your report with what needs the user: warnings, blocks and merges, in this order.

@@ -16,6 +16,7 @@ pub mod review;
 pub mod run;
 pub mod start;
 pub mod unit_branch;
+pub mod unit_decision;
 pub mod unit_state;
 pub mod waits;
 pub mod worker;
