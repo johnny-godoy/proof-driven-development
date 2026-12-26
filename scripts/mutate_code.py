@@ -51,6 +51,9 @@ then a mutant that meets every statement equals the spec, and so the
 original, and it is reported as equivalent. A mutant that fails only a
 helper's own contract, or does not compile, is not kept; the counts of each
 kind go to stderr.
+
+--part K/N makes only part K of N of the mutants (proposal 0018). A name does
+not depend on the part, so two parts never write the same file.
 """
 
 import argparse
@@ -65,7 +68,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "stage0"))
-from lib import run_verus  # noqa: E402
+from lib import part_numbers, part_of, run_verus  # noqa: E402
 
 
 STATEMENTS = set()  # filled in main
@@ -233,6 +236,19 @@ def run(repo, rel, mutated):
         return run_verus(work)
 
 
+def patch_names(muts):
+    """A name for each mutant that no other mutant of the file has."""
+    names, used = [], set()
+    for op, line, old, new, _ in muts:
+        name = base = slug(f"{op} {old} to {new} line {line}")
+        k = 2
+        while name in used:
+            name, k = f"{base}_{k}", k + 1
+        used.add(name)
+        names.append(name)
+    return names
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("file", type=Path)
@@ -240,6 +256,7 @@ def main():
     ap.add_argument("--unit", default="machine")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--part", type=part_numbers, default=(1, 1))
     a = ap.parse_args()
     repo = Path(a.repo)
     target = a.file if a.file.is_absolute() else repo / a.file
@@ -268,6 +285,8 @@ def main():
     for op, i, j, repl in (sites(text, states, routes) if states else sequence_sites(text)):
         line = text[:i].count("\n") + 1
         muts.append((op, line, text[i:j], repl, text[:i] + repl + text[j:]))
+    names = part_of(patch_names(muts), a.part)
+    muts = part_of(muts, a.part)
     with ThreadPoolExecutor(a.jobs) as pool:
         statuses = list(pool.map(lambda m: run(repo, rel, m[4]), muts))
     out = a.out or repo / "mutants" / a.unit / "code"
@@ -275,16 +294,11 @@ def main():
     out.mkdir(parents=True)
     complete = repo / "core" / "src" / a.unit / "complete.rs"
     determined = complete.exists() and re.search(r"proof\s+fn\s+statements_determine_spec\s*\(", complete.read_text())
-    summary, used = [], set()
-    for (op, line, old, new, mutated), (status, log) in zip(muts, statuses):
+    summary = []
+    for name, (op, line, old, new, mutated), (status, log) in zip(names, muts, statuses):
         failed = failed_statements(log)
         entry = {"operator": op, "line": line, "from": old, "to": new, "status": status, "failed": failed}
         if status == "verify-fail" and failed:
-            name = base = slug(f"{op} {old} to {new} line {line}")
-            k = 2
-            while name in used:
-                name, k = f"{base}_{k}", k + 1
-            used.add(name)
             diff = "".join(difflib.unified_diff(text.splitlines(True), mutated.splitlines(True),
                                                 f"a/{rel}", f"b/{rel}"))
             (out / f"{name}.patch").write_text(

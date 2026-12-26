@@ -311,6 +311,10 @@ def two_unit_controls():
     ok
 }
 """
+    muts = [("op", 1, "a", "b", str(k)) for k in range(7)]  # one line can have the same change several times
+    names = mutate_code.patch_names(muts)
+    parts = [mutate_code.part_of(names, (k, 3)) for k in (1, 2, 3)]
+    assert len(set(names)) == 7 and sorted(sum(parts, [])) == sorted(names), names
     got = sorted((op, logic[i:j], repl) for op, i, j, repl in mutate_code.sequence_sites(logic) if op != "start-index")
     report(got == [("add-step", "i += 1;", "i += 2;"), ("and-or", "&&", "||"), ("value-test", "<=", "<"),
                    ("value-test", ">", ">=")],

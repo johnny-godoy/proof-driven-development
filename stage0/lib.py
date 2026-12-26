@@ -51,6 +51,22 @@ def read(repo, path):
     return (Path(repo) / path).read_text()
 
 
+def part_of(items, part):
+    """The items of part (k, n): every n-th one, from number k on. The parts 1 to n hold each item once."""
+    k, n = part
+    if not 1 <= k <= n:
+        raise ValueError(f"there is no part {k} of {n}")
+    return items[k - 1::n]
+
+
+def part_numbers(text):
+    """(K, N) for the text "K/N"."""
+    k, n = (int(x) for x in text.split("/"))
+    if not 1 <= k <= n:
+        raise ValueError(text)
+    return k, n
+
+
 HEADER_LINE = re.compile(r"^\s*(?://|#)\s*pdd-([a-z0-9-]+):\s*(.*?)\s*$")
 
 
