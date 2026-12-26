@@ -128,6 +128,22 @@ def questionnaire_cases():
     yield case("reject eight questions in a round", "at most 7", lambda d, goal, refund: d["question"].extend(dict(goal, id=f"q-{n}") for n in "abcdef"))
     yield case("accept many questions outside an interview", None, lambda d, goal, refund: (d.pop("round"), d["question"].extend(dict(goal, id=f"q-{n}") for n in "abcdef")))
 
+    def by_pdd(d, goal, refund):
+        d.pop("round")
+        d.update(written_by="pdd")
+        refund.update(kind="decision", alternatives=["Fix s07.", "It is right."], asks={"2": [{"name": "why", "label": "Why?"}]})
+        refund.pop("default")
+        refund.pop("example", None)
+        refund["path"] = {"1": ["A"], "2": ["B"]}
+
+    def but(more):
+        return lambda d, goal, refund: (by_pdd(d, goal, refund), more(d, refund))
+    yield case("accept decision that pdd wrote", None, by_pdd)
+    yield case("reject decision that an agent wrote", "say what you recommend", but(lambda d, q: d.pop("written_by")))
+    yield case("reject decision with one answer", "two or more", but(lambda d, q: q.update(alternatives=["Fix it."])))
+    yield case("reject words for no answer", "asks.3 is no other answer", but(lambda d, q: q.update(asks={"3": []})))
+    yield case("reject decision that shows nothing", "show the answers with", but(lambda d, q: q.pop("path")))
+
 
 def judge(name, findings, expect):
     ok = not findings if expect is None else any(expect in f for f in findings)

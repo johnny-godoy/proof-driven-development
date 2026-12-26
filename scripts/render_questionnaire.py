@@ -27,6 +27,17 @@ A question with a title shows its answers as pictures, or says why not. Give one
 A file name is relative to the TOML file, and the page holds the file itself. The page must work with a keyboard, a screen
 reader, a narrow screen and both themes: scripts/page_check/check.mjs tests that in a browser.
 
+`pdd questions` writes such a file with everything that waits for the owner, and renders it with this script. No agent wrote
+its questions, so it recommends nothing, and the rules about the words do not count for it:
+
+    written_by = "pdd"        the answer text also gets one line that `pdd questions --take` reads
+    waiting = [".."]          what waits for the owner and is no question, such as a merge
+    kind = "decision"         only `alternatives`, and none is recommended
+    asks.1 = [{name = "why", label = "Which rule allows it?"}]   what the first answer needs in words. With `date = true`
+                              it asks for a date, and `min` and `max` are its limits
+    said = ".."               the words of a session or a gate, shown as they are
+    items = [".."]            a list under the question
+
 One round of an interview (proposal 0013, "The interview") sets these fields too:
 
     round = 2                          makes the file a round of an interview
@@ -103,6 +114,11 @@ article.changed{border-color:var(--mark);box-shadow:inset 4px 0 0 var(--mark)}
 .path li{position:relative;display:flex;align-items:center;max-width:205px;padding:8px 12px;border:1px solid var(--edge);border-radius:8px;background:var(--soft)}
 .path li:not(:last-child)::after{content:"";position:absolute;right:-22px;top:50%;width:18px;height:10px;transform:translateY(-50%);background:var(--edge);clip-path:polygon(0 40%,60% 40%,60% 0,100% 50%,60% 100%,60% 60%,0 60%)}
 .path li.you{background:var(--you);border:2px solid var(--mark);border-radius:20px;font-weight:600}
+.said{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere}
+.items{margin:0 0 12px;padding-left:28px;max-width:70ch}.items li{margin-bottom:6px;overflow-wrap:anywhere}
+.ask{display:block;margin:0 12px 12px;font-size:14px;font-weight:600}
+.ask input,.ask textarea{display:block;margin-top:4px;min-height:44px}
+.ask input{font:16px/1.4 Inter,system-ui,sans-serif;padding:8px 10px;border:1px solid var(--edge);border-radius:8px;background:var(--bg);color:var(--ink)}
 figure{margin:0 0 12px}figure img,figure video{display:block;max-width:100%;height:auto;border:1px solid var(--edge);border-radius:8px}figcaption{font-size:14px;color:var(--muted);margin-top:6px;max-width:70ch}
 @media(max-width:600px){.path{flex-direction:column;gap:22px;padding-left:12px}.path li{max-width:none}.path li:not(:last-child)::after{right:auto;left:18px;top:auto;bottom:-17px;transform:rotate(90deg)}}
 @media(forced-colors:active){.path li:not(:last-child)::after{background:CanvasText;forced-color-adjust:none}}
@@ -125,7 +141,7 @@ article.missing-answer{border-style:dashed;border-width:2px}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 button{font:600 16px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--edge);background:var(--bg);color:var(--ink);cursor:pointer}
 button.primary{background:var(--accent);border-color:var(--accent);color:#1a0d00}
-:focus-visible,video:focus,video:focus-within{outline:3px solid var(--mark);outline-offset:2px}
+:focus-visible,.ask input:focus,.ask input:focus-within,video:focus,video:focus-within{outline:3px solid var(--mark);outline-offset:2px}
 #status{font-size:14px;color:var(--muted);min-height:1.5em}
 </style>
 </head>
@@ -160,19 +176,27 @@ let state = {};
 try { state = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { state = {}; }
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
-const firstPick = q => q.kind === 'open' ? 'own' : q.must_choose ? '' : 'default';
+const firstPick = q => q.kind === 'open' ? 'own' : q.must_choose || q.kind === 'decision' ? '' : 'default';
+const asksOf = (q, pick) => (q.asks || {})[pick.startsWith('alt') ? +pick.slice(3) + 1 : 'default'] || [];
+const wordOf = (q, pick, name) => (choiceOf(q).words || {})[pick + '.' + name] || '';
+const put = (q, change) => { state[q.id] = { ...choiceOf(q), ...change }; update(); };
 const mustAnswer = q => firstPick(q) !== 'default';
 const choiceOf = q => state[q.id] || { pick: firstPick(q), own: '' };
 const answerOf = q => {
   const c = choiceOf(q);
   if (c.pick === 'own' && c.own.trim()) return ['own answer', c.own.trim()];
   if (c.pick === 'unknown') return ['unknown', 'I do not know.'];
+  const asks = asksOf(q, c.pick || '');
+  if (asks.length && asks.every(a => wordOf(q, c.pick, a.name).trim())) {
+    return ['alternative', [q.alternatives[+c.pick.slice(3)], ...asks.map(a => a.label + ' ' + wordOf(q, c.pick, a.name).trim())].join(' ')];
+  }
+  if (asks.length) return ['none', 'NOT ANSWERED YET: this answer needs your words'];
   if (c.pick && c.pick.startsWith('alt') && q.alternatives[+c.pick.slice(3)] != null) return ['alternative', q.alternatives[+c.pick.slice(3)]];
   if (mustAnswer(q) && c.pick !== 'default') return ['none', 'NOT ANSWERED YET'];
   return ['default', q.default];
 };
 const missing = q => answerOf(q)[0] === 'none';
-const changed = q => q.kind !== 'open' && !['default', 'none'].includes(answerOf(q)[0]);
+const changed = q => !['open', 'decision'].includes(q.kind) && !['default', 'none'].includes(answerOf(q)[0]);
 
 document.getElementById('title').textContent = D.title;
 document.getElementById('subtitle').textContent = D.subtitle;
@@ -181,6 +205,7 @@ document.getElementById('meta').textContent = [D.round && 'Round ' + D.round, fr
 document.getElementById('intro').textContent = D.intro;
 document.getElementById('nq').textContent = D.question.length;
 document.title = D.title;
+if (D.written_by) { document.querySelector('.fig.changed').hidden = true; document.getElementById('reset').textContent = 'Remove all answers'; }
 
 const nav = document.getElementById('nav');
 { const a = el('a', null, 'Your answer'); a.href = '#answer'; nav.append(a); }
@@ -197,6 +222,7 @@ if (D.requirement.length) box('What will be built', listOf(D.requirement.map(x =
 if (D.term.length) box('The words we use', listOf(D.term.map(t => t.word + ': ' + t.meaning + (t.avoid ? ' (We do not say: ' + t.avoid + '.)' : ''))));
 if (D.settled.length) box('Settled', listOf(D.settled.map(x => x.text)));
 if (D.still_open.length) box('Asked later', listOf(D.still_open));
+if (D.waiting.length) box('This waits for you too', listOf(D.waiting));
 if (D.out_of_scope.length) box('Not part of this work', listOf(D.out_of_scope));
 const qs = document.getElementById('qs');
 for (const s of D.section) {
@@ -212,6 +238,8 @@ for (const s of D.section) {
     if (q.rows.length) head.append(el('span', 'rows', 'Rows ' + q.rows.join(', ')));
     const ask = el('p', 'q', q.question); ask.id = 'ask-' + q.id;
     art.append(head, ask);
+    if (q.said) art.append(el('p', 'said', q.said));
+    if (q.items) { const u = el('ol', 'items'); for (const t of q.items) u.append(el('li', null, t)); art.append(u); }
     if (q.example) { const e = el('p', 'ex', 'Example: ' + q.example); e.id = 'ex-' + q.id; art.append(e); }
     if (q.image) {
       const f = el('figure'), im = el('img'); im.src = q.image.src; im.alt = q.image.alt;
@@ -227,17 +255,18 @@ for (const s of D.section) {
     const group = el('div'); group.setAttribute('role', 'radiogroup');
     group.setAttribute('aria-labelledby', name.id + ' ' + ask.id);
     if (q.example) group.setAttribute('aria-describedby', 'ex-' + q.id);
-    const opts = q.kind === 'open' ? [] : [['default', q.title ? 'Recommended' : 'Default', q.default]].concat(q.alternatives.map((t, i) => ['alt' + i, q.title ? 'Other answer' : 'Alternative', t]));
-    opts.push(['own', q.kind === 'open' ? 'Your answer' : 'Your own answer', '']);
+    const others = q.alternatives.map((t, i) => ['alt' + i, q.kind === 'decision' ? '' : q.title ? 'Other answer' : 'Alternative', t]);
+    const opts = q.kind === 'open' ? [] : q.kind === 'decision' ? others : [['default', q.title ? 'Recommended' : 'Default', q.default]].concat(others);
+    if (q.kind !== 'decision') opts.push(['own', q.kind === 'open' ? 'Your answer' : 'Your own answer', '']);
     if (D.round) opts.push(['unknown', 'I do not know', 'Look it up, or show me something to try.']);
     for (const [val, tag, text] of opts) {
       const choice = el('div', 'choice');
       const lab = el('label', 'opt');
       const inp = el('input'); inp.type = 'radio'; inp.name = 'r-' + q.id; inp.value = val; inp.id = 'r-' + q.id + '-' + val;
       inp.checked = choiceOf(q).pick === val;
-      const body = el('span'); body.append(el('span', 'tag', tag));
+      const body = el('span'); if (tag) body.append(el('span', 'tag', tag));
       if (text) body.append(el('span', null, text));
-      inp.addEventListener('change', () => { state[q.id] = { pick: val, own: (choiceOf(q).own || '') }; update(); });
+      inp.addEventListener('change', () => put(q, { pick: val }));
       lab.append(inp, body); choice.append(lab);
       const steps = q.path && q.path[val === 'default' ? val : val.startsWith('alt') ? String(+val.slice(3) + 1) : ''];
       if (steps) {
@@ -246,10 +275,18 @@ for (const s of D.section) {
         for (const step of steps) ol.append(el('li', step.startsWith('You: ') ? 'you' : null, step));
         inp.setAttribute('aria-describedby', ol.id); choice.append(ol);
       }
+      for (const a of asksOf(q, val)) {
+        const need = el('label', 'ask', a.label), box = el(a.date ? 'input' : 'textarea');
+        box.id = 'ask-' + q.id + '-' + val + '-' + a.name; box.className = 'words-' + q.id;
+        if (a.date) { box.type = 'date'; box.min = a.min; box.max = a.max; }
+        box.value = wordOf(q, val, a.name);
+        box.addEventListener('input', () => { inp.checked = true; put(q, { pick: val, words: { ...choiceOf(q).words, [val + '.' + a.name]: box.value } }); });
+        need.append(box); choice.append(need);
+      }
       if (val === 'own') {
         const ta = el('textarea', 'own'); ta.id = 'own-' + q.id; ta.placeholder = 'Write your answer'; ta.value = choiceOf(q).own || '';
         ta.setAttribute('aria-label', 'Your own answer: ' + (q.title || q.id));
-        ta.addEventListener('input', () => { state[q.id] = { pick: 'own', own: ta.value }; inp.checked = true; update(); });
+        ta.addEventListener('input', () => { inp.checked = true; put(q, { pick: 'own', own: ta.value }); });
         choice.append(ta);
       }
       group.append(choice);
@@ -273,7 +310,7 @@ function update() {
   document.getElementById('needed').hidden = !D.question.some(mustAnswer);
   for (const q of D.question) document.getElementById('card-' + q.id).classList.toggle('missing-answer', missing(q));
   const lines = ['Answers to ' + D.title + ': ' + D.subtitle + (from ? ' (' + from + ')' : ''),
-    'Changed from the recommended answer: ' + (ch.length ? ch.map(q => q.title || q.id).join('; ') : 'none')];
+    ...(D.written_by ? [] : ['Changed from the recommended answer: ' + (ch.length ? ch.map(q => q.title || q.id).join('; ') : 'none')])];
   if (none.length) lines.push('STILL WITHOUT AN ANSWER: ' + none.map(q => q.title || q.id).join('; '));
   lines.push('');
   if (D.understood) {
@@ -282,7 +319,16 @@ function update() {
   }
   for (const q of D.question) {
     const [kind, text] = answerOf(q);
-    lines.push((q.title || q.id) + ' (' + ({ default: 'recommended', none: 'no answer', unknown: 'does not know' }[kind] || (q.kind === 'open' ? 'open question' : kind)) + '): ' + text);
+    lines.push((q.title || q.id) + ' (' + ({ default: 'recommended', none: 'no answer', unknown: 'does not know' }[kind] || (q.kind === 'open' ? 'open question' : q.kind === 'decision' ? 'your decision' : kind)) + '): ' + text);
+  }
+  if (D.written_by) {
+    // The words can hold anything, so this is JSON on one line.
+    const given = D.question.filter(q => !missing(q)).map(q => {
+      const c = choiceOf(q);
+      if (c.pick === 'own') return { question: q.id, pick: 0, words: { text: c.own.trim() } };
+      return { question: q.id, pick: +c.pick.slice(3) + 1, words: Object.fromEntries(asksOf(q, c.pick).map(a => [a.name, wordOf(q, c.pick, a.name).trim()])) };
+    });
+    lines.push('', 'The next line is for pdd. Leave it as it is.', JSON.stringify({ pdd_answers: given }));
   }
   out.value = lines.join('\n');
 }
@@ -295,11 +341,13 @@ document.getElementById('reset').addEventListener('click', () => {
   state = {};
   for (const q of D.question) {
     for (const i of document.getElementsByName('r-' + q.id)) i.checked = i.value === firstPick(q);
-    document.getElementById('own-' + q.id).value = '';
+    const own = document.getElementById('own-' + q.id);
+    if (own) own.value = '';
+    for (const w of document.getElementsByClassName('words-' + q.id)) w.value = '';
   }
   if (D.understood) document.getElementById('correction').value = '';
   update();
-  document.getElementById('status').textContent = 'All answers are back on their defaults.';
+  document.getElementById('status').textContent = D.written_by ? 'All answers are removed.' : 'All answers are back on their defaults.';
 });
 update();
 }
@@ -321,7 +369,8 @@ def picture_problems(q):
     found, name = [], q["id"]
     path = q.get("path", {})
     if path:
-        answers = {"default": q.get("default")} | {str(i + 1): a for i, a in enumerate(q["alternatives"])}
+        first = {} if q.get("kind") == "decision" else {"default": q.get("default")}
+        answers = first | {str(i + 1): a for i, a in enumerate(q["alternatives"])}
         for key in path.keys() - answers.keys():
             found.append(f"{name}: path.{key} is no answer of this question")
         for key in answers.keys() - path.keys():
@@ -366,7 +415,7 @@ def embed(data, folder):
 def problems(data):
     """Fill in the optional fields of a questionnaire, and return what is wrong with it."""
     found = []
-    for key in ("settled", "still_open", "out_of_scope", "requirement", "term"):
+    for key in ("waiting", "settled", "still_open", "out_of_scope", "requirement", "term"):
         data.setdefault(key, [])
     sections = [s["id"] for s in data["section"]]
     ids = [q["id"] for q in data["question"]]
@@ -386,23 +435,33 @@ def problems(data):
                 found.append(f"{name}: it depends on '{other}', which this page asks: keep it for the next round")
             elif other not in settled:
                 found.append(f"{name}: it depends on '{other}', which is not settled")
-        if q.get("kind", "choice") not in ("choice", "open"):
-            found.append(f"{name}: the kind is \"choice\" or \"open\"")
+        if q.get("kind", "choice") not in ("choice", "open", "decision"):
+            found.append(f"{name}: the kind is \"choice\", \"open\" or \"decision\"")
+        for key in q.get("asks", {}):
+            if not key.isdigit() or not 1 <= int(key) <= len(q["alternatives"]):
+                found.append(f"{name}: asks.{key} is no other answer of this question")
+        if q.get("kind") == "decision":
+            if len(q["alternatives"]) < 2 or q.get("default"):
+                found.append(f"{name}: a decision has two or more alternatives and no recommended answer")
+            if "written_by" not in data:
+                found.append(f"{name}: only pdd asks without a recommended answer: say what you recommend")
         is_open = q.get("kind") == "open"
         if is_open and (q.get("default") or q["alternatives"] or q.get("must_choose")):
             found.append(f"{name}: an open question has no recommended answer, no alternatives and no must_choose")
-        if not is_open and not q.get("default"):
+        if not is_open and q.get("kind") != "decision" and not q.get("default"):
             found.append(f"{name}: a question that is not open needs a recommended answer")
             continue
         if "title" in q or "round" in data:
             if needs_pictures(data):
                 found += picture_problems(q)
+            if "written_by" in data:
+                continue
             # The house style (CLAUDE.md): a plain title, an example, a picture, and "Yes" as the recommended answer.
             if not q.get("title"):
                 found.append(f"{name}: a question of an interview needs a title")
             if not q.get("example"):
                 found.append(f"{name}: a question with a title also needs an example")
-            if not is_open and not q["default"].startswith("Yes"):
+            if q.get("default") and not q["default"].startswith("Yes"):
                 found.append(f"{name}: phrase the question so that the recommended answer starts with \"Yes\"")
             texts = [q.get("title", ""), q["question"], q.get("example", ""), q.get("default", ""), *q["alternatives"]]
             if ID.search(" ".join(texts)):
