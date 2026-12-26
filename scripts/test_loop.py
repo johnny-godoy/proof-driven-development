@@ -95,6 +95,10 @@ pub open spec fn mutant_apply_twice(x: u8, h: spec_fn(u8) -> u8) -> u8 {
 """
 
 
+UNDECIDED = "vstd::pervasive::arbitrary::<bool>()"
+UNSURE = f"({GOOD}) || {UNDECIDED}"  # holds of the spec, and Verus can say nothing about a wrong result
+
+
 def repo_with(tmp, body=GOOD, text=None, second=False):
     work = Path(tmp) / "repo"
     if work.exists():
@@ -150,8 +154,29 @@ def judge_cases():
     yield "survivor", GOOD, READY_NO_SPEND, INPUT, "survivor"
     yield "not different", GOOD, SAME, INPUT, "not-different"
     yield "killed when Verus names the false comparison", IF_FORM, BLOCKED, INPUT, "killed"
-    yield "unknown when compute cannot decide", "vstd::pervasive::arbitrary::<bool>()", BLOCKED, INPUT, "unknown"
+    yield "unknown when compute cannot decide", UNDECIDED, BLOCKED, INPUT, "unknown"
     yield "killed when the input ends in a comma", GOOD, BLOCKED, INPUT[:-1] + ",)", "killed"
+
+
+def several_statements_controls(tmp):
+    """The judge asks about all statements in one run: the kill must go to the one that rejects the mutant."""
+    failures = 0
+    rejects, name = "zz_rejects_the_mutant", "failed_gate_with_retries_goes_to_ready"
+    for what, first, second, expect in (
+            ("the statement that rejects it gets the kill, not one that accepts it", "true", GOOD, "killed"),
+            ("a statement that Verus cannot evaluate does not hide a kill", UNSURE, GOOD, "killed"),
+            ("a statement that Verus cannot evaluate is no survivor", UNSURE, "true", "unknown"),
+            ("a mutant that every statement accepts survives", "true", "true", "survivor")):
+        work = repo_with(tmp, body=first)
+        other = STATEMENT.replace("BODY", second).replace(name, rejects)
+        (work / "statements" / "machine" / f"{rejects}.rs").write_text(other)
+        check_statements.wire(work, "machine")
+        r = judge_mutant.judge(work, "machine", mutant(work, BLOCKED))
+        by = f"statements/machine/{rejects}.rs" if expect == "killed" else None
+        ok = (r["verdict"], r.get("killed_by")) == (expect, by)
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'}  judge: {what}" + ("" if ok else f": {r}"))
+    return failures
 
 
 def refusal_cases():
@@ -466,6 +491,7 @@ def main():
                 ok, got = expect in str(e), str(e)
             failures += not ok
             print(f"{'ok  ' if ok else 'FAIL'}  judge: refuse {name}" + ("" if ok else f": {got}"))
+        failures += several_statements_controls(tmp)
         failures += second_function_controls(tmp)
         failures += two_unit_controls()
         failures += equivalence_controls()
