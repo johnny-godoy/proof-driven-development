@@ -4,11 +4,12 @@
     cargo build --locked -p pdd-driver
     VERUS=... python3 scripts/replay_unit.py target/debug/pdd scripts/replay_ready.toml [--leave-out STATEMENT]
 
-It takes the files of the unit out of a copy of the repository, commits the unit file there, and types `pdd run`. Each session is
-this script again (`--session`): it hands in the finished files that its position writes, after it ran the check that its
-task names. With --leave-out, the statement writer leaves one statement out, so that a round has survivors, and the kill
-writer hands it in. It prints how each step ended, and fails when the unit does not get to the approval or when a file
-of the branch differs from the finished one.
+It takes the files of the unit out of a copy of the repository, commits the unit file there, and types `pdd run`. Then it
+merges the statements, approves them and runs pdd again, for the last check of the whole branch. Each session is this
+script again (`--session`): it hands in the finished files that its position writes, after it ran the check that its task
+names. With --leave-out, the statement writer leaves one statement out, so that a round has survivors, and the kill writer
+hands it in. It prints how each step ended, and fails when the unit does not get to its end or when a file of the branch
+differs from the finished one.
 
 It takes as long as the gates of the unit do: 46 minutes for `ready` on 4 cores. It shows that the driver and the gates
 fit together. It does not show that a real session does the work well.
@@ -113,15 +114,24 @@ def main(pdd, unit_file, left_out):
         (repo / "pdd.toml").write_text(config)
         for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "without the unit"]):
             subprocess.run([*GIT, *args], cwd=repo, check=True)
-        ran = subprocess.run([pdd, "run", unit["id"]], cwd=repo, capture_output=True, text=True, env=os.environ)
+
+        def run():
+            ran = subprocess.run([pdd, "run", unit["id"]], cwd=repo, capture_output=True, text=True, env=os.environ)
+            print(ran.stdout + ran.stderr, flush=True)
+            return json.loads(ran.stdout)["units"][0]
+
+        end = run()
+        if end["end"] == "waits for your approval":
+            approval = end["approval"]
+            subprocess.run([*GIT, "merge", "-q", "--no-ff", "-m", "merge", approval["branch"]], cwd=repo, check=True)
+            subprocess.run([pdd, "decide", unit["id"], "--text", str(approval["text"]), "approve"], cwd=repo, check=True)
+            end = run()
         log = (repo / "plan/events.jsonl").read_text().splitlines()
-        print(ran.stdout + ran.stderr)
         problems = Path(tmp) / "problems.txt"
         print(problems.read_text()[-3000:] if problems.exists() else "no session had a problem")
         for record in sorted((repo / "plan/ops").glob("*.json")):
             r = json.loads(record.read_text())
             print(f"{r['operation']}: {r['state']}", (r["survivors"] or r["failure_log"] or "")[:600], sep="\n  ")
-        end = json.loads(ran.stdout)["units"][0]["end"]
         differs = []
         for path in filter(Path.is_file, done.rglob("*")):
             file = path.relative_to(done).as_posix()
@@ -130,7 +140,7 @@ def main(pdd, unit_file, left_out):
             if path.name != "mod.rs" and subprocess.run(blob, cwd=repo, capture_output=True).stdout != path.read_bytes():
                 differs.append(file)
         print(f"{len(log)} entries in the log; files that differ from the finished unit: {differs or 'none'}")
-        if end != "waits for your approval" or differs:
+        if end["end"] != "done" or differs:
             sys.exit(1)
 
 
