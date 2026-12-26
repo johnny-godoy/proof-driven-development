@@ -9,6 +9,7 @@ Each session takes the first entry, and the last one stays:
 - red-team: the word of its mutant. A word that no statement holds survives (gate.sh).
 - reviewer: its findings.
 - "seconds": how long each session takes. "question": what "ask" asks. Both are no lists.
+- an operation that is no step of a unit writes <operation>.txt.
 - another position: "wait" (until the file NOTES/go is there), "work", "bad" (work that its gate refuses), "forbidden" (a change of a mutant) or "ask".
 """
 
@@ -60,6 +61,8 @@ elif position == "red-team":
     write(f"mutants/holders/{op.replace('.', '_').replace('-', '_')}.rs", f"word: {do}\n")
 elif do == "bad":
     write({"spec-writer": "core/src/holders/spec.rs", "implementer": "core/src/holders/decide.rs"}[position], "bad\n")
+elif "PDD_UNIT" not in os.environ:
+    write(f"{op}.txt", "done\n")
 elif position == "spec-writer":
     write("core/src/holders/spec.rs", f"spec {op}\n")
 elif position == "statement-writer":
