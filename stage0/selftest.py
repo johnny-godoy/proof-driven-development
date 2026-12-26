@@ -17,8 +17,13 @@ runs the gate with the base revision. In every file of head/ and base/,
 A negative control (reject) passes when the gate reports the expected
 finding. A positive control (accept) passes when the gate reports nothing,
 so a gate that rejects everything also fails the self-test.
+
+CI judges the mutants in parts (proposal 0016). So each control of that gate
+also runs in three parts, where one part alone must have the finding, and the
+self-test checks that no mutant and no job is lost between the parts.
 """
 
+import re
 import shutil
 import subprocess
 import sys
@@ -27,9 +32,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from gate_mutants import part_of  # noqa: E402
 from run import GATES, run_gate  # noqa: E402
 
 CONTROLS = Path(__file__).resolve().parent / "controls"
+WORKFLOW = Path(__file__).resolve().parent.parent / ".github/workflows/stage0.yml"
+PARTS = [(k, 3) for k in (1, 2, 3)]
 
 
 def commit_tree(repo, src, subs, message):
@@ -65,13 +73,73 @@ def run_case(gate, case):
         message = case / "message"
         commit_tree(repo, case / "head", subs, message.read_text() if message.exists() else "head")
         findings = run_gate(gate, repo, base)
+        parts = [run_gate(gate, repo, base, part) for part in PARTS] if gate == "mutants" else []
     if expect == "accept":
-        return not findings, findings
-    return any(reason in f for f in findings), findings
+        return not findings and not any(parts), findings + sum(parts, [])
+    found = [any(reason in f for f in part) for part in parts]
+    return any(reason in f for f in findings) and found.count(True) == (1 if parts else 0), findings
+
+
+def loses_a_mutant(split):
+    """Whether `split` loses a mutant between the parts, or gives one to two parts."""
+    for size in range(51):
+        for n in range(1, 9):
+            items = list(range(size))
+            if sorted(x for k in range(1, n + 1) for x in split(items, (k, n))) != items:
+                return True
+    return False
+
+
+def workflow_problems(text):
+    """What is wrong with how the workflow joins its jobs. An empty list means nothing."""
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n)*)", text.split("\njobs:\n")[-1] + "\n", re.M))
+    mutants, last = jobs.get("mutants", ""), jobs.get("stage0", "")
+    problems = []
+    numbers = re.findall(r"^        part: \[([\d, ]+)\]$", mutants, re.M)
+    counts = re.findall(r"--gate mutants --part \$\{\{ matrix\.part \}\}/(\d+)$", mutants, re.M)
+    if len(numbers) != 1 or len(counts) != 1 or [int(k) for k in numbers[0].split(",")] != list(range(1, int(counts[0]) + 1)):
+        problems.append("the job mutants does not run the parts 1 to N, each once")
+    needs = re.findall(r"^    needs: \[([^\]]*)\]$", last, re.M)
+    if len(needs) != 1 or {n.strip() for n in needs[0].split(",")} != set(jobs) - {"stage0"}:
+        problems.append("the job stage0 does not need every other job")
+    if "\n    if: always()\n" not in "\n" + last or "all(.[]; .result == \"success\")" not in last:
+        problems.append("the job stage0 can be skipped, and GitHub may take that for a pass")
+    if re.findall(r"stage0/run\.py (.*)$", last, re.M) != ['--base "$BASE" --except mutants']:
+        problems.append("the job stage0 does not run every gate except mutants")
+    if "continue-on-error" in text:
+        problems.append("a job or a step may fail without a result")
+    return problems
+
+
+def check_parts():
+    """(name, whether it is as expected) for each check of the parts, with broken versions that each must reject."""
+    yield "parts/accept-each-mutant-once", not loses_a_mutant(part_of)
+    yield "parts/reject-a-lost-mutant", loses_a_mutant(lambda items, part: items[part[0]::part[1]])
+    yield "parts/reject-a-mutant-in-two-parts", loses_a_mutant(lambda items, part: items[part[0] - 1:])
+    for part in ((0, 3), (4, 3), (1, 0)):
+        findings = run_gate("mutants", CONTROLS, None, part)
+        yield f"parts/reject-part-{part[0]}-of-{part[1]}", any("there is no part" in f for f in findings)
+    text = WORKFLOW.read_text()
+    problems = workflow_problems(text)
+    yield "workflow/accept-this-one" + "".join(f": {p}" for p in problems), not problems
+    for name, old, new, reason in (
+        ("a-part-is-missing", "part: [1, 2, ", "part: [1, ", "parts 1 to N"),
+        ("another-number-of-parts", "matrix.part }}/6", "matrix.part }}/7", "parts 1 to N"),
+        ("the-parts-are-not-needed", "driver, plugin, mutants]", "driver, plugin]", "need every other job"),
+        ("the-last-job-can-be-skipped", "    if: always()\n", "", "can be skipped"),
+        ("the-last-job-forgets-a-gate", "--except mutants", "--except mutants --except verify", "every gate except"),
+        ("a-part-may-fail", "    name: \"mutants ", "    continue-on-error: true\n    name: \"mutants ", "may fail"),
+    ):
+        broken = text.replace(old, new)
+        yield f"workflow/reject-{name}", broken != text and any(reason in p for p in workflow_problems(broken))
 
 
 def main():
     failed = 0
+    for name, ok in check_parts():
+        print(f"{'ok  ' if ok else 'FAIL'}  {name}")
+        failed += not ok
     for gate in GATES:
         cases = sorted(p for p in (CONTROLS / gate).iterdir() if p.is_dir()) if (CONTROLS / gate).is_dir() else []
         if not any((c / "expect").read_text().startswith("reject") for c in cases):

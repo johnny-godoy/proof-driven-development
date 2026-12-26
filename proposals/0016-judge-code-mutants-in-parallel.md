@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Proposed |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-26), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e`, section "Mechanical gates" |
@@ -69,3 +69,7 @@ Nothing gets weaker. The same Verus with the same options judges the same mutant
 ## Change History
 
 - 2026-12-26: Draft. The owner asked for it in chat: "you can make the short proposal in parallel".
+- 2026-12-26: Accepted. The owner merged this text, and then allowed the edits of `stage0/` and of the workflow in chat ("yes,
+  you may").
+- 2026-12-26: Found while building it: GitHub skips the job `stage0` when a job that it needs did not pass, and a skipped job
+  can count as a pass. The job now runs always, and first checks that every other job passed. The owner allowed this too.

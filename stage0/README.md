@@ -20,7 +20,7 @@ counts as a failure.
 | diff | `gate_diff.py` | Against the base revision, in `core/`, for every struct, enum, spec fn and public fn (a private proof or exec fn is not checked, proposal 0008): a removed item; a changed fn signature or modifier; a changed `requires`, `recommends` or `decreases`; a removed or changed `ensures` clause; a changed spec fn body; a changed struct or enum. New `ensures` clauses and new items are allowed |
 | verify | `gate_verify.py` | A Verus version other than the pin. A `core/src/lib.rs` that does not verify with `--no-cheating`. A statement file that the core crate does not include |
 | mutant-count | `gate_mutant_count.py` | A unit with fewer spec, red team or code mutants than its `[[mutants]]` entry in `trusted.toml`. CI generates the mutants before the gates run (proposal 0003), so a weakened generator shows as fewer mutants |
-| mutants | `gate_mutants.py` | An archived mutant (`mutants/**/*.patch`) that verifies (a survivor), does not apply, fails to compile, changes files outside `core/`, or lacks its header |
+| mutants | `gate_mutants.py` | An archived mutant (`mutants/**/*.patch`) that verifies (a survivor), does not apply, fails to compile, changes files outside `core/`, or lacks its header. In CI six jobs share the mutants with `--part K/6` (proposal 0016) |
 
 `selftest.py` runs every control in `controls/<gate>/<case>/` through its gate. A negative control (`reject`) must fail
 for the reason that its `expect` file names. A positive control (`accept`) must pass, so a gate that rejects everything
