@@ -2,7 +2,6 @@
 //
 //     npm ci --prefix scripts/page_check
 //     node scripts/page_check/check.mjs PAGE.html...     check pages
-//     python3 scripts/render_questionnaire.py scripts/page_check/control.toml
 //     node scripts/page_check/check.mjs --controls       check that this script finds each planted fault
 //
 // CHROME names the browser. axe-core finds what a machine can find: names, roles, contrast. The rest is tested here:
@@ -11,7 +10,8 @@
 import { chromium } from 'playwright-core';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
@@ -81,9 +81,12 @@ async function check(browser, url, change) {
   return [...found];
 }
 
-/** Each control: what is broken, how, and what the check must say. */
+/** Each control: what is broken, how, what the check must say, and the page when it is not control.html. */
+const PDD = 'control-pdd.html';
 const CONTROLS = [
   ['the good page', null, null],
+  ['the good page of `pdd questions`', null, null, PDD],
+  ['a date field without a name', () => { const d = document.querySelector('input[type=date]'); d.closest('label').replaceWith(d); }, 'has no name', PDD],
   ['a text box without a name', () => document.querySelector('textarea.own').removeAttribute('aria-label'), 'has no name'],
   ['pale text', () => { document.querySelector('.q').style.color = '#bbb'; document.querySelector('.q').style.background = '#fff'; }, 'color-contrast'],
   ['a question group without a name', () => document.querySelector('[role=radiogroup]').removeAttribute('aria-labelledby'), 'has no name'],
@@ -101,10 +104,11 @@ if (!args.length) { console.error('usage: check.mjs PAGE.html... | --controls');
 const browser = await chromium.launch({ executablePath: process.env.CHROME || '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
 let bad = 0;
 if (args[0] === '--controls') {
-  const url = new URL('./control.html', import.meta.url).href;
+  const here = name => fileURLToPath(new URL(name, import.meta.url));
+  for (const page of ['control', 'control-pdd']) execFileSync('python3', [here('../render_questionnaire.py'), here(page + '.toml')]);
   const all = await Promise.all([0, 1, 2].map(async lane => {
     const mine = [];
-    for (let i = lane; i < CONTROLS.length; i += 3) mine.push([i, await check(browser, url, CONTROLS[i][1])]);
+    for (let i = lane; i < CONTROLS.length; i += 3) mine.push([i, await check(browser, pathToFileURL(here(CONTROLS[i][3] || 'control.html')).href, CONTROLS[i][1])]);
     return mine;
   }));
   for (const [i, found] of all.flat().sort((a, b) => a[0] - b[0])) {

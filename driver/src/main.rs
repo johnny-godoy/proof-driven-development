@@ -13,6 +13,9 @@
 //! - `pdd run UNIT [REPO]`: run the steps of the unit of `plan/units/UNIT.toml`, until it waits for the owner (proposal
 //!   0014). `pdd run` does this for every unit too.
 //! - `pdd answer FILE [REPO]`: hand the owner's answer to the blocked operation that FILE names (proposal 0010, part 5).
+//! - `pdd questions [DIRECTORY]`: write one page with everything that waits for the owner, the question that stops the most
+//!   work first, to a new directory outside the repository (proposal 0014, section 7). Print its path as JSON.
+//! - `pdd questions --take FILE`: read the text that the owner copied from that page, and hand in each answer.
 //! - `pdd decide UNIT --text N approve`: the owner read text N of the statements, and each one is right. It counts when their
 //!   branch is merged too. `more-rounds` allows all attack rounds again. `change-statements`, `change-spec` and `redo-code`
 //!   send the unit back, and need `--why TEXT`. The run that is going on takes the decision, or the next one.
@@ -24,6 +27,7 @@
 //! Exit codes:
 //! - 0: the check passes, the operation is Done or merged, the answer settles the block, or the cancel or the reopen
 //!   is made. For the whole plan: no operation has a problem. Some may wait, for example for your merge.
+//!   For `questions`: the page is written, there is no question, or each answer was taken.
 //!   For `init`: the project is ready, though a file that exists may need the lines that it prints.
 //! - 1: the driver must stop, or an operation is Blocked. For one operation also: it is Cancelled or has to wait. For the
 //!   whole plan also: operations wait for each other in a circle. For `init`: the project is not ready. For `cancel` and `reopen`: nothing changed, for example
@@ -31,10 +35,12 @@
 //! - 2: a usage error.
 //! - 3: an operation is Done and nobody reviewed the change.
 
-use pdd_driver::answer::{read_answer, OwnerRules};
+use pdd_driver::answer::{read_answer, Answer, OwnerRules};
 use pdd_driver::cancel_and_reopen::{cancel, reopen, Change};
+use pdd_driver::config::Config;
 use pdd_driver::init::{init, Refused, Wanted};
 use pdd_driver::operation::{answer_operation, AnswerEnd, RunEnd, Settings};
+use pdd_driver::questions::{read_answers, waiting};
 use pdd_driver::run::{run_operation, run_plan, run_unit, OpenApproval, PlanEnd, UnitEnd};
 use pdd_driver::unit_decision::{leave_decision, UnitDecision, Wish};
 use serde_json::{json, Value};
@@ -46,6 +52,7 @@ const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --sa
                      pdd check [REPO] | pdd run | pdd run OPERATION-OR-UNIT [REPO] | pdd answer FILE [REPO] | \
                      pdd decide UNIT --text N approve|more-rounds | \
                      pdd decide UNIT --text N change-statements|change-spec|redo-code --why TEXT | \
+                     pdd questions [NEW-DIRECTORY] | pdd questions --take FILE | \
                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
 
 fn check(repo: &Path) -> ExitCode {
@@ -202,37 +209,34 @@ fn run(repo: &Path, operation: Option<&str>) -> ExitCode {
 }
 
 /// Leave a decision of the owner about a whole unit.
-fn decide(repo: &Path, unit: &str, text: &str, wish: &str, why: &str) -> ExitCode {
-    let wish = Wish::ALL.into_iter().find(|w| w.name() == wish);
-    let (Some(decision), Ok(text)) = (wish, text.parse()) else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
-    };
-    let left = leave_decision(repo, &UnitDecision { unit: unit.into(), text, decision, why: why.into() });
-    let (json, code) = match left {
+fn decision_as_json(repo: &Path, d: &UnitDecision) -> (Value, u8) {
+    match leave_decision(repo, d) {
         Ok(old) => {
-            let mut json = json!({ "decide": "left for the run", "next": format!("pdd run {unit}, if no run is going on") });
+            let next = format!("pdd run {}, if no run is going on", d.unit);
+            let mut json = json!({ "decide": "left for the run", "next": next });
             if let Some(old) = old {
                 json["replaces"] = json!(old);
             }
             (json, 0)
         }
         Err(reason) => (json!({ "decide": "nothing changed", "reason": reason }), 1),
+    }
+}
+
+fn decide(repo: &Path, unit: &str, text: &str, wish: &str, why: &str) -> ExitCode {
+    let wish = Wish::ALL.into_iter().find(|w| w.name() == wish);
+    let (Some(decision), Ok(text)) = (wish, text.parse()) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
     };
+    let (json, code) = decision_as_json(repo, &UnitDecision { unit: unit.into(), text, decision, why: why.into() });
     println!("{json}");
     ExitCode::from(code)
 }
 
-fn answer(repo: &Path, file: &Path) -> ExitCode {
-    let read = pdd_driver::config::load(repo).and_then(|c| Ok((c, read_answer(file)?)));
-    let (config, answer) = match read {
-        Ok(both) => both,
-        Err(problems) => {
-            println!("{}", json!({ "answer": "not read", "problems": problems }));
-            return ExitCode::from(1);
-        }
-    };
-    let (json, code) = match answer_operation(repo, &OwnerRules::read(&config.project), &answer) {
+/// Hand one answer to its operation, and say what became of it.
+fn answer_as_json(repo: &Path, config: &Config, answer: &Answer) -> (Value, u8) {
+    match answer_operation(repo, &OwnerRules::read(&config.project), answer) {
         Ok(AnswerEnd::Applied { ignored }) => {
             let warnings: Vec<String> = ignored
                 .iter()
@@ -252,6 +256,59 @@ fn answer(repo: &Path, file: &Path) -> ExitCode {
             (json!({ "answer": "for an older block, nothing changed", "block": answer.block }), 1)
         }
         Err(reason) => (json!({ "answer": "error", "reason": reason }), 1),
+    }
+}
+
+fn answer(repo: &Path, file: &Path) -> ExitCode {
+    let (json, code) = match pdd_driver::config::load(repo).and_then(|c| Ok((c, read_answer(file)?))) {
+        Ok((config, answer)) => answer_as_json(repo, &config, &answer),
+        Err(problems) => (json!({ "answer": "not read", "problems": problems }), 1),
+    };
+    println!("{json}");
+    ExitCode::from(code)
+}
+
+/// Write the page with everything that waits for the owner.
+fn ask(repo: &Path, config: &Config, directory: Option<&Path>) -> Result<(Value, u8), String> {
+    let waiting = waiting(repo, config)?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let new = std::env::temp_dir().join(format!("pdd-questions-{nanos}"));
+    let mut json = json!({ "questions": 0, "merges": waiting.merges });
+    if let Some(page) = waiting.write_page(repo, directory.unwrap_or(&new))? {
+        json["questions"] = page.questions.into();
+        json["on_the_next_page"] = page.later.into();
+        json["page"] = json!(page.html);
+        json["next"] = "open the page, copy the answer into a file, and type: pdd questions --take FILE".into();
+    }
+    Ok((json, 0))
+}
+
+/// Take the text that the owner copied from the page. Each answer goes the way of `pdd answer` and `pdd decide`.
+fn take(repo: &Path, config: &Config, file: &Path) -> Result<(Value, u8), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let from = read_answers(&waiting(repo, config)?, &text)?;
+    let mut code = if from.problems.is_empty() { 0 } else { 1 };
+    let mut taken = Vec::new();
+    for a in &from.answers {
+        let (mut json, its) = answer_as_json(repo, config, a);
+        json["given"] = json!(a);
+        taken.push(json);
+        code = code.max(its);
+    }
+    for d in &from.decisions {
+        let (mut json, its) = decision_as_json(repo, d);
+        json["given"] = json!(d);
+        taken.push(json);
+        code = code.max(its);
+    }
+    Ok((json!({ "taken": taken, "not_taken": from.problems }), code))
+}
+
+fn questions(work: impl Fn(&Path, &Config) -> Result<(Value, u8), String>) -> ExitCode {
+    let repo = Path::new(".");
+    let (json, code) = match pdd_driver::config::load(repo) {
+        Ok(config) => work(repo, &config).unwrap_or_else(|reason| (json!({ "questions": "error", "reason": reason }), 1)),
+        Err(problems) => (json!({ "questions": "error", "problems": problems }), 1),
     };
     println!("{json}");
     ExitCode::from(code)
@@ -339,6 +396,11 @@ fn main() -> ExitCode {
         ["run", op, repo] => run(&PathBuf::from(repo), Some(op)),
         ["answer", file] => answer(Path::new("."), Path::new(file)),
         ["answer", file, repo] => answer(&PathBuf::from(repo), Path::new(file)),
+        ["questions"] => questions(|repo, config| ask(repo, config, None)),
+        ["questions", "--take", file] => questions(|repo, config| take(repo, config, Path::new(file))),
+        ["questions", directory] if !directory.starts_with('-') => {
+            questions(|repo, config| ask(repo, config, Some(Path::new(directory))))
+        }
         ["decide", unit, "--text", text, wish] => decide(Path::new("."), unit, text, wish, ""),
         ["decide", unit, "--text", text, wish, "--why", why] => decide(Path::new("."), unit, text, wish, why),
         ["cancel", names @ ..] if !names.is_empty() => {

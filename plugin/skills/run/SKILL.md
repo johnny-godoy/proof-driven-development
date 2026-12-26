@@ -71,4 +71,5 @@ statement is wrong, `/pdd:answer <unit id>` sends the unit back.
 `answers_taken` and `decisions_taken` list each answer and each decision that the run took. Show the user each one, and ask them to say so when one
 is not theirs, because a session could write one too. `not_taken` says why an answer changed nothing.
 
-Start your report with what needs the user: warnings, blocks and merges, in this order.
+Start your report with what needs the user: warnings, blocks and merges, in this order. When two or more things wait for an
+answer, propose `/pdd:answer` without an id: it puts all of them on one page, with the one first that stops the most work.

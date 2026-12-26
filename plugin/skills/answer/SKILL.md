@@ -1,13 +1,13 @@
 ---
 name: answer
-description: Shows a blocked pdd task with its open question or review findings, asks the user to decide, and hands the answer to pdd. Also sends a pdd unit back. Use when a pdd task is blocked, or when the user wants to answer a pdd question or finding, or wants other statements, another spec or other code for a unit.
+description: Shows everything that waits for the user in pdd on one page, or one blocked task with its question or review findings, asks the user to decide, and hands the answer to pdd. Also sends a pdd unit back. Use when a pdd task is blocked, or when the user wants to answer a pdd question or finding, or wants other statements, another spec or other code for a unit.
 argument-hint: "[task or unit id]"
 ---
 
 You help the user decide about a task that pdd blocked. The decision is theirs. pdd records it as the user's answer, and
 the next session and the next reviewer follow it. So an answer that you made up would pass for the user's approval.
 
-The user asked for: $ARGUMENTS (one task id, or nothing for every blocked task)
+The user asked for: $ARGUMENTS (one task id, or nothing for everything that waits)
 
 <rules>
 - Ask the user about each question and each finding. Give a recommendation with its reason, and wait for the answer.
@@ -20,6 +20,24 @@ The user asked for: $ARGUMENTS (one task id, or nothing for every blocked task)
   session. When `pgrep -x pdd` shows no driver, the run was interrupted: tell the user, and propose `/pdd:run`, which
   goes on. Do not remove the file here.
 </rules>
+
+<one_page>
+Without a task id, start here. It is faster for the user than one question after the other, and no answer is typed twice.
+
+1. Run `pdd questions`. It changes nothing, and it also works during a run. `questions` is the number of questions, `merges`
+   lists finished work that waits for the user, and `on_the_next_page` says how many come after these. With 0 questions,
+   say what `merges` lists, and stop.
+2. Open the `page` for the user in the way that this session can: publish it as a private artifact, show the file, or give its
+   path. Do not change the page.
+3. The page recommends nothing, because a program wrote it. Read `questions.toml` beside it, and the code or the statements
+   that each question is about. Then say in the chat, for each question, what you recommend and why, with a case that shows
+   the difference. Say so when you have no good reason for either side.
+4. The user copies the text from the page and pastes it here. Write it word for word to a file outside the repository, with
+   the line for pdd, and run `pdd questions --take <file>`. Never write or change that line yourself: it is the user's
+   decision. When the user answers in the chat instead, use the steps below.
+5. Read `taken`: each entry has an `answer` or a `decide`, which the steps below explain, and `given`, which is what pdd
+   understood. `not_taken` says why something changed nothing. When there is a next page, run `pdd questions` again.
+</one_page>
 
 <steps>
 1. Find what is blocked. Each file `plan/ops/<task id>.json` is the record of one task. A task is blocked when `state`

@@ -16,5 +16,5 @@ plan/*
 !plan/operations/
 !plan/units/
 node_modules/
-# scripts/render_questionnaire.py scripts/page_check/control.toml
-scripts/page_check/control.html
+# scripts/page_check/check.mjs --controls
+scripts/page_check/control*.html

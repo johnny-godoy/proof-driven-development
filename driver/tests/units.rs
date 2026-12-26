@@ -136,6 +136,23 @@ impl Fixture {
         assert_eq!(code, Some(0), "{json}");
     }
 
+    /// `pdd questions`: what it prints, and the page file.
+    fn questions(&self, name: &str) -> (Value, String) {
+        let dir = self.root.join(name);
+        let (code, json) = self.pdd(&["questions", dir.to_str().unwrap()]);
+        assert_eq!(code, Some(0), "{json}");
+        let page = fs::read_to_string(dir.join("questions.toml")).unwrap_or_default();
+        assert_eq!(dir.join("questions.html").exists(), !page.is_empty());
+        (json, page)
+    }
+
+    /// `pdd questions --take`, with the line that the page writes for pdd.
+    fn take(&self, answers: Value) -> (Option<i32>, Value) {
+        let file = self.notes.join("copied.txt");
+        fs::write(&file, format!("Answers to What pdd needs\n\n{}\n", json!({ "pdd_answers": answers }))).unwrap();
+        self.pdd(&["questions", "--take", file.to_str().unwrap()])
+    }
+
     fn merge(&self, branch: &str) {
         git(&self.repo, &["merge", "-q", "--no-ff", "-m", "merge", branch]);
     }
@@ -557,4 +574,108 @@ fn a_text_that_changed_after_the_approval_stops_the_unit() {
     is_stopped();
     f.commit("core/src/holders/spec.rs", "spec holders.1-spec\n");
     finished(f.run(), false);
+}
+
+/// Proposal 0014, section 7: one page for everything that waits, and the answers go back without an agent.
+#[test]
+fn the_page_takes_the_approval_and_says_which_merge_is_missing() {
+    let f = Fixture::new("page", NO_GAP());
+    let (json, page) = f.questions("none");
+    assert_eq!((json["questions"].as_u64(), page.as_str()), (Some(0), ""), "nothing ran yet");
+    waits_for_approval(f.run());
+    let (json, page) = f.questions("first");
+    assert_eq!(json["questions"], 1);
+    assert!(page.contains("holders-text-1") && page.contains("One.") && page.contains("pdd/statements/holders"), "{page}");
+
+    let (code, json) = f.take(json!([{ "question": "holders-text-1", "pick": 1, "words": {} }]));
+    assert_eq!((code, &json["taken"][0]["given"]["decision"]), (Some(0), &json!("approve")), "{json}");
+    let (json, _) = f.questions("second");
+    assert_eq!(json["questions"], 0, "a decision that waits for the run is not asked again");
+    assert_eq!(json["merges"][0], "You approved the statements of holders. Merge the branch pdd/statements/holders.");
+    f.merge("pdd/statements/holders");
+    finished(f.run(), false);
+    let (json, _) = f.questions("third");
+    assert_eq!(json["merges"], json!(["Read the finished unit holders, and merge the branch pdd/unit/holders."]));
+    f.merge("pdd/unit/holders");
+    assert_eq!(f.questions("fourth").0["merges"], json!([]));
+}
+
+#[test]
+fn an_old_page_changes_nothing() {
+    let f = Fixture::new("old-page", NO_GAP());
+    waits_for_approval(f.run());
+    let why = json!([{ "question": "holders-text-1", "pick": 2, "words": { "why": "Say \"free\" too." } }]);
+    assert_eq!(f.take(why).0, Some(0));
+    waits_for_approval(f.run());
+    assert!(f.task("7-statements").contains("Say \"free\" too."));
+    let (code, json) = f.take(json!([{ "question": "holders-text-1", "pick": 1 }]));
+    assert_eq!((code, &json["taken"]), (Some(1), &json!([])));
+    assert!(json["not_taken"][0].as_str().unwrap().contains("not open any more"), "{json}");
+}
+
+/// All findings of a block need a decision, and the page never offers what the core would refuse.
+#[test]
+fn the_page_takes_a_question_and_the_findings_of_a_review() {
+    let f = Fixture::new("findings", json!({
+        "spec-writer": ["ask", "work"], "question": "May two hold it?", "red-team": [KILLED], "reviewer": [["odd", "strange"], []]
+    }));
+    blocked_at(f.run(), "1-spec");
+    let (_, page) = f.questions("question");
+    assert!(page.contains("May two hold it?"), "{page}");
+    let block = load_record(&f.repo, "holders.1-spec").unwrap().unwrap().phase;
+    let id = format!("holders.1-spec-block-{block}");
+    assert_eq!(f.take(json!([{ "question": id, "pick": 0, "words": { "text": " " } }])).0, Some(1), "no words");
+    assert_eq!(f.take(json!([{ "question": id, "pick": 0, "words": { "text": "Never two." } }])).0, Some(0));
+    blocked_at(f.run(), "4-statement-review");
+    assert!(f.session("1-spec", 2)["brief"].to_string().contains("Never two."));
+
+    let (json, page) = f.questions("findings");
+    assert_eq!(json["questions"], 2);
+    assert!(page.contains("strange") && !page.contains("Yes, but later."), "pdd.toml allows no deferral: {page}");
+    let block = load_record(&f.repo, "holders.4-statement-review").unwrap().unwrap().phase;
+    let answer = |n: u32, pick: u32, words: Value| {
+        json!({ "question": format!("holders.4-statement-review-block-{block}-finding-{n}"), "pick": pick, "words": words })
+    };
+    let (code, json) = f.take(json!([answer(1, 1, json!({}))]));
+    assert!(code == Some(1) && json["not_taken"][0].as_str().unwrap().contains("1 of 2 findings"), "{json}");
+    let clause = json!({ "clause": "requirements.md" });
+    assert_eq!(f.take(json!([answer(1, 2, clause.clone()), answer(2, 2, clause)])).0, Some(0));
+    waits_for_approval(f.run());
+}
+
+#[test]
+fn the_page_asks_after_the_last_round() {
+    let f = Fixture::new("rounds-page", json!({ "red-team": ["one", "two", "three", KILLED], "reviewer": [[]] }));
+    f.run();
+    assert!(f.questions("rounds").1.contains("holders-rounds-3"));
+    assert_eq!(f.take(json!([{ "question": "holders-rounds-3", "pick": 1 }])).0, Some(0));
+    waits_for_approval(f.run());
+}
+
+/// A page in the repository would look like a change by a session.
+#[test]
+fn the_page_is_never_written_into_the_repository() {
+    let f = Fixture::new("inside", NO_GAP());
+    waits_for_approval(f.run());
+    for dir in ["here", "plan/here", "../repo/here"] {
+        let (code, json) = f.pdd(&["questions", dir]);
+        assert!(code == Some(1) && json["reason"].as_str().unwrap().contains("in the repository"), "{json}");
+    }
+}
+
+/// With a limit in `pdd.toml`, a finding can wait, and the page allows only the days that the core accepts.
+#[test]
+fn the_page_offers_a_later_day_only_up_to_the_limit() {
+    let f = Fixture::new("later", json!({ "red-team": [KILLED], "reviewer": [["odd"], []] }));
+    let config = fs::read_to_string(f.repo.join("pdd.toml")).unwrap();
+    f.commit("pdd.toml", &format!("{config}[review]\nmax_deferral_days = 3\n"));
+    blocked_at(f.run(), "4-statement-review");
+    let page: Value = toml::from_str(&f.questions("later").1).unwrap();
+    let question = &page["question"][0];
+    assert_eq!(question["alternatives"][2], "Yes, but later.");
+    let due = &question["asks"]["3"][1];
+    let answer = |day: &Value| json!([{ "question": question["id"], "pick": 3, "words": { "reason": "First the rest.", "due": day } }]);
+    assert_eq!(f.take(answer(&json!("2099-01-01"))).0, Some(1));
+    let (code, json) = f.take(answer(&due["max"]));
+    assert_eq!((code, &json["taken"][0]["answer"]), (Some(0), &json!("applied")), "{json}");
 }
