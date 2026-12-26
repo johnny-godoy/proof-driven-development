@@ -46,8 +46,9 @@ spec_<name> in core/src/<unit>/candidates.toml, if that file exists:
     inputs = ["(seq![], |e: Entry| example_hash(e))"]
 
 A weak candidate list cannot hide a mutant: a mutant with no differing
-candidate fails the run until complete.rs proves it equivalent. A disjunction over the
-candidates is evaluated with Verus `by (compute)` and bisected to one input.
+candidate fails the run until complete.rs proves it equivalent. One Verus run asks for
+every candidate whether the mutant agrees with the spec there, `by (compute)`, and names one where it does not.
+When Verus cannot evaluate one of them, a disjunction over the candidates is bisected to one input.
 A mutant with no differing candidate is reported as "equivalent on the
 candidates": the candidates may miss its input, so this is not a proof of
 equivalence.
@@ -183,10 +184,16 @@ def find_input(repo, unit, src, cands, fn="spec_step"):
     """Search for one candidate where the mutant of `fn` differs from `fn`.
 
     Returns (input, None) when one is found, (None, "unknown") when Verus could not decide some part of the set, and
-    (None, None) when Verus showed that no candidate differs. A large set that comes back unknown is split and both
+    (None, None) when Verus showed that no candidate differs. A set that Verus cannot decide in one run is split and both
     halves are searched; only a single candidate that stays unknown makes the result unknown.
     """
+    if not cands:
+        return None, None
     mutant = rust_shapes.mutant_of(fn)
+    # `!(a != b)` is refuted exactly where they differ, and Verus stops at the first one.
+    first, _ = judge_mutant.first_refuted(repo, unit, src, [f"!({mutant}{c} != {fn}{c})" for c in cands])
+    if first is not None:
+        return (None if first == "all" else cands[first]), None
 
     def any_differs(cs):
         goal = " || ".join(f"{mutant}{c} != {fn}{c}" for c in cs)
@@ -204,7 +211,7 @@ def find_input(repo, unit, src, cands, fn="spec_step"):
             return cs[0] if answer == "true" else None
         half = len(cs) // 2
         return search(cs[:half]) or search(cs[half:])
-    found = search(cands) if cands else None
+    found = search(cands)
     return found, ("unknown" if unknown and found is None else None)
 
 

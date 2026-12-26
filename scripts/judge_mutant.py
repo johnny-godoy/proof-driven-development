@@ -29,9 +29,14 @@ or neither, which the judge records as "unknown". The questions:
    mutant equals the spec at this input: verdict "not-different".
 2. for each statement S about spec_<name>: S(input, mutant_<name>(input)). If this is false, S
    rejects the mutant's output at the input: verdict "killed by S" (the
-   first such S, in file order). If it is true for every S: "survivor".
+   one that Verus refutes first). If it is true for every S: "survivor".
 
 Anything else is "unknown". Only a refutation kills.
+
+A refutation is quick, because Verus stops there. An expression that holds is
+slow, because Verus then verifies the whole unit. So the judge asks question 1
+as "is it false that they differ?", and asks question 2 about all statements
+in one run.
 
 Exit code: 0 killed, 1 survivor, 2 unknown or not-different, 3 usage or setup
 error.
@@ -175,23 +180,37 @@ def run_probe(repo, unit, mutant_src, probe):
 
 
 def probe_line(mutant_src, probe, deps=()):
-    """The line of the probe's assert in judge.rs, as module_text lays it out."""
+    """The line of the first probe's assert in judge.rs, as module_text lays it out. Each probe has three lines."""
     text = module_text("u", mutant_src, probe, deps)
     return text[:text.index("proof fn judge_probe")].count("\n") + 2
 
 
-def evaluate(repo, unit, mutant_src, goal):
-    """Evaluate a closed boolean expression with Verus: "true", "false" or "unknown"."""
-    probe = f"proof fn judge_probe() {{\n    assert({goal}) by (compute);\n}}\n"
+def first_refuted(repo, unit, mutant_src, goals):
+    """Ask Verus about closed boolean expressions in one run. Returns the index of the one that it refutes, "all" when every
+    one holds, or None when it says neither, and the output."""
+    probe = "".join(f"proof fn judge_probe_{k}() {{\n    assert({g}) by (compute);\n}}\n" for k, g in enumerate(goals))
     line = probe_line(mutant_src, probe, spec_deps(Path(repo) / "core" / "src", unit))
     status, out = run_probe(repo, unit, mutant_src, probe)
     if status == "pass":
-        return "true", out
+        return "all", out
     errors = [line for line in out.splitlines() if line.startswith("error")]
     refuted = len(errors) == 2 and SIMPLIFIES_TO_FALSE.match(errors[0]) and errors[1].startswith("error: aborting")
-    if status == "error" and refuted and re.search(rf"--> \S*judge\.rs:{line}:", out):
-        return "false", out
-    return "unknown", out
+    places = re.findall(r"--> \S*judge\.rs:(\d+):", out)
+    if status == "error" and refuted and len(places) == 1:
+        index, rest = divmod(int(places[0]) - line, 3)
+        if rest == 0 and 0 <= index < len(goals):
+            return index, out
+    return None, out
+
+
+def evaluate(repo, unit, mutant_src, goal):
+    """Evaluate a closed boolean expression with Verus: "true", "false" or "unknown". It is quick when the answer is "true",
+    because that refutes the opposite."""
+    answer, _ = first_refuted(repo, unit, mutant_src, [f"!({goal})"])
+    if answer is not None:
+        return ("true" if answer == 0 else "false"), ""
+    answer, out = first_refuted(repo, unit, mutant_src, [goal])
+    return {"all": "true", 0: "false"}.get(answer, "unknown"), out
 
 
 def judge(repo, unit, mutant_path):
@@ -246,14 +265,23 @@ def judge(repo, unit, mutant_path):
     if differs != "true":
         result["verdict"] = "not-different" if differs == "false" else "unknown"
         return result
-    answers = {}
-    for n in names:
-        answers[n] = ask(f"{n} accepts", f"{n}({inner}{sep}{call_m})")
-        if answers[n] == "false":
-            result["verdict"] = "killed"
-            result["killed_by"] = f"statements/{unit}/{n}.rs"
+    accepts = {n: f"{n}({inner}{sep}{call_m})" for n in names}
+    answer, _ = first_refuted(repo, unit, src, list(accepts.values()))
+    if answer == "all":
+        result["runs"] += [{"question": f"{n} accepts", "goal": g, "answer": "true"} for n, g in accepts.items()]
+        result["verdict"] = "survivor"
+        return result
+    if answer is not None:
+        n = names[answer]
+        result["runs"].append({"question": f"{n} accepts", "goal": accepts[n], "answer": "false"})
+        result.update(verdict="killed", killed_by=f"statements/{unit}/{n}.rs")
+        return result
+    # Verus cannot evaluate at least one of them. Another one can still reject the mutant, so ask one at a time.
+    for n, goal in accepts.items():
+        if ask(f"{n} accepts", goal) == "false":
+            result.update(verdict="killed", killed_by=f"statements/{unit}/{n}.rs")
             return result
-    result["verdict"] = "survivor" if all(a == "true" for a in answers.values()) else "unknown"
+    result["verdict"] = "unknown"
     return result
 
 
