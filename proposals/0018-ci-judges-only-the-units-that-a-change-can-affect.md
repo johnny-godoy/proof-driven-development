@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Proposed |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-26), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e`, section "Mechanical gates" |
@@ -116,3 +116,4 @@ there ends. The strength of the script is SAMPLED ON CODE, through its controls.
 ## Change History
 
 - 2026-12-26: Draft. The owner asked in chat whether CI has impact analysis, and then for this proposal.
+- 2026-12-26: Accepted. The owner merged this text.

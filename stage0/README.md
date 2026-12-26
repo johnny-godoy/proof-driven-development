@@ -19,7 +19,7 @@ counts as a failure.
 | axioms | `gate_axioms.py` | In `core/` and `statements/`: `assume`, `admit`, `axiom fn`, `assume_specification`, `uninterp`, `unsafe`, `cfg`, `include!`, `macro_rules!`, every `verifier` attribute outside a short safe list (so `external_body`, `external`, `truncate` and `rlimit` too), and any code outside the one `verus! { }` block of a file. `trusted.toml` can allow one item at one place |
 | diff | `gate_diff.py` | Against the base revision, in `core/`, for every struct, enum, spec fn and public fn (a private proof or exec fn is not checked, proposal 0008): a removed item; a changed fn signature or modifier; a changed `requires`, `recommends` or `decreases`; a removed or changed `ensures` clause; a changed spec fn body; a changed struct or enum. New `ensures` clauses and new items are allowed |
 | verify | `gate_verify.py` | A Verus version other than the pin. A `core/src/lib.rs` that does not verify with `--no-cheating`. A statement file that the core crate does not include |
-| mutant-count | `gate_mutant_count.py` | A unit with fewer spec, red team or code mutants than its `[[mutants]]` entry in `trusted.toml`. CI generates the mutants before the gates run (proposal 0003), so a weakened generator shows as fewer mutants |
+| mutant-count | `gate_mutant_count.py` | A unit with fewer spec, red team or code mutants than its `[[mutants]]` entry in `trusted.toml`. CI generates the mutants before the gates run (proposal 0003), so a weakened generator shows as fewer mutants. A unit in `core/src/` without exactly one entry |
 | mutants | `gate_mutants.py` | An archived mutant (`mutants/**/*.patch`) that verifies (a survivor), does not apply, fails to compile, changes files outside `core/`, or lacks its header. In CI six jobs share the mutants with `--part K/6` (proposal 0016) |
 
 `selftest.py` runs every control in `controls/<gate>/<case>/` through its gate. A negative control (`reject`) must fail
@@ -44,6 +44,9 @@ CI (`.github/workflows/stage0.yml`) runs the self-test first, then the gates aga
 
 A pull request leaves out the slow jobs that it cannot affect (proposal 0017): `changed.py` has the lists of harmless files, and a
 file on no list runs everything. CI takes the lists from the base branch. A push to `main` always runs everything.
+
+A change of one unit in `core/` judges that unit and the units that use it, not the others (proposal 0018). `changed.py` reads the
+links from the code, and judges every unit when a file could hide a link. A new unit needs only its entry in `trusted.toml`.
 
 ## What stage 0 does not check
 

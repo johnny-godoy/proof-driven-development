@@ -1,5 +1,7 @@
 [[mutants]]
 unit = "u"
+file = "core/src/u/x.rs"
+functions = ["x"]
 spec = 3
 red_team = 1
 proposal = "proposals/0003-ci-generates-mutants.md"
