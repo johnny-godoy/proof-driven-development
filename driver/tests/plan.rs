@@ -143,6 +143,16 @@ impl Fixture {
         })
     }
 
+    /// `pdd questions`: how many wait, how many come later, and the text of the page.
+    fn questions(&self, name: &str) -> (u64, u64, String) {
+        let dir = self.notes.join(name);
+        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("questions").arg(&dir).current_dir(&self.repo).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let count = |name: &str| json[name].as_u64().unwrap_or(0);
+        (count("questions"), count("on_the_next_page"), fs::read_to_string(dir.join("questions.toml")).unwrap_or_default())
+    }
+
     fn log_types(&self) -> Vec<String> {
         let log = read_log(&self.repo.join("plan/events.jsonl")).unwrap();
         let entry = |c: &[u8]| serde_json::from_slice::<serde_json::Value>(c).unwrap();
@@ -910,4 +920,44 @@ fn a_gate_that_nobody_committed_stops_the_run_before_any_session() {
     let why = f.try_run("").unwrap_err();
     assert!(why.contains(".pdd/gates/new.toml is not in the commit HEAD"), "{why}");
     assert!(!f.notes.join("sessions").exists(), "no session starts");
+}
+
+/// Proposal 0013, "Waiting for the owner": the question that stops the most work comes first.
+#[test]
+fn the_page_asks_first_what_stops_the_most_work_also_through_others() {
+    let f = fixture("page-order", 1, &[
+        ("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("c", &["b"], &[], &["c.txt"]), ("d", &["c"], &[], &["d.txt"]),
+        ("e", &[], &["a.txt"], &["e.txt"]),
+    ]);
+    f.run("a=block b=block");
+    let (count, later, page) = f.questions("page");
+    assert_eq!((count, later), (2, 0));
+    assert!(page.contains("2 other tasks wait for this: c, d.") && page.contains("One other task waits for this: e."), "{page}");
+    assert!(page.find("about-b-block") < page.find("about-a-block"), "{page}");
+    f.answer("b");
+    assert_eq!(f.questions("answered").0, 1);
+}
+
+#[test]
+fn a_page_has_at_most_seven_questions() {
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let outputs = names.map(|n| [format!("{n}.txt")]);
+    let outputs = outputs.each_ref().map(|o| [o[0].as_str()]);
+    let operations: Vec<Op> = names.iter().zip(&outputs).map(|(n, o)| (*n, &[][..], &[][..], &o[..])).collect();
+    let f = fixture("page-seven", 4, &operations);
+    f.run(&names.map(|n| format!("{n}=block")).join(" "));
+    let (count, later, page) = f.questions("page");
+    assert_eq!((count, later), (7, 1));
+    assert!(page.contains("One more comes on the next page"), "{page}");
+}
+
+#[test]
+fn asking_during_a_run_does_not_disturb_it() {
+    let f = fixture("page-during", 2, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    let end = f.run_and_meanwhile("a=ask-once b=long", "a", || {
+        assert_eq!(f.questions("open").0, 1);
+        f.answer("a");
+    });
+    let ends: Vec<String> = end.operations.iter().map(|(n, e)| format!("{n} {}", words(e))).collect();
+    assert_eq!(ends, ["a done", "b done"]);
 }

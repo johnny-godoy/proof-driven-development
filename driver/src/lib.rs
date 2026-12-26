@@ -11,6 +11,7 @@ pub(crate) mod git;
 pub mod init;
 pub mod operation;
 pub mod own_writes;
+pub mod questions;
 pub mod receipts;
 pub mod review;
 pub mod run;

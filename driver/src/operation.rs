@@ -1087,6 +1087,11 @@ pub(crate) fn apply_answer(
 /// that the driver did not take yet.
 pub(crate) const LEFT_ANSWERS: &str = "plan/answers";
 
+/// Whether an answer to this operation waits for the run to take it.
+pub(crate) fn left_answer(repo: &Path, operation: &str) -> bool {
+    repo.join(LEFT_ANSWERS).join(format!("{operation}.json")).exists()
+}
+
 fn leave_answer(repo: &Path, answer: &Answer) -> Result<(), String> {
     let dir = repo.join(LEFT_ANSWERS);
     let (part, path) = (dir.join(format!("{}.part", answer.operation)), dir.join(format!("{}.json", answer.operation)));

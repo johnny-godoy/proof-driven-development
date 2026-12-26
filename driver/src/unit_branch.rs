@@ -504,6 +504,16 @@ fn statements_of(repo: &Path, unit: &Unit, commit: &str) -> Result<Vec<(String, 
     Ok(out)
 }
 
+/// What each statement of the unit says, in the plain words of its header.
+pub(crate) fn claims(repo: &Path, unit: &Unit, commit: &str) -> Result<Vec<String>, String> {
+    let claim = |(path, text): (String, String)| {
+        let line = text.lines().take(30).find(|l| header_name(l) == Some("claim"));
+        let words = line.and_then(|l| l.split_once(':')).map(|(_, words)| words.trim().to_string());
+        words.filter(|w| !w.is_empty()).unwrap_or_else(|| format!("{path} does not say its claim. Read the file."))
+    };
+    Ok(statements_of(repo, unit, commit)?.into_iter().map(claim).collect())
+}
+
 /// Mark every statement of the unit, in a new commit on top of `commit`.
 pub(crate) fn mark_statements(repo: &Path, unit: &Unit, commit: &str, mark: Mark) -> Result<String, String> {
     let mut files = files_of(repo, commit)?;

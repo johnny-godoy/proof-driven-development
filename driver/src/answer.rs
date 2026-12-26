@@ -84,6 +84,13 @@ impl OwnerRules {
         OwnerRules { today, max_deferral_days: project.review.max_deferral_days }
     }
 
+    /// The first and the last day until which a finding can be deferred, or `None` when `pdd.toml` allows no deferral.
+    pub(crate) fn first_and_last_due(&self) -> Option<(String, String)> {
+        let (today, max) = self.deferral().ok()?;
+        let day = |n: u32| Date::constant(1970, 1, 1).checked_add(jiff::Span::new().try_days(n).ok()?).ok().map(|d| d.to_string());
+        Some((day(today)?, day(today.checked_add(max)?)?))
+    }
+
     /// Today and the longest deferral, for an answer that defers a finding.
     fn deferral(&self) -> Result<(u32, u32), String> {
         let max = self.max_deferral_days.ok_or("pdd.toml gives no limit for a deferral: add [review] with max_deferral_days")?;
