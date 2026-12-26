@@ -6,8 +6,10 @@
 //!
 //! - At most `[pool] sessions` worker and reviewer sessions run at once. Gates run one at a time, because one build
 //!   already uses every processor core.
-//! - A waiting reviewer goes first, because its operation holds files until it is merged. Then the operations go in the
-//!   order of their names.
+//! - A waiting reviewer goes first, because its operation holds files until it is merged. Then the driver takes first what
+//!   needs the owner soonest: the fewest sessions until something waits for an approval or a merge, when each one passes
+//!   (proposal 0014, "Ask early"). A session that asks a question comes sooner, and nobody can know that before. Operations
+//!   with the same number go in the order of their names.
 //! - The run uses the plan and the base branch as they are in one commit, the `HEAD` of the main checkout at the start. So
 //!   a merge counts in the next run. A commit or a pull in the main checkout during the run looks like a change by a
 //!   session.
@@ -232,7 +234,7 @@ impl Run<'_> {
         if self.advance_units() {
             return true;
         }
-        let names: Vec<String> = self.doing.keys().cloned().collect();
+        let names = self.soonest_question_first();
         for name in &names {
             if let Some(done) = self.advance(name).transpose() {
                 self.keep(name, done);
@@ -261,6 +263,19 @@ impl Run<'_> {
             }
         }
         false
+    }
+
+    /// The operations of this run, the one first that needs the owner soonest.
+    fn soonest_question_first(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.doing.keys().cloned().collect();
+        // The sort keeps the order of the names where the numbers are the same.
+        names.sort_by_key(|name| match self.records[name].unit.as_ref().and_then(|id| self.stage_of(id)) {
+            Some(stage) => units::sessions_before_the_owner(stage),
+            // The session and its review, and then only the review.
+            None if self.records[name].state == "Gating" => 1,
+            None => 2,
+        });
+        names
     }
 
     fn is_idle_in(&self, name: &str, state: &str) -> bool {
