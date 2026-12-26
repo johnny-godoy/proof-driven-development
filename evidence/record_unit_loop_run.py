@@ -1,11 +1,12 @@
-"""Record the driver while it takes one unit from its file to the owner's approval.
+"""Record the driver while it takes one unit from its file to the finished code.
 
     cargo build --locked -p pdd-driver
     python3 evidence/record_unit_loop_run.py target/debug/pdd /tmp/unit.json
 
-It makes a small project in a temporary directory, types `pdd run`, answers the one question, and types `pdd run` again. The
-agent is a stand-in and the checks are small scripts (driver/tests/fixtures/unit/). Everything in the output comes from the
-driver: the states from its files in plan/ops/, the texts from what the commands print.
+It makes a small project in a temporary directory, types `pdd run`, answers the one question, merges and approves the
+statements, and types `pdd run` again after each of them. The agent is a stand-in and the checks are small scripts
+(driver/tests/fixtures/unit/). Everything in the output comes from the driver: the states from its files in plan/ops/, the
+texts from what the commands print.
 `evidence/make_unit_loop_video.mjs` turns the output into a video.
 """
 
@@ -101,6 +102,20 @@ def main():
         typed.append({"at": at, "command": "pdd answer answer.toml", "output": said.stdout + said.stderr, "answer": text})
         time.sleep(3)
         run()
+        time.sleep(4)
+        text = json.loads(typed[-1]["output"])["units"][0]["approval"]["text"]
+
+        def type_(command, *program):
+            at = now()
+            said = subprocess.run(program, cwd=repo, capture_output=True, text=True, check=True)
+            typed.append({"at": at, "command": command, "output": said.stdout if program[0] == pdd else ""})
+            time.sleep(2.5)
+
+        merge = ["git", "-c", "user.name=recording", "-c", "user.email=recording@invalid", "merge", "-q", "--no-ff", "-m", "merge"]
+        type_("git merge pdd/statements/holders", *merge, "pdd/statements/holders")
+        merged = subprocess.run(["git", "ls-files", "core/", "statements/", "mutants/"], cwd=repo, capture_output=True, text=True)
+        type_(f"pdd decide holders --text {text} approve", pdd, "decide", "holders", "--text", str(text), "approve")
+        run()
         git = lambda *args: subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True).stdout.split()
         branch = git("ls-tree", "-r", "--name-only", "pdd/unit/holders", "core/", "statements/", "mutants/")
         base = git("ls-tree", "-r", "--name-only", "HEAD", "core/", "statements/", "mutants/")
@@ -108,7 +123,8 @@ def main():
         for t in typed:
             t["output"] = clean(t["output"])
         version = subprocess.run([pdd, "--version"], capture_output=True, text=True).stdout.strip()
-    record = {"version": version, "states": states, "typed": typed, "questions": questions, "branch": branch, "base": base}
+    record = {"version": version, "states": states, "typed": typed, "questions": questions, "branch": branch, "base": base,
+              "merged": merged.stdout.split()}
     out.write_text(json.dumps(record, indent=1) + "\n")
     print(f"wrote {out}: {len(states)} changes of state in {typed[-1]['ended']} seconds")
 

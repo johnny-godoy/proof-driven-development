@@ -1,5 +1,5 @@
 #!/bin/bash
-# Show that the driver takes a unit from its file to your approval: run the real driver, and make evidence/unit-loop-run.mp4.
+# Show that the driver takes a unit from its file to the finished code: run the real driver, and make evidence/unit-loop-run.mp4.
 # It fails when the driver does not do what a caption says. Needs cargo, ffmpeg and a browser (CHROME).
 set -euo pipefail
 cd "$(dirname "$0")/.."

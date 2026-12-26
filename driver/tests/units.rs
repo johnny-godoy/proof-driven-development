@@ -125,6 +125,40 @@ impl Fixture {
         git(&self.repo, &["ls-tree", "-r", "--name-only", "pdd/unit/holders"]).lines().map(str::to_string).collect()
     }
 
+    fn pdd(&self, args: &[&str]) -> (Option<i32>, Value) {
+        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(args).current_dir(&self.repo).output().unwrap();
+        let json = serde_json::from_slice(&out.stdout);
+        (out.status.code(), json.unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&out.stderr))))
+    }
+
+    fn decide(&self, args: &[&str]) {
+        let (code, json) = self.pdd(&[&["decide", "holders", "--text"], args].concat());
+        assert_eq!(code, Some(0), "{json}");
+    }
+
+    fn merge(&self, branch: &str) {
+        git(&self.repo, &["merge", "-q", "--no-ff", "-m", "merge", branch]);
+    }
+
+    fn commit(&self, path: &str, text: &str) {
+        write(&self.repo, path, text);
+        git(&self.repo, &["add", "-A"]);
+        git(&self.repo, &["commit", "-qm", path]);
+    }
+
+    fn statement_in(&self, revision: &str) -> String {
+        git(&self.repo, &["show", &format!("{revision}:statements/holders/one.rs")])
+    }
+
+    /// A unit whose statements the owner approved and merged.
+    fn approved(test: &str, sessions: Value) -> Fixture {
+        let f = Fixture::new(test, sessions);
+        waits_for_approval(f.run());
+        f.decide(&["1", "approve"]);
+        f.merge("pdd/statements/holders");
+        f
+    }
+
     fn answer(&self, step: &str, more: &str) {
         let step = format!("holders.{step}");
         let block = load_record(&self.repo, &step).unwrap().unwrap().phase;
@@ -215,7 +249,7 @@ fn a_kill_that_leaves_a_survivor_does_not_pass() {
 fn the_driver_asks_after_the_last_round() {
     let f = Fixture::new("rounds", json!({ "red-team": ["one", "two", "three", "four"], "reviewer": [[]] }));
     let end = f.run();
-    assert!(matches!(&end, UnitEnd::AskAfterLastRound { survivors } if survivors.contains("three")), "{end:?}");
+    assert!(matches!(&end, UnitEnd::AskAfterLastRound { text: 3, survivors } if survivors.contains("three")), "{end:?}");
     assert_eq!(f.steps().iter().filter(|s| s.ends_with("attack")).count(), 3);
     assert!(!f.steps().iter().any(|s| s.contains("code")), "R1: no code before a round without a survivor");
 }
@@ -345,4 +379,182 @@ fn the_command_takes_the_name_of_a_unit_or_of_its_step() {
     f.answer("2-statements", "");
     let (code, json) = pdd("holders.2-statements");
     assert_eq!((code, &json["units"][0]["end"]), (Some(0), &json!("waits for your approval")));
+}
+
+fn finished(end: UnitEnd, is_merged: bool) {
+    assert!(matches!(&end, UnitEnd::Finished { merged, .. } if *merged == is_merged), "{end:?}");
+}
+
+const NO_GAP: fn() -> Value = || json!({ "red-team": [KILLED], "reviewer": [[]] });
+
+/// R2, T2 and T7: two merges, and between them the approval and the last check on top of the base branch.
+#[test]
+fn a_unit_is_finished_after_the_approval_and_the_merge_of_its_statements() {
+    let f = Fixture::new("approve", NO_GAP());
+    let end = f.run_all();
+    let open = &end.approvals["holders"];
+    assert_eq!((open.text, open.branch.as_str(), open.said_yes, open.merged), (1, "pdd/statements/holders", false, false));
+    let read = f.statement_in(&open.branch);
+    assert!(read.starts_with("// pdd-status: provisional\n// pdd-sha256: "), "{read}");
+    let files = git(&f.repo, &["ls-tree", "-r", "--name-only", &open.branch]);
+    assert!(files.contains("mutants/holders/") && !files.contains("decide.rs"), "the first merge has no code: {files}");
+
+    // A yes without the merge is not enough, and the page says what is missing.
+    f.decide(&["1", "approve"]);
+    let end = f.run_all();
+    assert!(end.approvals["holders"].said_yes && end.decisions[0].not_taken.is_none());
+    waits_for_approval(end.units.into_iter().next().unwrap().1);
+
+    f.merge("pdd/statements/holders");
+    // Another unit came into the base branch, and it changed the same two lists.
+    write(&f.repo, "statements/other/two.rs", "// pdd-status: frozen\n");
+    write(&f.repo, "core/src/statements.rs", "pub mod two;\n");
+    f.commit("core/src/lib.rs", "pub mod holders;\npub mod other;\n");
+    finished(f.run(), false);
+    assert!(f.statement_in("pdd/unit/holders").starts_with("// pdd-status: frozen\n// pdd-sha256: "));
+    git(&f.repo, &["merge-base", "--is-ancestor", "HEAD", "pdd/unit/holders"]);
+    let lists = git(&f.repo, &["show", "pdd/unit/holders:core/src/lib.rs"]);
+    assert!(lists.contains("pub mod other;"), "{lists}");
+    assert!(f.branch().contains(&"core/src/holders/decide.rs".to_string()));
+    assert_eq!(f.steps().last().unwrap(), "7-check");
+
+    f.merge("pdd/unit/holders");
+    finished(f.run(), true);
+}
+
+/// The merge can also come first. Then the driver waits for the yes.
+#[test]
+fn a_merge_without_a_yes_is_no_approval() {
+    let f = Fixture::new("merge-first", NO_GAP());
+    waits_for_approval(f.run());
+    f.merge("pdd/statements/holders");
+    let end = f.run_all();
+    assert!(end.approvals["holders"].merged);
+    waits_for_approval(end.units.into_iter().next().unwrap().1);
+    f.decide(&["1", "approve"]);
+    finished(f.run(), false);
+}
+
+/// T5: a change during the run stops the implementer, and the reason goes to the statement writer.
+#[test]
+fn the_owner_can_send_the_unit_back_while_the_code_is_written() {
+    let f = Fixture::new("change", json!({ "red-team": [KILLED], "reviewer": [[]], "implementer": ["wait", "work"] }));
+    let run = std::thread::scope(|s| {
+        let run = s.spawn(|| f.pdd(&["run"]));
+        while !f.notes.join("holders.5-code.1.json").exists() {
+            assert!(!run.is_finished());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        f.decide(&["1", "change-statements", "--why", "A released file has no holder."]);
+        run.join().unwrap().1
+    });
+    assert_eq!(run["decisions_taken"][0]["decision"], "change-statements");
+    assert_eq!(run["units"][0]["approval"]["text"], 2);
+    assert_eq!(load_record(&f.repo, "holders.5-code").unwrap().unwrap().state, "Cancelled");
+    assert!(f.task("6-statements").contains("A released file has no holder."));
+    let found = f.session("6-statements", 1)["found"].to_string();
+    assert!(!found.contains("decide.rs"));
+    // The old text is not the new one, so a yes to it does not count.
+    let (code, json) = f.pdd(&["decide", "holders", "--text", "1", "approve"]);
+    assert_eq!(code, Some(1));
+    assert!(json["reason"].as_str().unwrap().contains("works on text 2"), "{json}");
+}
+
+#[test]
+fn a_reason_for_the_statements_does_not_stop_the_spec_writer() {
+    let f = Fixture::new("early", json!({ "spec-writer": ["ask"], "red-team": [KILLED], "reviewer": [[]] }));
+    blocked_at(f.run(), "1-spec");
+    f.decide(&["0", "change-statements", "--why", "Think of a crash."]);
+    f.sessions_do(NO_GAP());
+    f.answer("1-spec", "");
+    waits_for_approval(f.run());
+    assert!(f.task("2-statements").contains("Think of a crash.") && !f.task("3-attack").contains("crash"));
+}
+
+#[test]
+fn the_owner_can_allow_all_rounds_again() {
+    let f = Fixture::new("more", json!({ "red-team": ["one", "two", "three", KILLED], "reviewer": [[]] }));
+    assert!(matches!(f.run(), UnitEnd::AskAfterLastRound { text: 3, .. }));
+    f.decide(&["3", "more-rounds"]);
+    waits_for_approval(f.run());
+    assert!(f.task("8-kill").contains("three"));
+}
+
+#[test]
+fn only_the_code_again_keeps_the_approval() {
+    let f = Fixture::approved("redo", NO_GAP());
+    finished(f.run(), false);
+    f.decide(&["1", "redo-code", "--why", "Too slow."]);
+    finished(f.run(), false);
+    assert_eq!(f.steps()[6..], ["7-check", "8-code", "9-code-review", "10-check"]);
+    assert!(f.task("8-code").contains("Too slow."));
+}
+
+/// A finished and merged unit goes through the loop again, on top of the base branch.
+#[test]
+fn a_merged_unit_can_be_opened_again() {
+    let f = Fixture::approved("again", NO_GAP());
+    finished(f.run(), false);
+    f.merge("pdd/unit/holders");
+    f.commit("later.md", "x\n");
+    f.decide(&["1", "change-spec", "--why", "Two holders may read."]);
+    waits_for_approval(f.run());
+    assert!(f.task("8-spec").contains("Two holders may read."));
+    assert!(f.branch().contains(&"later.md".to_string()));
+    assert_eq!(f.states().last().unwrap()["loop"]["text"], 2);
+}
+
+/// The next run takes a decision before it takes up the step of the last run.
+#[test]
+fn a_decision_between_two_runs_ends_the_open_step() {
+    let f = Fixture::new("between", json!({ "red-team": [KILLED], "reviewer": [[]], "implementer": ["ask", "work"] }));
+    blocked_at(f.run(), "5-code");
+    f.decide(&["1", "change-statements", "--why", "New words."]);
+    f.decide(&["1", "change-spec", "--why", "New rule."]);
+    let end = f.run_all();
+    assert_eq!(end.decisions.iter().map(|d| d.decision.why.as_str()).collect::<Vec<_>>(), ["New rule."]);
+    waits_for_approval(end.units.into_iter().next().unwrap().1);
+    assert_eq!(load_record(&f.repo, "holders.5-code").unwrap().unwrap().state, "Cancelled");
+    assert!(f.task("6-spec").contains("New rule."));
+}
+
+/// What another unit merged can break this one. Only the last check sees that.
+#[test]
+fn a_last_check_that_fails_goes_back_to_the_implementer() {
+    let f = Fixture::approved("check", NO_GAP());
+    f.commit("rule", "holders.8-code\n");
+    finished(f.run(), false);
+    assert_eq!(f.steps()[6..], ["7-check", "8-code", "9-code-review", "10-check"]);
+    assert!(f.task("8-code").contains("unit-code: fail"));
+}
+
+/// At most two times, and then the owner is asked. A new commit in the base branch starts the check again.
+#[test]
+fn a_last_check_that_still_fails_is_a_question_for_the_owner() {
+    let f = Fixture::approved("check-asks", NO_GAP());
+    f.commit("never", "x\n");
+    blocked_at(f.run(), "13-check");
+    blocked_at(f.run(), "13-check");
+    git(&f.repo, &["rm", "-q", "never"]);
+    git(&f.repo, &["commit", "-qm", "allowed"]);
+    finished(f.run(), false);
+    assert_eq!(f.steps().last().unwrap(), "14-check");
+}
+
+/// T2: the approved text is the text that the code was proved against.
+#[test]
+fn a_text_that_changed_after_the_approval_stops_the_unit() {
+    let f = Fixture::approved("edited", NO_GAP());
+    let is_stopped = || {
+        let end = f.run();
+        assert!(matches!(&end, UnitEnd::Stopped(why) if why.contains("changed in your branch")), "{end:?}");
+    };
+    let text = f.statement_in("HEAD");
+    f.commit("statements/holders/one.rs", &format!("{}\n", text.replace("// pdd-claim: One.", "// pdd-claim: Two.")));
+    is_stopped();
+    f.commit("statements/holders/one.rs", &format!("{text}\n"));
+    f.commit("core/src/holders/spec.rs", "another spec\n");
+    is_stopped();
+    f.commit("core/src/holders/spec.rs", "spec holders.1-spec\n");
+    finished(f.run(), false);
 }

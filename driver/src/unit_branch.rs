@@ -26,6 +26,7 @@ use crate::changes::entry_parts;
 use crate::config::Unit;
 use crate::gates::TempDir;
 use crate::git::{git, git_bytes, git_line};
+use crate::receipts::{hex, sha256};
 use crate::review::gives_instructions;
 use crate::waits::is_in;
 use crate::worker::SESSION_FILES;
@@ -439,6 +440,143 @@ pub fn take_code_out(repo: &Path, unit: &Unit, commit: &str) -> Result<String, S
     index.commit(commit, &format!("pdd: take the code of unit {} out, its statements change", unit.id))
 }
 
+/// What the header of each statement says (duty T7 of the unit `unit_loop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mark {
+    /// It may change.
+    Red,
+    /// The review is done, and the owner did not approve it yet.
+    Provisional,
+    /// The owner approved it, and it is in the base branch.
+    Frozen,
+}
+
+/// The name of a header line `// pdd-<name>: <value>`, as stage0/lib.py reads it.
+fn header_name(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    let line = line.strip_prefix("//").or_else(|| line.strip_prefix('#'))?;
+    let (name, _) = line.trim_start().strip_prefix("pdd-")?.split_once(':')?;
+    let is_plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    (!name.is_empty() && name.bytes().all(is_plain)).then_some(name)
+}
+
+/// The hash of a statement without the header lines that may change. It equals `statement_hash` of stage0/lib.py.
+fn statement_hash(text: &str) -> String {
+    let may_change = |l: &&str| matches!(header_name(l), Some("status" | "stale" | "sha256"));
+    hex(&sha256(text.split_inclusive('\n').filter(|l| !may_change(l)).collect::<String>().as_bytes()))
+}
+
+fn marked(text: &str, mark: Mark) -> Result<String, String> {
+    let (word, locked) = match mark {
+        Mark::Red => ("red", false),
+        Mark::Provisional => ("provisional", true),
+        Mark::Frozen => ("frozen", true),
+    };
+    let mut out = String::new();
+    let mut found = false;
+    // Only the first 30 lines are the header, as in stage0/lib.py.
+    for (i, line) in text.split_inclusive('\n').enumerate() {
+        match header_name(line).filter(|_| i < 30) {
+            Some("status") if !found => {
+                found = true;
+                out.push_str(&format!("// pdd-status: {word}\n"));
+                if locked {
+                    out.push_str(&format!("// pdd-sha256: {}\n", statement_hash(text)));
+                }
+            }
+            Some("status" | "sha256") => {}
+            _ => out.push_str(line),
+        }
+    }
+    if found { Ok(out) } else { Err("it has no line `pdd-status:`".into()) }
+}
+
+/// The statements of the unit in a commit: the path, the entry and the text.
+fn statements_of(repo: &Path, unit: &Unit, commit: &str) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    for (info, path) in files_of(repo, commit)? {
+        if part_of(unit, &path) == Part::Statement && path.ends_with(".rs") {
+            let hash = info.rsplit(' ').next().unwrap_or_default();
+            let text = String::from_utf8(git_bytes(repo, &["cat-file", "blob", hash])?);
+            out.push((path.clone(), text.map_err(|_| format!("{path} is not UTF-8"))?));
+        }
+    }
+    Ok(out)
+}
+
+/// Mark every statement of the unit, in a new commit on top of `commit`.
+pub(crate) fn mark_statements(repo: &Path, unit: &Unit, commit: &str, mark: Mark) -> Result<String, String> {
+    let mut files = files_of(repo, commit)?;
+    let index = Index::new(repo, repo)?;
+    for (path, text) in statements_of(repo, unit, commit)? {
+        let text = marked(&text, mark).map_err(|why| format!("{path}: {why}"))?;
+        let hash = index.run(&["hash-object", "-w", "--stdin"], text.as_bytes())?;
+        if let Some(file) = files.iter_mut().find(|(_, p)| *p == path) {
+            file.0 = format!("100644 blob {}", String::from_utf8_lossy(&hash).trim());
+        }
+    }
+    index.put(&files)?;
+    let word = match mark {
+        Mark::Red => "red",
+        Mark::Provisional => "provisional",
+        Mark::Frozen => "frozen",
+    };
+    index.commit(commit, &format!("pdd: mark the statements of unit {} {word}", unit.id))
+}
+
+/// Whether two commits have the same text of the unit: its spec, and its statements whatever their marks say.
+pub(crate) fn same_text(repo: &Path, unit: &Unit, one: &str, other: &str) -> Result<bool, String> {
+    let hashes = |commit: &str| -> Result<Vec<(String, String)>, String> {
+        let mut all: Vec<_> = files_of(repo, commit)?.into_iter().filter(|(_, p)| part_of(unit, p) == Part::Spec).collect();
+        all.extend(statements_of(repo, unit, commit)?.into_iter().map(|(path, text)| (statement_hash(&text), path)));
+        Ok(all)
+    };
+    Ok(hashes(one)? == hashes(other)?)
+}
+
+/// Bring the base branch into the work of the unit: a merge commit of `commit` and `base`, or `commit` when it holds the
+/// base already. Two units each add a line to the file that declares them, and git keeps both lines. The driver writes its
+/// two lists new. Another conflict is an error that names the files.
+pub(crate) fn merge_base_into(repo: &Path, unit: &Unit, commit: &str, base: &str) -> Result<String, String> {
+    if is_in(repo, base, commit) {
+        return Ok(commit.into());
+    }
+    let rules = TempDir::new("attributes").map_err(|e| e.to_string())?;
+    let file = rules.path().join("attributes");
+    let (parent, _) = unit.directory.rsplit_once('/').unwrap_or((".", ""));
+    let lines = ["lib.rs", "mod.rs", "statements.rs"].map(|f| format!("/{parent}/{f} merge=union\n"));
+    std::fs::write(&file, lines.concat()).map_err(|e| e.to_string())?;
+    let out = git(repo)
+        .args(["-c", &format!("core.attributesFile={}", file.display())])
+        .args(["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", commit, base])
+        .output()
+        .map_err(|e| format!("git merge-tree: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut names = text.split('\0').filter(|n| !n.is_empty());
+    let tree = names.next().unwrap_or_default().to_string();
+    match out.status.code() {
+        Some(0) => {}
+        Some(1) => {
+            let names: Vec<&str> = names.collect();
+            return Err(format!("your branch and the unit both changed {}, and git cannot join them", names.join(", ")));
+        }
+        _ => return Err(format!("git merge-tree: {}", String::from_utf8_lossy(&out.stderr).trim())),
+    }
+    let mut files = files_of(repo, &tree)?;
+    write_lists(repo, unit, &mut files)?;
+    let index = Index::new(repo, repo)?;
+    index.put(&files)?;
+    let message = format!("pdd: bring the base branch into unit {}", unit.id);
+    let who = ["-c", "user.name=pdd", "-c", "user.email=pdd@invalid"];
+    git_line(repo, &[&who[..], &["commit-tree", &index.tree()?, "-p", commit, "-p", base, "-m", &message]].concat())
+}
+
+/// The branch with the statements that wait for the owner. The owner merges it before the code. The branch of the unit goes
+/// on with the code at the same time.
+pub fn statements_branch(unit: &Unit) -> String {
+    format!("pdd/statements/{}", unit.id)
+}
+
 /// The branch of a unit. The steps of the unit build on it, and the owner merges it twice.
 pub fn unit_branch(unit: &Unit) -> String {
     format!("pdd/unit/{}", unit.id)
@@ -452,11 +590,21 @@ pub fn make_unit_branch(repo: &Path, unit: &Unit, commit: &str) -> Result<(), St
 /// Bring the branch of the unit to `commit`, where the driver's log says that it is. A crash can leave the branch away or
 /// one step behind. A branch with other work is an error, and it stays.
 pub(crate) fn bring_unit_branch(repo: &Path, unit: &Unit, commit: &str) -> Result<(), String> {
-    match git_line(repo, &["rev-parse", "--verify", "-q", &format!("refs/heads/{}", unit_branch(unit))]) {
-        Err(_) => make_unit_branch(repo, unit, commit),
+    bring(repo, &unit_branch(unit), commit)
+}
+
+/// The same for the branch with the statements that wait for the owner.
+pub(crate) fn bring_statements_branch(repo: &Path, unit: &Unit, commit: &str) -> Result<(), String> {
+    bring(repo, &statements_branch(unit), commit)
+}
+
+fn bring(repo: &Path, branch: &str, commit: &str) -> Result<(), String> {
+    let name = format!("refs/heads/{branch}");
+    match git_line(repo, &["rev-parse", "--verify", "-q", &name]) {
+        Err(_) => git_bytes(repo, &["branch", "--no-track", branch, commit]).map(|_| ()),
         Ok(at) if at == commit => Ok(()),
-        Ok(at) => move_unit_branch(repo, unit, &at, commit)
-            .map_err(|_| format!("the branch {} has work that is not of pdd: it is at {at}, not {commit}", unit_branch(unit))),
+        Ok(at) if is_in(repo, &at, commit) => git_bytes(repo, &["update-ref", &name, commit, &at]).map(|_| ()),
+        Ok(at) => Err(format!("the branch {branch} has work that is not of pdd: it is at {at}, not {commit}")),
     }
 }
 
@@ -473,6 +621,19 @@ pub fn move_unit_branch(repo: &Path, unit: &Unit, from: &str, to: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The hash must be the one that stage0/gate_frozen.py wants, so this uses a statement that this repository froze.
+    #[test]
+    fn a_mark_changes_only_the_header_and_has_the_hash_of_stage_0() {
+        let frozen = include_str!("../../statements/ready/accepted_plan_has_unique_names.rs");
+        let red = marked(frozen, Mark::Red).unwrap();
+        assert!(red.starts_with("// pdd-status: red\n// pdd-method-commit:"));
+        assert_eq!(marked(&red, Mark::Frozen).unwrap(), frozen);
+        let provisional = marked(frozen, Mark::Provisional).unwrap();
+        assert_eq!(provisional, frozen.replace("pdd-status: frozen", "pdd-status: provisional"));
+        assert_ne!(statement_hash(&frozen.replace("out ==>", "!out ==>")), statement_hash(frozen));
+        assert!(marked("fn f() {}\n", Mark::Red).is_err());
+    }
 
     /// Else a session could write a file whose name a hidden file has already, and replace it without knowing.
     #[test]
