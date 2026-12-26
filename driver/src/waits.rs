@@ -178,7 +178,9 @@ pub(crate) fn all_finished(repo: &Path, plan: &Plan, records: &Records, op: &Ope
 fn holders<'a>(repo: &Path, records: &'a Records, base: &str, asking: &str) -> Vec<(&'a str, &'a Files)> {
     let mine = records.get(asking).filter(|r| r.held.is_some());
     let is_later = |r: &OpRecord| r.reopened && mine.is_some_and(|m| m.held_since < r.held_since);
-    let holds = |r: &OpRecord| r.state != "Cancelled" && !is_merged(repo, r, base) && !is_later(r);
+    // The steps of one unit come one after the other, on the same files.
+    let unit = records.get(asking).and_then(|r| r.unit.as_ref());
+    let holds = |r: &OpRecord| (unit.is_none() || r.unit.as_ref() != unit) && r.state != "Cancelled" && !is_merged(repo, r, base) && !is_later(r);
     let held = records.iter().filter_map(|(name, r)| r.held.as_ref().filter(|_| holds(r)).map(|h| (name.as_str(), h)));
     held.collect()
 }

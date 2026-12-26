@@ -210,7 +210,7 @@ fn a_file_that_exists_stays_and_its_new_content_is_printed() {
     assert!(before.iter().all(|(file, text)| after[file] == *text));
     assert!(done.has_gate && done.written.len() == 5, "{done:?}");
     let not_written: BTreeMap<_, _> = done.not_written.iter().map(|n| (n.file.as_str(), n.content.as_str())).collect();
-    assert_eq!(not_written[".gitignore"], "# Files of pdd that nobody commits\n.pdd/work/\n!plan/operations/\n");
+    assert_eq!(not_written[".gitignore"], "# Files of pdd that nobody commits\n.pdd/work/\n!plan/operations/\n!plan/units/\n");
     assert!(not_written["pdd.toml"].contains("code = 2"));
     assert!(done.warnings[0].contains("files in plan/"));
     assert!(done.report().1);
@@ -321,7 +321,7 @@ fn what_the_project_has_already_is_named_when_it_does_not_fit() {
     write(&dir, ".gitignore", "plan/\n");
     let done = prepare(&dir, &wanted()).unwrap();
     assert!(done.warnings[0].contains(".gitignore:1:plan/."), "{done:?}");
-    for fits in ["plan/*\n", "plan/*\n!plan/operations/\n!plan/operations/*\n"] {
+    for fits in ["plan/*\n", "plan/*\n!plan/operations/\n!plan/units/\n!plan/operations/*\n"] {
         write(&dir, ".gitignore", fits);
         assert!(prepare(&dir, &wanted()).unwrap().warnings.is_empty(), "{fits}");
     }

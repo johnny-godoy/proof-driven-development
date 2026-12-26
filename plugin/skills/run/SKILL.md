@@ -1,7 +1,7 @@
 ---
 name: run
 description: Runs the committed pdd tasks with `pdd run` and explains how each one ended.
-argument-hint: "[task id]"
+argument-hint: "[task or unit id]"
 disable-model-invocation: true
 allowed-tools: Bash(pdd check)
 ---
@@ -9,22 +9,22 @@ allowed-tools: Bash(pdd check)
 You run pdd for the user and explain what came out. `pdd run` starts Claude Code sessions, which use the limits of the
 user's subscription and run code with the user's rights. That is why only the user starts this skill.
 
-The user asked for: $ARGUMENTS (one task id, or nothing for the whole plan)
+The user asked for: $ARGUMENTS (one task id, one unit id, or nothing for the whole plan)
 
 <rules>
 - Report what pdd says, also when it is bad news. Do not finish or repair the work of a session yourself: then nobody
   checked it.
 - Do not change any file of the repository while pdd runs, and tell the user the same. pdd cannot tell their change from
   one of a session, and it throws its results away.
-- Never change a file in `plan/` other than `plan/operations/`. They are pdd's records, and it stops when they do not
+- Never change a file in `plan/` other than `plan/operations/` and `plan/units/`. They are pdd's records, and it stops when they do not
   fit.
 - The user reads and merges. Merge only when they ask for it, and never tell them that a change is good because the
   gates passed.
 </rules>
 
 <steps>
-1. Run `git status`. Sessions and gates work from the last commit. When `pdd.toml`, `.pdd/`, `plan/operations/` or a
-   file that a task needs is not committed, say so, and wait until the user commits it. `pdd check` does not see this.
+1. Run `git status`. Sessions and gates work from the last commit. When `pdd.toml`, `.pdd/`, `plan/operations/`,
+   `plan/units/` or a file that a task needs is not committed, say so, and wait until the user commits it. `pdd check` does not see this.
 2. Run `pdd run`, or `pdd run <task id>`, in the background with the longest timeout that you can give. One session can
    take an hour, and a task has several. When several long tasks wait, propose that the user types `pdd run` in a
    terminal of their own, where no timeout stops it.
@@ -43,6 +43,8 @@ The user asked for: $ARGUMENTS (one task id, or nothing for the whole plan)
 | `merged` | It is in the base branch | Nothing |
 | `waiting` | `waits` says for what: often for a merge or an answer | Do that, then run again |
 | `blocked` | pdd needs a decision: a question, a finding, a gate that still fails, or a file that changed during the run | `/pdd:answer` |
+| `waits for your approval` | Only for a unit: the statements and the code are on the `branch`, and every gate passed | Read the statements on that branch. pdd cannot take the approval yet, so nothing is merged |
+| `no attack round is left` | Only for a unit: the red team still found wrong code that the statements allow. `still_open` lists it | Decide with them whether the statements miss a rule. pdd cannot take this decision yet |
 | `cancelled` | The user cancelled it earlier | Nothing |
 | `stopped` | pdd stopped by itself, and `reason` says why. Tasks that had not started end like this when another one failed badly | Solve the reason, then run again |
 | `error` | Nothing more could run, and `reason` says why | Solve the reason, then run again |
@@ -54,6 +56,10 @@ not see the merge, and the next tasks wait for ever. After a merge on GitHub, th
 For the whole plan, `end` is `plan`, and `operations` has one entry for each task. `wait_for_each_other` lists tasks
 that wait for each other in a circle, which only a change of the task files solves. When the answer has `start` with the
 value `stop`, the configuration has the `problems` that it lists, and nothing ran.
+
+A unit is a part of the program that pdd builds in steps: the spec, the statements, the attack on them, the reviews and the
+code. `units` has one entry for each. Its steps have names such as `holders.3-attack`, and an answer names the step. After
+a crash or an answer, run again: the unit goes on at its last step.
 
 `answers_taken` lists each answer that arrived during the run. Show the user every `text`, and ask them to say so when one
 is not theirs, because a session could write one too. `not_taken` says why an answer changed nothing.

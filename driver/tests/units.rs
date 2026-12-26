@@ -1,0 +1,348 @@
+//! The loop of a unit with a stand-in for `claude` (proposal 0014, part 4). The duties T1 to T10 are in the spec of the unit
+//! `unit_loop`. The gates are small scripts here (fixtures/unit/gate.sh); `scripts/test_loop.py` tests the real ones.
+
+use pdd_driver::config::load;
+use pdd_driver::operation::{load_record, Settings};
+use pdd_driver::receipts::{append_record, read_log, verify_log};
+use pdd_driver::run::{run_plan, PlanEnd, UnitEnd};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+const POSITIONS: [&str; 6] = ["spec-writer", "statement-writer", "red-team", "kill-writer", "implementer", "reviewer"];
+const KILLED: &str = "by";
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let who = ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main"];
+    let out = Command::new("git").args(who).args(args).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn write(dir: &Path, path: &str, text: &str) {
+    fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+    fs::write(dir.join(path), text).unwrap();
+}
+
+struct Fixture {
+    root: PathBuf,
+    repo: PathBuf,
+    notes: PathBuf,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Fixture {
+    /// A repository with one unit. `sessions` says what the stand-in does in each position.
+    fn new(test: &str, sessions: Value) -> Fixture {
+        let root = std::env::temp_dir().join(format!("pdd-units-{}-{test}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let f = Fixture { repo: root.join("repo"), notes: root.join("notes"), root };
+        fs::create_dir_all(&f.notes).unwrap();
+        f.sessions_do(sessions);
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unit");
+        write(&f.repo, "pdd.toml", &format!(
+            "[budgets.retries]\nunit-code = 1\n[humans.owner]\ntime_zone = \"UTC\"\n[loop]\nattack_rounds = 3\n\
+             [worker]\ncommand = [\"python3\", \"{}\", \"{}\"]\n",
+            fixtures.join("stand_in.py").display(), f.notes.display(),
+        ));
+        for step in ["spec", "statements", "attack", "kill", "code"] {
+            write(&f.repo, &format!(".pdd/gates/unit-{step}.toml"), &format!(
+                "name = \"unit-{step}\"\nkinds = [\"unit-{step}\"]\nwhen = \"every-commit\"\ncost_rank = 1\n\
+                 command = [\"sh\", \"{{base}}/gate.sh\", \"{step}\"]\ninputs = []\nnegative_controls = [\"refused\"]\n"
+            ));
+            write(&f.repo, &format!(".pdd/controls/unit-{step}/refused/IS_CONTROL"), "x\n");
+        }
+        fs::copy(fixtures.join("gate.sh"), f.repo.join("gate.sh")).unwrap();
+        for p in POSITIONS {
+            write(&f.repo, &format!(".claude/agents/{p}.md"), &format!("You are the {p}.\n"));
+        }
+        write(&f.repo, ".gitignore", "plan/*\n!plan/operations/\n!plan/units/\n.pdd/work/\n");
+        write(&f.repo, "core/src/lib.rs", "pub mod holders;\n");
+        write(&f.repo, "requirements.md", "One holder.\n");
+        write(&f.repo, "plan/units/holders.toml", &unit_file("holders", &[]));
+        git(&f.repo, &["init", "-q"]);
+        git(&f.repo, &["add", "-A"]);
+        git(&f.repo, &["commit", "-qm", "fixture"]);
+        f
+    }
+
+    fn sessions_do(&self, sessions: Value) {
+        fs::write(self.notes.join("do.json"), sessions.to_string()).unwrap();
+    }
+
+    fn run_all(&self) -> PlanEnd {
+        let config = load(&self.repo).unwrap();
+        let s = Settings {
+            worker_command: config.project.worker.command.clone(),
+            worker_timeout: Duration::from_secs(20),
+            gate_timeout: Duration::from_secs(20),
+            model: "stand-in".into(),
+        };
+        let end = run_plan(&self.repo, &config, &s).unwrap();
+        assert!(verify_log(&self.repo.join("plan/events.jsonl")).unwrap());
+        end
+    }
+
+    fn run(&self) -> UnitEnd {
+        self.run_all().units.remove(0).1
+    }
+
+    fn log(&self) -> Vec<Value> {
+        let log = read_log(&self.repo.join("plan/events.jsonl")).unwrap();
+        log.entries.iter().map(|e| serde_json::from_slice(&e.content).unwrap()).collect()
+    }
+
+    fn states(&self) -> Vec<Value> {
+        self.log().into_iter().filter(|e| e["type"] == "unit").map(|mut e| e["state"].take()).collect()
+    }
+
+    /// Every step that started, in the order in which they did.
+    fn steps(&self) -> Vec<String> {
+        let started = |e: &Value| e["event"] == "SlotAssigned" && e["outcome"] == "stepped";
+        let name = |e: Value| e["operation"].as_str().unwrap().strip_prefix("holders.").unwrap().to_string();
+        self.log().into_iter().filter(started).map(name).collect()
+    }
+
+    /// What session `count` of a step was told and found.
+    fn session(&self, step: &str, count: u32) -> Value {
+        let path = self.notes.join(format!("holders.{step}.{count}.json"));
+        serde_json::from_slice(&fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))).unwrap()
+    }
+
+    fn task(&self, step: &str) -> String {
+        self.session(step, 1)["brief"]["task"].as_str().unwrap().to_string()
+    }
+
+    /// The files of the unit branch.
+    fn branch(&self) -> Vec<String> {
+        git(&self.repo, &["ls-tree", "-r", "--name-only", "pdd/unit/holders"]).lines().map(str::to_string).collect()
+    }
+
+    fn answer(&self, step: &str, more: &str) {
+        let step = format!("holders.{step}");
+        let block = load_record(&self.repo, &step).unwrap().unwrap().phase;
+        let file = self.notes.join("answer.toml");
+        fs::write(&file, format!("operation = \"{step}\"\nblock = {block}\ntext = \"Go on.\"\n{more}")).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("answer").args([&file, &self.repo]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    }
+}
+
+fn unit_file(id: &str, after: &[&str]) -> String {
+    format!(
+        "id = \"{id}\"\npurpose = \"Who holds a file.\"\nrequirements = [\"requirements.md\"]\n\
+         directory = \"core/src/{id}\"\nfunctions = [\"holder\"]\nafter = {after:?}\n"
+    )
+}
+
+fn waits_for_approval(end: UnitEnd) {
+    assert!(matches!(&end, UnitEnd::WaitForApproval { not_reviewed, .. } if not_reviewed.is_empty()), "{end:?}");
+}
+
+fn blocked_at(end: UnitEnd, name: &str) {
+    assert!(matches!(&end, UnitEnd::Blocked { step, .. } if *step == format!("holders.{name}")), "{end:?}");
+}
+
+/// The whole table "The steps of a unit", up to the approval: a survivor, a kill, and a round with none.
+#[test]
+fn a_unit_runs_from_its_file_to_the_approval() {
+    let f = Fixture::new("whole", json!({ "red-team": ["gap", KILLED], "reviewer": [[]] }));
+    let head = git(&f.repo, &["rev-parse", "HEAD"]);
+    waits_for_approval(f.run());
+    assert_eq!(f.steps(), [
+        "1-spec", "2-statements", "3-attack", "4-kill", "5-attack", "6-statement-review", "7-code", "8-code-review",
+    ]);
+    assert!(f.task("4-kill").contains("survivor: gap"));
+    let last = f.states().pop().unwrap();
+    // T1: the statements and the kill each handed in a new text.
+    assert_eq!(last["loop"], json!({
+        "stage": "BranchCheck", "text": 2, "approved": false, "rounds_left": 1, "send_backs_left": 2
+    }));
+    assert_eq!(git(&f.repo, &["rev-parse", "pdd/unit/holders"]), last["commit"]);
+    assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), head, "the driver does not merge");
+    let files = f.branch();
+    for file in ["core/src/holders/decide.rs", "core/src/holders/spec.rs", "statements/holders/one.rs"] {
+        assert!(files.contains(&file.to_string()), "{file}: {files:?}");
+    }
+    assert_eq!(files.iter().filter(|p| p.starts_with("mutants/")).count(), 2);
+    assert_eq!(f.session("1-spec", 1)["unit"], "holders");
+}
+
+#[test]
+fn no_session_finds_what_its_position_must_not_see() {
+    let f = Fixture::new("hidden", json!({ "red-team": ["gap", KILLED], "reviewer": [[], ["code: x"], []] }));
+    waits_for_approval(f.run());
+    let hidden = [
+        ("1-spec", vec!["statements/", "mutants/", "decide.rs"]),
+        ("2-statements", vec!["mutants/", "decide.rs"]),
+        ("5-attack", vec!["decide.rs"]),
+        ("4-kill", vec!["decide.rs"]),
+        ("6-statement-review", vec!["mutants/"]),
+        ("7-code", vec!["mutants/"]),
+        ("8-code-review", vec!["mutants/"]),
+    ];
+    for (step, names) in hidden {
+        let session = f.session(step, 1);
+        let all = format!("{}{}", session["found"], session["change"]);
+        names.iter().for_each(|n| assert!(!all.contains(n), "{step} finds {n}: {all}"));
+    }
+    let change = f.session("8-code-review", 1)["change"].to_string();
+    assert!(change.contains("code holders.7-code"), "{change}");
+}
+
+/// T2: the round counts only with every earlier mutant. The second red team writes a mutant that is killed, and the first
+/// one survives again because the kill writer did not kill it: its own gate refuses that.
+#[test]
+fn a_kill_that_leaves_a_survivor_does_not_pass() {
+    let f = Fixture::new("kill", json!({ "red-team": ["gap"], "kill-writer": ["ask"], "reviewer": [[]] }));
+    blocked_at(f.run(), "4-kill");
+    f.sessions_do(json!({ "red-team": ["crash"] }));
+    // With no survivor named in its task a session could not know the word.
+    f.answer("4-kill", "");
+    blocked_at(f.run(), "5-attack");
+    let record = load_record(&f.repo, "holders.5-attack").unwrap().unwrap();
+    assert!(record.failure_log.unwrap().contains("unit-kill: unknown"), "a broken judge is no survivor");
+}
+
+#[test]
+fn the_driver_asks_after_the_last_round() {
+    let f = Fixture::new("rounds", json!({ "red-team": ["one", "two", "three", "four"], "reviewer": [[]] }));
+    let end = f.run();
+    assert!(matches!(&end, UnitEnd::AskAfterLastRound { survivors } if survivors.contains("three")), "{end:?}");
+    assert_eq!(f.steps().iter().filter(|s| s.ends_with("attack")).count(), 3);
+    assert!(!f.steps().iter().any(|s| s.contains("code")), "R1: no code before a round without a survivor");
+}
+
+#[test]
+fn a_finding_sends_the_unit_back_to_the_writer_that_it_names() {
+    let f = Fixture::new("back", json!({
+        "red-team": [KILLED], "reviewer": [[], ["code: slow", "statements: a gap"], [], ["code: wrong"], []]
+    }));
+    waits_for_approval(f.run());
+    assert_eq!(f.steps(), [
+        "1-spec", "2-statements", "3-attack", "4-statement-review", "5-code", "6-code-review",
+        "7-statements", "8-attack", "9-statement-review", "10-code", "11-code-review", "12-code", "13-code-review",
+    ]);
+    // T5: the reasons reach the session, and only that one.
+    assert!(f.task("7-statements").contains("statements: a gap") && !f.task("8-attack").contains("a gap"));
+    assert!(f.task("12-code").contains("code: wrong"));
+    // T6: no writer of statements finds code. After `code:` the implementer finds its own.
+    assert!(!f.session("7-statements", 1)["found"].to_string().contains("decide.rs"));
+    assert!(!f.session("10-code", 1)["found"].to_string().contains("decide.rs"));
+    assert!(f.session("12-code", 1)["found"].to_string().contains("decide.rs"));
+}
+
+/// T4: at most two times, and never on a finding that does not say what must change.
+#[test]
+fn a_finding_that_an_agent_may_not_act_on_is_a_question_for_the_owner() {
+    let f = Fixture::new("asks", json!({ "red-team": [KILLED], "reviewer": [["statements: a"], ["spec: b"], ["statements: c"]] }));
+    blocked_at(f.run(), "11-statement-review");
+    let more = "findings = [{ number = 1, decision = \"accepted\" }]\n";
+    f.sessions_do(json!({ "red-team": [KILLED], "reviewer": [["it is odd"], []] }));
+    f.answer("11-statement-review", more);
+    // The owner's yes sends it back, and the rounds and the send-backs start again.
+    blocked_at(f.run(), "14-statement-review");
+    assert!(f.task("12-statements").contains("statements: c"));
+    let last = f.states().pop().unwrap()["loop"].take();
+    assert_eq!((&last["rounds_left"], &last["send_backs_left"]), (&json!(2), &json!(2)));
+    // The owner's no lets the review go on.
+    f.answer("14-statement-review", "findings = [{ number = 1, decision = \"rejected\", clause = \"the unit file\" }]\n");
+    waits_for_approval(f.run());
+}
+
+#[test]
+fn a_failed_gate_gives_the_session_its_work_back_and_the_log() {
+    let f = Fixture::new("retry", json!({ "red-team": [KILLED], "implementer": ["bad", "work"], "reviewer": [[]] }));
+    waits_for_approval(f.run());
+    let retry = f.session("5-code", 2);
+    assert!(retry["brief"]["failure_log"].as_str().unwrap().contains("unit-code: fail"));
+    assert!(retry["found"].to_string().contains("decide.rs"));
+}
+
+#[test]
+fn work_outside_the_position_does_not_count() {
+    let f = Fixture::new("forbidden", json!({ "statement-writer": ["forbidden"] }));
+    blocked_at(f.run(), "2-statements");
+    let record = load_record(&f.repo, "holders.2-statements").unwrap().unwrap();
+    assert!(record.failure_log.unwrap().contains("mutants/holders/mine.rs: the statement-writer may not change it"));
+    assert!(!f.branch().iter().any(|p| p.starts_with("mutants/")));
+}
+
+/// After a crash the log is right: the branch follows it, and a branch with other work stops the unit.
+#[test]
+fn a_later_run_goes_on_from_the_log() {
+    let f = Fixture::new("crash", json!({ "statement-writer": ["ask"], "red-team": [KILLED], "reviewer": [[]] }));
+    blocked_at(f.run(), "2-statements");
+    let at = git(&f.repo, &["rev-parse", "pdd/unit/holders"]);
+    git(&f.repo, &["update-ref", "refs/heads/pdd/unit/holders", "HEAD"]);
+    // A commit on the base branch does not move the ground under the unit.
+    write(&f.repo, "requirements.md", "Two holders.\n");
+    git(&f.repo, &["commit", "-qam", "later"]);
+    f.sessions_do(json!({ "red-team": [KILLED], "reviewer": [[]] }));
+    f.answer("2-statements", "");
+    let end = f.run();
+    waits_for_approval(end);
+    let start = f.states()[0]["start"].as_str().unwrap().to_string();
+    assert!(f.states().iter().all(|s| s["start"] == start.as_str()));
+    assert_eq!(git(&f.repo, &["show", "pdd/unit/holders:requirements.md"]), "One holder.");
+    git(&f.repo, &["merge-base", "--is-ancestor", &at, "pdd/unit/holders"]);
+
+    git(&f.repo, &["branch", "-f", "pdd/unit/holders", "HEAD"]);
+    let end = f.run();
+    assert!(matches!(&end, UnitEnd::Stopped(why) if why.contains("work that is not of pdd")), "{end:?}");
+}
+
+/// T9 and T10: a state that the core did not give stops the unit, or the log.
+#[test]
+fn a_changed_unit_file_or_log_stops_the_unit() {
+    let f = Fixture::new("changed", json!({ "statement-writer": ["ask"] }));
+    f.run();
+    let text = unit_file("holders", &[]).replace("Who holds", "What holds");
+    write(&f.repo, "plan/units/holders.toml", &text);
+    git(&f.repo, &["commit", "-qam", "edit"]);
+    let end = f.run();
+    assert!(matches!(&end, UnitEnd::Stopped(why) if why.contains("put the old text back")), "{end:?}");
+
+    let log = f.repo.join("plan/events.jsonl");
+    append_record(&log, &json!({ "type": "unit", "unit": "holders", "state": { "loop": "Done" } })).unwrap();
+    let config = load(&f.repo).unwrap();
+    let s = Settings { worker_command: vec![], worker_timeout: Duration::ZERO, gate_timeout: Duration::ZERO, model: "x".into() };
+    assert!(run_plan(&f.repo, &config, &s).unwrap_err().contains("the log, unit 'holders'"));
+}
+
+#[test]
+fn a_unit_waits_for_the_units_before_it_and_for_files_that_others_hold() {
+    let f = Fixture::new("waits", json!({ "red-team": [KILLED], "reviewer": [[]], "implementer": ["work"] }));
+    write(&f.repo, "plan/units/next.toml", &unit_file("next", &["holders"]));
+    write(&f.repo, "plan/operations/task.toml",
+        "id = \"task\"\nkind = \"unit-code\"\nposition = \"implementer\"\ntask = \"x\"\ninputs = []\n\
+         outputs = [\"core/src/holders/spec.rs\"]\n");
+    git(&f.repo, &["add", "-A"]);
+    git(&f.repo, &["commit", "-qm", "more"]);
+    let end = f.run_all();
+    assert!(matches!(&end.units[1].1, UnitEnd::Waiting(w) if w[0].operation == "holders"), "{:?}", end.units);
+    // The unit or the task is first, and the other one waits for its files.
+    let (unit, task) = (format!("{:?}", end.units[0].1), format!("{:?}", end.operations[0].1));
+    assert!(unit.contains("Waiting") || task.contains("Waiting"), "{unit} {task}");
+}
+
+#[test]
+fn the_command_takes_the_name_of_a_unit_or_of_its_step() {
+    let f = Fixture::new("command", json!({ "statement-writer": ["ask", "work"], "red-team": [KILLED], "reviewer": [[]] }));
+    let pdd = |name: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(["run", name]).arg(&f.repo).output().unwrap();
+        (out.status.code(), serde_json::from_slice::<Value>(&out.stdout).unwrap())
+    };
+    let (code, json) = pdd("holders");
+    assert_eq!((code, &json["units"][0]["step"]), (Some(1), &json!("holders.2-statements")));
+    f.answer("2-statements", "");
+    let (code, json) = pdd("holders.2-statements");
+    assert_eq!((code, &json["units"][0]["end"]), (Some(0), &json!("waits for your approval")));
+}

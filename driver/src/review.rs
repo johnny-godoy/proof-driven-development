@@ -14,6 +14,7 @@ use crate::gates::{checkout, TempDir};
 use crate::git::git_bytes;
 use crate::operation::{new_mark, nonce, now, Finding, OpRecord, Settings, Start};
 use crate::own_writes::OwnWrites;
+use crate::unit_branch::{session_folder, visible_change};
 use crate::worker::{real_parents, write_session_files, Brief, WorkerEnd, AGENT_COPY, SCHEMA_COPY};
 use pdd_core::facts::decide::ExecReviewEnd;
 use serde_json::json;
@@ -63,6 +64,7 @@ impl Review {
             brief_path: self.brief_path.clone(),
             brief: self.brief.clone(),
             mark: self.mark.clone(),
+            _folder: None,
         }
     }
 }
@@ -83,10 +85,17 @@ pub(crate) fn begin_review(
         let why = "pdd.toml turns the reviewer off".into();
         return finish(writes, record, commit, ExecReviewEnd::NoReviewer, vec![], why).map(Err);
     };
-    let dir = checkout(repo, commit)?;
-    instructions_of_base(repo, &base, commit, dir.path())?;
-    let show = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--binary"];
-    let diff = git_bytes(repo, &[&show[..], &[&base, commit, "--"]].concat())?;
+    let (dir, diff) = if let Some(step) = &op.step {
+        // The folder of the position and a diff of the same files: a reviewer of a unit must not see the mutants. No step
+        // of a unit can change an instruction file.
+        let dir = session_folder(repo, &step.unit, step.position, commit)?;
+        (dir, visible_change(repo, &step.unit, step.position, &step.start, commit)?)
+    } else {
+        let dir = checkout(repo, commit)?;
+        instructions_of_base(repo, &base, commit, dir.path())?;
+        let show = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--binary"];
+        (dir, git_bytes(repo, &[&show[..], &[&base, commit, "--"]].concat())?)
+    };
     real_parents(dir.path(), CHANGE)?;
     let _ = fs::remove_file(dir.path().join(CHANGE));
     fs::write(dir.path().join(CHANGE), diff).map_err(|e| format!("{CHANGE}: {e}"))?;
@@ -94,6 +103,7 @@ pub(crate) fn begin_review(
         operation: record.operation.clone(),
         kind: record.kind.clone(),
         phase,
+        unit: record.unit.clone(),
         position: "reviewer".into(),
         agent_file: AGENT_COPY.into(),
         task: op.task.clone(),

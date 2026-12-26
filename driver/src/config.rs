@@ -33,7 +33,7 @@ pub struct Project {
     pub unit_loop: UnitLoop,
 }
 
-/// The table `[loop]`: the loop of a unit (proposal 0014). Nothing reads it yet: the driver cannot run a unit so far.
+/// The table `[loop]`: the loop of a unit (proposal 0014).
 #[derive(Debug, Clone, Deserialize)]
 pub struct UnitLoop {
     /// How many attack rounds may run before the driver asks the owner. The schema refuses 0.
@@ -166,6 +166,9 @@ pub struct Operation {
     /// The operations that must be Done and merged before this one starts (proposal 0011, section 1).
     #[serde(default)]
     pub after: Vec<String>,
+    /// For a step of a unit, which the driver makes itself. An operation file has none.
+    #[serde(skip)]
+    pub step: Option<Box<crate::unit_state::UnitStep>>,
 }
 
 /// One unit file, `plan/units/<id>.toml`, after its schema check: what one unit is (proposal 0014). The driver makes the

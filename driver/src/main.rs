@@ -10,6 +10,8 @@
 //!   until nothing runs and nothing can start (proposal 0011). Print how each operation ended as JSON.
 //! - `pdd run OPERATION [REPO]`: run one operation until it is Done, Blocked or Cancelled (proposal 0009), and print how
 //!   it ended as JSON. An operation that has to wait does not start.
+//! - `pdd run UNIT [REPO]`: run the steps of the unit of `plan/units/UNIT.toml`, until it waits for the owner (proposal
+//!   0014). `pdd run` does this for every unit too.
 //! - `pdd answer FILE [REPO]`: hand the owner's answer to the blocked operation that FILE names (proposal 0010, part 5).
 //! - `pdd cancel OPERATION...`: cancel the first operation, for ever. The others must be the unfinished operations that
 //!   wait for it, which are cancelled too. When a name is missing, nothing changes and the command says what to type.
@@ -30,14 +32,14 @@ use pdd_driver::answer::{read_answer, OwnerRules};
 use pdd_driver::cancel_and_reopen::{cancel, reopen, Change};
 use pdd_driver::init::{init, Refused, Wanted};
 use pdd_driver::operation::{answer_operation, AnswerEnd, RunEnd, Settings};
-use pdd_driver::run::{run_operation, run_plan, PlanEnd};
+use pdd_driver::run::{run_operation, run_plan, run_unit, PlanEnd, UnitEnd};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] | \
-                     pdd check [REPO] | pdd run | pdd run OPERATION [REPO] | pdd answer FILE [REPO] | \
+                     pdd check [REPO] | pdd run | pdd run OPERATION-OR-UNIT [REPO] | pdd answer FILE [REPO] | \
                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
 
 fn check(repo: &Path) -> ExitCode {
@@ -80,6 +82,38 @@ fn end_as_json(end: RunEnd) -> (Value, u8) {
     }
 }
 
+/// The end of the work on one unit, with what the owner does next.
+fn unit_as_json(end: UnitEnd) -> (Value, u8) {
+    match end {
+        UnitEnd::WaitForApproval { branch, not_reviewed } => {
+            let next = "read the statements on this branch; the driver cannot take your approval yet";
+            let mut json = json!({ "end": "waits for your approval", "branch": branch, "next": next });
+            if !not_reviewed.is_empty() {
+                json["warning"] = format!("NOBODY REVIEWED THIS: {}", not_reviewed.join("; ")).into();
+            }
+            (json, if not_reviewed.is_empty() { 0 } else { 3 })
+        }
+        UnitEnd::AskAfterLastRound { survivors } => {
+            (json!({ "end": "no attack round is left", "still_open": survivors }), 1)
+        }
+        UnitEnd::Blocked { step, phase } => {
+            (json!({ "end": "blocked", "step": step, "phase": phase, "pending": "plan/pending.jsonl" }), 1)
+        }
+        UnitEnd::Waiting(waits) => (json!({ "end": "waiting", "waits": waits }), 0),
+        UnitEnd::Finished { branch, merged: true } => (json!({ "end": "merged", "branch": branch }), 0),
+        UnitEnd::Finished { branch, merged: false } => {
+            (json!({ "end": "done", "branch": branch, "next": "read this branch and merge it" }), 0)
+        }
+        UnitEnd::Stopped(reason) => (json!({ "end": "stopped", "reason": reason }), 1),
+    }
+}
+
+/// The unit that a name stands for: the name of its file, or the name of one of its steps, such as `holders.3-attack`.
+fn unit_of<'a>(repo: &Path, name: &'a str) -> Option<&'a str> {
+    let unit = name.split('.').next()?;
+    repo.join("plan").join("units").join(format!("{unit}.toml")).is_file().then_some(unit)
+}
+
 /// The end of a run of the whole plan. An operation that waits, or that the owner cancelled, is no problem by itself.
 fn plan_as_json(end: PlanEnd) -> (Value, u8) {
     let mut code = if end.circles.is_empty() { 0 } else { 1 };
@@ -96,6 +130,15 @@ fn plan_as_json(end: PlanEnd) -> (Value, u8) {
         };
     }
     let mut json = json!({ "end": "plan", "operations": operations, "wait_for_each_other": end.circles });
+    if !end.units.is_empty() {
+        let units = end.units.into_iter().map(|(name, end)| {
+            let (mut json, its) = unit_as_json(end);
+            json["unit"] = name.into();
+            code = if code == 1 || its == 1 { 1 } else { code.max(its) };
+            json
+        });
+        json["units"] = units.collect::<Vec<_>>().into();
+    }
     if !end.answers.is_empty() {
         json["answers_taken"] = json!(end.answers);
     }
@@ -118,6 +161,9 @@ fn run(repo: &Path, operation: Option<&str>) -> ExitCode {
         model: worker.command.first().cloned().unwrap_or_default(),
     };
     let end = match operation {
+        Some(name) if unit_of(repo, name).is_some() => {
+            run_unit(repo, &config, unit_of(repo, name).unwrap_or(name), &settings).map(plan_as_json)
+        }
         Some(name) => run_operation(repo, &config, name, &settings).map(end_as_json),
         None => run_plan(repo, &config, &settings).map(plan_as_json),
     };

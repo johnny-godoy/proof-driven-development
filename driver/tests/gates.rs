@@ -68,7 +68,7 @@ fn run(repo: &Path, kind: &str) -> KindRun {
     let candidate = repo.join("candidate");
     let commit = git(repo, &["rev-parse", "HEAD"]);
     let record = repo.join("record/controls.json");
-    let places = Places { candidate: &candidate, repo, commit: &commit, record: &record, timeout: TIMEOUT, mark: "test-mark" };
+    let places = Places { candidate: &candidate, repo, commit: &commit, record: &record, timeout: TIMEOUT, mark: "test-mark", env: &[] };
     run_kind(&gates(repo), kind, &places).expect("the core gives a plan")
 }
 
@@ -95,10 +95,10 @@ fn the_adapter_maps_exit_zero_to_pass_one_to_fail_and_the_rest_to_unknown() {
     let dir = repo.join("candidate");
     let started = Instant::now();
     let results = vec![
-        run_gate(gate("accepts-all"), &dir, None, TIMEOUT, "test-mark").0,
-        run_gate(gate("exits-one"), &dir, None, TIMEOUT, "test-mark").0,
-        run_gate(gate("sleeps"), &dir, None, TIMEOUT, "test-mark").0,
-        run_gate(gate("no-such-program"), &dir, None, TIMEOUT, "test-mark").0,
+        run_gate(gate("accepts-all"), &dir, None, &[], TIMEOUT, "test-mark").0,
+        run_gate(gate("exits-one"), &dir, None, &[], TIMEOUT, "test-mark").0,
+        run_gate(gate("sleeps"), &dir, None, &[], TIMEOUT, "test-mark").0,
+        run_gate(gate("no-such-program"), &dir, None, &[], TIMEOUT, "test-mark").0,
     ];
     assert_eq!(names(&results), vec!["pass", "fail", "unknown", "unknown"]);
     assert!(started.elapsed() < Duration::from_secs(3), "the timeout did not stop `sleep 5`");
@@ -194,7 +194,7 @@ fn a_kind_without_a_plan_from_the_core_is_an_error() {
     let candidate = repo.join("candidate");
     let commit = git(&repo, &["rev-parse", "HEAD"]);
     let record = repo.join("record/controls.json");
-    let places = Places { candidate: &candidate, repo: &repo, commit: &commit, record: &record, timeout: TIMEOUT, mark: "test-mark" };
+    let places = Places { candidate: &candidate, repo: &repo, commit: &commit, record: &record, timeout: TIMEOUT, mark: "test-mark", env: &[] };
     assert!(run_kind(&all, "sound", &places).is_err());
     assert_eq!(control_runs(&repo), 0, "no gate runs without a plan");
 }

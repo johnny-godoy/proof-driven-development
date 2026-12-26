@@ -14,7 +14,10 @@
 //! - When something outside a session changed, the driver cannot tell who did it. It stops every live session, no result
 //!   of a session or a gate that ran at that time counts, and nothing new starts in this run.
 //! - `pdd answer` leaves an answer in `plan/answers/` during a run. The run takes it, and the blocked operation goes on.
+//! - The units of `plan/units/` run too: `run/units.rs` adds the next step of each one as an operation.
 //! - Sessions outlive a crash of the driver. The next run stops them before it starts anything.
+
+mod units;
 
 use crate::agent_files::AgentFiles;
 use crate::answer::OwnerRules;
@@ -29,6 +32,7 @@ use crate::operation::{
 use crate::own_writes::OwnWrites;
 use crate::review::{begin_review, finish_review, Review};
 use crate::start::{check, KindPlan};
+use crate::unit_branch::Position;
 use crate::waits::{all_finished, circles, has_room, is_merged, read_plan, waits_for, Files, Plan, Records};
 use crate::worker::{remove_worktree_directory, run_worker, stop_marked, WorkerEnd, SESSION_FILES};
 use pdd_core::events::spec::Refusal;
@@ -44,6 +48,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
+pub use units::UnitEnd;
+use units::UnitRun;
 
 /// How a run of the whole plan ended.
 #[derive(Debug)]
@@ -54,6 +60,8 @@ pub struct PlanEnd {
     pub circles: Vec<Vec<String>>,
     /// Each answer that the run took. A session could write one too, so the owner must know every text here.
     pub answers: Vec<TakenAnswer>,
+    /// Each unit of `plan/units/`, in the order of the names.
+    pub units: Vec<(String, UnitEnd)>,
 }
 
 /// How the work of another thread ended.
@@ -159,6 +167,7 @@ struct Run<'a> {
     /// Why this run starts nothing new.
     closed: Option<String>,
     answers: Vec<TakenAnswer>,
+    units: BTreeMap<String, UnitRun>,
 }
 
 impl Run<'_> {
@@ -206,6 +215,9 @@ impl Run<'_> {
 
     /// Take one step that no session or gate run has to end for. Returns whether there was one.
     fn start_something(&mut self) -> bool {
+        if self.advance_units() {
+            return true;
+        }
         let names: Vec<String> = self.doing.keys().cloned().collect();
         for name in &names {
             if let Some(done) = self.advance(name).transpose() {
@@ -379,8 +391,13 @@ impl Run<'_> {
         if !self.is_idle_in(name, "Gating") || self.live.gates_run() || !self.nothing_changed()? {
             return Ok(None);
         }
+        let op = self.plan.get(name).ok_or("the operation is not in the plan")?;
+        if op.is_unit_review() {
+            // The gates passed in the steps before it.
+            return Ok(Some(Doing::NeedsReview));
+        }
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
-        let job: GateJob = begin_gates(&mut self.writes, self.config, record, self.s)?;
+        let job: GateJob = begin_gates(&mut self.writes, self.config, op, record, self.s)?;
         self.live.start(name, false, move |_| JobEnd::Gates(job.run()));
         Ok(Some(Doing::Gates))
     }
@@ -419,6 +436,9 @@ impl Run<'_> {
         }
         let head = self.plan.commit.clone();
         let op = self.plan.get(name).ok_or("the operation is not in the plan")?.clone();
+        if let Some(step) = &op.step {
+            return self.next_step_session(name, &op, step, resumed);
+        }
         let record = &self.records[name];
         let files = Files::of(&op).and(record.held.as_ref());
         let base = record.base.clone().unwrap_or_else(|| head.clone());
@@ -458,7 +478,7 @@ impl Run<'_> {
         }
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
         let agent = self.agents.get(&op.position).ok_or("the run read no agent file for this position")?;
-        let start = begin_session(&mut self.writes, &op, record, self.s, agent, &head)?;
+        let start = begin_session(&mut self.writes, &op, record, self.s, agent, &self.config.gates, &head)?;
         let copy = start.clone();
         self.start_session(name, copy);
         Ok(Some(Doing::Session(start)))
@@ -486,14 +506,19 @@ impl Run<'_> {
                 self.step(name, start.brief.phase, ev, Facts { schema_valid, ..NO_FACTS })
             }
             (Some(Doing::Gates), JobEnd::Gates(ran)) => {
+                let of_a_unit = op.step.is_some();
                 if finish_gates(&mut self.writes, self.config, record, self.s, ran?, changed)? {
-                    Ok(Doing::NeedsReview)
+                    // The reviews of a unit are steps of their own.
+                    if of_a_unit { self.reviewed(name, ExecReviewEnd::NoReviewer) } else { Ok(Doing::NeedsReview) }
                 } else {
                     self.step(name, phase, Event::GateFails, NO_FACTS)
                 }
             }
             (Some(Doing::Review(review)), JobEnd::Session(end)) => {
                 let end = finish_review(&mut self.writes, record, review, end, changed)?;
+                if self.goes_back(name)? {
+                    return self.step(name, phase, Event::RepairRemovesNode, NO_FACTS);
+                }
                 self.reviewed(name, end)
             }
             _ => Err("the thread of its session or its gates failed".into()),
@@ -512,7 +537,7 @@ impl Run<'_> {
     fn ends(mut self, whole_plan: bool) -> Result<PlanEnd, String> {
         let mut operations = Vec::new();
         let mut waits = BTreeMap::new();
-        for op in &self.plan.operations {
+        for op in self.plan.operations.iter().filter(|o| o.step.is_none()) {
             let end = match self.doing.remove(&op.id) {
                 None => continue,
                 Some(Doing::Ended(end)) => end,
@@ -530,7 +555,7 @@ impl Run<'_> {
         }
         let left = |r: &&OpRecord| {
             let open = r.phase > 0 && r.state != "Cancelled" && !is_merged(self.writes.repo(), r, &self.plan.commit);
-            whole_plan && open && self.plan.get(&r.operation).is_none()
+            whole_plan && open && r.unit.is_none() && self.plan.get(&r.operation).is_none()
         };
         for r in self.records.values().filter(left) {
             let end = match r.state.as_str() {
@@ -540,7 +565,8 @@ impl Run<'_> {
             };
             operations.push((r.operation.clone(), end));
         }
-        Ok(PlanEnd { operations, circles: circles(&waits), answers: self.answers })
+        let units = self.unit_ends()?;
+        Ok(PlanEnd { operations, circles: circles(&waits), answers: self.answers, units })
     }
 }
 
@@ -645,12 +671,24 @@ fn refuse_gates_outside_the_commit(repo: &Path, config: &Config, commit: &str) -
     Ok(())
 }
 
-fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result<PlanEnd, String> {
+/// What a run may work on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Only<'a> {
+    Everything,
+    Operation(&'a str),
+    Unit(&'a str),
+}
+
+fn run(repo: &Path, config: &Config, only: Only, s: &Settings) -> Result<PlanEnd, String> {
     // The session and the gates run in other directories, so every path that they get must be absolute.
     let repo = &fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
     let plan = read_plan(repo)?;
-    if let Some(name) = only.filter(|n| plan.get(n).is_none()) {
-        return Err(format!("plan/operations/{name}.toml is not in the commit HEAD: write the operation file and commit it"));
+    match only {
+        Only::Operation(name) if plan.get(name).is_none() => {
+            let missing = format!("plan/operations/{name}.toml is not in the commit HEAD");
+            return Err(format!("{missing}: write the operation file and commit it"));
+        }
+        _ => {}
     }
     refuse_gates_outside_the_commit(repo, config, &plan.commit)?;
     fs::create_dir_all(repo.join("plan")).map_err(|e| e.to_string())?;
@@ -668,7 +706,13 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
     remove_worktrees_of_cancelled(&mut writes, &mut records)?;
     // Answers that an earlier run did not take.
     let answers = take_left_answers(&mut writes, &mut records, || OwnerRules::read(&config.project))?;
-    let chosen: Vec<_> = plan.operations.iter().filter(|o| only.is_none_or(|n| n == o.id)).collect();
+    let units = units::read_units(repo, &plan, only, &kinds)?;
+    let is_chosen = |o: &&Operation| match only {
+        Only::Everything => true,
+        Only::Operation(name) => name == o.id,
+        Only::Unit(_) => false,
+    };
+    let chosen: Vec<_> = plan.operations.iter().filter(is_chosen).collect();
     // Without a session, a run needs no agent file. It can still say what waits for the owner.
     let is = |o: &Operation, states: &[&str]| states.contains(&records[&o.id].state.as_str());
     let may_work = |o: &&&Operation| {
@@ -677,7 +721,9 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
     // While something runs, an answer can come for a blocked one.
     let works = chosen.iter().any(|o| may_work(&o));
     let needed = chosen.iter().filter(|o| works && (may_work(o) || is(o, &["Blocked"])));
-    let agents = AgentFiles::read(repo, &plan.commit, &s.worker_command, needed.map(|o| o.position.clone()))?;
+    let of_units = units.values().filter(|u| u.end.is_none()).flat_map(|_| Position::ALL.map(|p| p.name().to_string()));
+    let positions = needed.map(|o| o.position.clone()).chain(of_units);
+    let agents = AgentFiles::read(repo, &plan.commit, &s.worker_command, positions)?;
     writes.watch(&agents.outside)?;
     let mut run = Run {
         config,
@@ -691,16 +737,22 @@ fn run(repo: &Path, config: &Config, only: Option<&str>, s: &Settings) -> Result
         writes,
         closed: None,
         answers,
+        units,
     };
     run.drop_outdated_work()?;
     run.reserve_for_reopened()?;
     run.go();
-    run.ends(only.is_none())
+    run.ends(only == Only::Everything)
 }
 
 /// Run every operation of the plan that may start, until nothing runs and nothing can start.
 pub fn run_plan(repo: &Path, config: &Config, s: &Settings) -> Result<PlanEnd, String> {
-    run(repo, config, None, s)
+    run(repo, config, Only::Everything, s)
+}
+
+/// Run the steps of one unit, until it waits for the owner or cannot go on.
+pub fn run_unit(repo: &Path, config: &Config, unit: &str, s: &Settings) -> Result<PlanEnd, String> {
+    run(repo, config, Only::Unit(unit), s)
 }
 
 /// Run one operation of the plan until it is Done, Blocked or Cancelled, or the driver must stop. A stored record is
@@ -709,7 +761,7 @@ pub fn run_operation(repo: &Path, config: &Config, operation: &str, s: &Settings
     if !valid_operation(operation) {
         return Err(format!("the operation id '{operation}' must be letters, digits, '-', '_' and '.' only"));
     }
-    match run(repo, config, Some(operation), s)?.operations.pop() {
+    match run(repo, config, Only::Operation(operation), s)?.operations.pop() {
         Some((_, RunEnd::Failed(why))) => Err(why),
         Some((_, end)) => Ok(end),
         None => Err("the run lost its operation".into()),

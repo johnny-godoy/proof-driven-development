@@ -151,15 +151,16 @@ pub fn run_gate(
     gate: &GateFile,
     dir: &Path,
     base: Option<(&str, &Path)>,
+    env: &[(&str, &str)],
     timeout: Duration,
     mark: &str,
 ) -> (GateResult, String) {
     let ran = match base {
         None if uses_base(gate) => could_not_start("no checkout of the base commit"),
-        None => run_command(&gate.command, dir, &[], timeout, mark),
+        None => run_command(&gate.command, dir, env, timeout, mark),
         Some((commit, b)) => {
             let command: Vec<String> = gate.command.iter().map(|a| a.replace(BASE, &b.display().to_string())).collect();
-            run_command(&command, dir, &[(BASE_COMMIT, commit)], timeout, mark)
+            run_command(&command, dir, &[&[(BASE_COMMIT, commit)], env].concat(), timeout, mark)
         }
     };
     (adapter(ran.outcome), ran.output)
@@ -408,7 +409,7 @@ pub fn control_results(
         .iter()
         .map(|c| {
             let dir = control_dir(controls_root, &gate.name, c);
-            if dir.is_dir() { run_gate(gate, &dir, base, timeout, mark).0 } else { GateResult::Unknown }
+            if dir.is_dir() { run_gate(gate, &dir, base, &[], timeout, mark).0 } else { GateResult::Unknown }
         })
         .collect();
     match hashes {
@@ -449,6 +450,8 @@ pub struct Places<'a> {
     pub timeout: Duration,
     /// The mark of every process group of this run.
     pub mark: &'a str,
+    /// More environment variables for the gates on the candidate. A control runs without them.
+    pub env: &'a [(&'a str, &'a str)],
 }
 
 /// What one kind's gates gave: the core's verdict and each gate's run, in the order of the plan.
@@ -521,7 +524,7 @@ pub fn run_kind(gates: &[GateFile], kind: &str, places: &Places) -> Result<KindR
         // A gate can run code of the candidate, and that code could change the checkout: each gate gets a new one.
         let base = checkout(places.repo, places.commit).map_err(RunError::Base)?;
         let checkout = Some((places.commit, base.path()));
-        let (result, output) = run_gate(file, places.candidate, checkout, places.timeout, places.mark);
+        let (result, output) = run_gate(file, places.candidate, checkout, places.env, places.timeout, places.mark);
         runs.push(ExecGateRun { name: step.name.clone(), result, control_results });
         outputs.push(output);
     }

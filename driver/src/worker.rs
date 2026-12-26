@@ -20,6 +20,9 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+/// The environment variable that names the unit, for a session and for the gates of its step.
+pub(crate) const UNIT: &str = "PDD_UNIT";
+
 /// What the driver writes in the directory of a session. The session does not commit it.
 pub(crate) const BRIEF: &str = ".pdd/brief.json";
 pub(crate) const AGENT_COPY: &str = ".pdd/agent.md";
@@ -37,6 +40,9 @@ pub struct Brief {
     pub kind: String,
     /// The phase of the event filter that the session belongs to (decision 0008).
     pub phase: u32,
+    /// For a step of a unit: the id of the unit. The session has it in PDD_UNIT too, for the gate commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
     /// The position of the session, for example "implementer".
     pub position: String,
     /// The path of the agent file of the position, relative to the worktree. The driver puts a copy there.
@@ -356,6 +362,7 @@ pub fn run_worker(
         return WorkerEnd::NoValidResult(vec![problem(worktree, "the worker command is empty")]);
     };
     let mut cmd = marked(mark, command);
+    cmd.envs(brief.unit.iter().map(|unit| (UNIT, unit)));
     cmd.arg(prompt(brief_path)).current_dir(worktree).stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = match cmd.spawn() {
         Ok(child) => child,
@@ -471,6 +478,7 @@ mod tests {
             operation: "op".into(),
             kind: "code".into(),
             phase: 1,
+            unit: None,
             position: "implementer".into(),
             agent_file: AGENT_COPY.into(),
             task: "x".into(),

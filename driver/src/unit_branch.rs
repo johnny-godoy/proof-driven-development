@@ -1,7 +1,7 @@
 //! The branch of one unit, and the folder that a session of the unit works in (proposal 0014, sections 1 and 5).
 //!
 //! This is I/O outside the verified core (SAMPLED ON CODE). The core decides whether a path is allowed
-//! (`pdd_core::facts::decide::path_allowed`, PROVEN ON CODE). Nothing in `pdd run` calls this module yet.
+//! (`pdd_core::facts::decide::path_allowed`, PROVEN ON CODE).
 //!
 //! A session gets a new folder outside the repository, with no git history. The folder holds what the unit file names
 //! (its requirements and inputs), the unit's own files that the position may read, and the files that every session
@@ -87,6 +87,27 @@ enum Part {
     StatementList,
     /// Not a file of this unit.
     Other,
+}
+
+/// The directories of the unit: its own, its statements and its mutants.
+pub(crate) fn directories(unit: &Unit) -> [String; 3] {
+    let name = unit.directory.rsplit('/').next().unwrap_or(&unit.directory);
+    [format!("{}/", unit.directory), format!("statements/{name}/"), format!("mutants/{name}/")]
+}
+
+/// What a session in `position` may change, as paths for its brief.
+pub(crate) fn may_change_paths(unit: &Unit, position: Position) -> Vec<String> {
+    let [own, statements, mutants] = directories(unit);
+    let (parent, _) = unit.directory.rsplit_once('/').unwrap_or((".", ""));
+    match position {
+        Position::SpecWriter => vec![format!("{own}spec.rs"), format!("{parent}/lib.rs")],
+        Position::StatementWriter => vec![statements],
+        Position::RedTeam => vec![mutants],
+        Position::KillWriter => vec![statements, format!("{own}complete.rs"), format!("{own}candidates.toml")],
+        Position::Implementer => vec![own],
+        // It changes nothing. These are the paths that the authors could change.
+        Position::Reviewer => vec![own, statements],
+    }
 }
 
 fn under<'a>(path: &'a str, directory: &str) -> Option<&'a str> {
@@ -313,6 +334,18 @@ pub fn session_folder(repo: &Path, unit: &Unit, position: Position, commit: &str
     Ok(folder)
 }
 
+/// What changed between two commits, as a diff of the files that `position` may read, so that a reviewer finds no mutant
+/// in it.
+pub(crate) fn visible_change(repo: &Path, unit: &Unit, position: Position, from: &str, to: &str) -> Result<Vec<u8>, String> {
+    let tree = |commit: &str| {
+        let index = Index::new(repo, repo)?;
+        index.put(&visible(repo, unit, position, commit)?)?;
+        index.tree()
+    };
+    let show = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--binary"];
+    git_bytes(repo, &[&show[..], &[&tree(from)?, &tree(to)?, "--"]].concat())
+}
+
 /// Why the work of a session is not taken.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotTaken {
@@ -329,12 +362,14 @@ impl From<String> for NotTaken {
 }
 
 /// Take what a session changed in `folder`, which `session_folder` made from `commit`, as a new commit on top of
-/// `commit`. The unit branch does not move: that waits for the gates (`move_unit_branch`). Without a change, this gives
+/// `commit`. The step of the unit started from `start`, which is an older commit when the session is a retry: a red team
+/// may repair the mutants of its own round, and not those of an earlier one. The unit branch does not move: that waits for the gates (`move_unit_branch`). Without a change, this gives
 /// `commit` back. The files of the driver (the brief, the result, its two lists) are left out, and so is a file that git ignores.
 pub fn take_changes(
     repo: &Path,
     unit: &Unit,
     position: Position,
+    start: &str,
     commit: &str,
     folder: &Path,
     message: &str,
@@ -350,6 +385,7 @@ pub fn take_changes(
 
     let out = git_bytes(repo, &["diff-tree", "-r", "-z", "--raw", "--no-renames", &before, &after, "--"])?;
     let (mut changes, mut refused) = (Vec::new(), Vec::new());
+    let of_earlier_rounds = files_of(repo, start)?;
     let mut fields = out.split(|b| *b == 0);
     // Each change is two fields: ":<old mode> <new mode> <old hash> <new hash> <letter>", then the path.
     while let Some(info) = fields.next().filter(|i| !i.is_empty()) {
@@ -360,7 +396,7 @@ pub fn take_changes(
             continue;
         };
         let words: Vec<&str> = info.split(' ').collect();
-        let [_, mode, _, hash, letter] = words[..] else {
+        let [_, mode, _, hash, _] = words[..] else {
             return Err(NotTaken::Failed(format!("git diff-tree gives '{info}'")));
         };
         if matches!(part_of(unit, path), Part::StatementList | Part::ModuleList) {
@@ -368,7 +404,7 @@ pub fn take_changes(
         }
         if !may_change(unit, position, path) {
             refused.push(format!("{path}: the {} may not change it", position.name()));
-        } else if part_of(unit, path) == Part::Mutant && letter != "A" {
+        } else if part_of(unit, path) == Part::Mutant && of_earlier_rounds.iter().any(|(_, old)| old == path) {
             // Each round judges every earlier mutant again (duty T2 of the unit `unit_loop`), so none may get easier.
             refused.push(format!("{path}: the {} may add a mutant, and not change or delete an earlier one", position.name()));
         } else if mode == "160000" {
@@ -411,6 +447,17 @@ pub fn unit_branch(unit: &Unit) -> String {
 /// Make the branch of the unit at `commit`. A branch that exists is an error: it may hold work.
 pub fn make_unit_branch(repo: &Path, unit: &Unit, commit: &str) -> Result<(), String> {
     git_bytes(repo, &["branch", "--no-track", &unit_branch(unit), commit]).map(|_| ())
+}
+
+/// Bring the branch of the unit to `commit`, where the driver's log says that it is. A crash can leave the branch away or
+/// one step behind. A branch with other work is an error, and it stays.
+pub(crate) fn bring_unit_branch(repo: &Path, unit: &Unit, commit: &str) -> Result<(), String> {
+    match git_line(repo, &["rev-parse", "--verify", "-q", &format!("refs/heads/{}", unit_branch(unit))]) {
+        Err(_) => make_unit_branch(repo, unit, commit),
+        Ok(at) if at == commit => Ok(()),
+        Ok(at) => move_unit_branch(repo, unit, &at, commit)
+            .map_err(|_| format!("the branch {} has work that is not of pdd: it is at {at}, not {commit}", unit_branch(unit))),
+    }
 }
 
 /// Move the branch of the unit from `from` to `to`, after the gates passed on `to`. When somebody else moved the branch,

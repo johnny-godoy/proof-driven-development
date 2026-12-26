@@ -26,7 +26,7 @@ fn status(repo: &Path) -> Result<String, String> {
     let entries = String::from_utf8_lossy(&out).into_owned();
     // Each entry is two letters, a space and the path.
     let is_ours = |path: &str| {
-        path.starts_with(".pdd/work/") || (path.starts_with("plan/") && !path.starts_with("plan/operations/"))
+        path.starts_with(".pdd/work/") || (path.starts_with("plan/") && !["plan/operations/", "plan/units/"].iter().any(|p| path.starts_with(p)))
     };
     let others = entries.split('\0').filter(|e| e.get(3..).is_some_and(|path| !is_ours(path)));
     Ok(others.collect::<Vec<_>>().join("\n"))

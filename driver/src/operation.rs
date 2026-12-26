@@ -26,15 +26,17 @@
 //!   plugin that has the agent file, until the driver can ask the tools.
 
 use crate::agent_files::{AgentFile, AgentUsed};
-use crate::answer::{decisions, mistakes, settles, unknown_findings, Answer, OwnerRules};
+use crate::answer::{decisions, mistakes, settles, unknown_findings, Answer, Decision, OwnerRules};
 use crate::changes::{allowed_outputs, forbidden_changes};
 use crate::config::{Config, GateFile, Operation};
 use crate::gates::{clone_at, input_sha256, result_name, run_kind, KindRun, Places, TempDir};
 use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
 use crate::receipts::{log_contents, verify_log, Receipt};
+use crate::unit_branch::{session_folder, take_changes, NotTaken};
+use crate::unit_state::UnitStep;
 use crate::waits::{Files, Wait};
-use crate::worker::{create_worktree, event_of, remove_worktree, write_session_files, Brief, AGENT_COPY, SCHEMA_COPY, SESSION_FILES, WorkerEnd};
+use crate::worker::{create_worktree, event_of, remove_worktree, write_session_files, Brief, AGENT_COPY, SCHEMA_COPY, SESSION_FILES, UNIT, WorkerEnd};
 use pdd_core::events::filter::filtered_step;
 use pdd_core::events::spec::{Filter, FilteredStep, Refusal, Tag};
 use pdd_core::gate_plan::spec::Verdict;
@@ -44,6 +46,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// One attempt whose gates failed: which ones, and what they said.
@@ -117,6 +120,15 @@ pub struct OpRecord {
     /// processes and stops them.
     #[serde(default)]
     pub running: Option<String>,
+    /// For a step of a unit: the id of the unit.
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// For an attack that passed: what the statements do not kill yet, or `None` when the whole round had no survivor.
+    #[serde(default)]
+    pub survivors: Option<String>,
+    /// For a review of a unit: the findings that the owner accepted in the last answer. They send the unit back.
+    #[serde(default)]
+    pub accepted: Vec<String>,
     /// The block the owner must answer, set by the step that routes it, so a restart can write the pending entry
     /// again.
     pub pending: Option<Pending>,
@@ -147,6 +159,9 @@ impl OpRecord {
             why_reopened: None,
             agent: None,
             running: None,
+            unit: op.step.as_ref().map(|s| s.unit.id.clone()),
+            survivors: None,
+            accepted: vec![],
             pending: None,
         }
     }
@@ -503,12 +518,28 @@ pub(crate) struct Start {
     pub(crate) brief_path: PathBuf,
     pub(crate) brief: Brief,
     pub(crate) mark: String,
+    /// The folder of a step of a unit. It goes away when the driver took the work out of it.
+    pub(crate) _folder: Option<Arc<TempDir>>,
 }
 
 /// A name for the processes of the next session or gate run. It has only letters, digits, '-', '_' and '.', because `ps`
 /// can show other characters differently.
 pub(crate) fn new_mark(record: &OpRecord) -> String {
     format!("pdd-{}-{}-{}", record.operation, record.phase, nonce())
+}
+
+/// The commands of the gates that will judge this step, as the session can run them in its own folder.
+fn checks_of(op: &Operation, gates: &[GateFile], folder: &Path) -> Option<String> {
+    let mut commands = Vec::new();
+    for gate in gates.iter().filter(|g| op.step.is_some() && g.kinds.contains(&op.kind)) {
+        let words: Vec<String> = gate.command.iter().map(|w| w.replace("{base}/", "")).collect();
+        let is_there = |(old, new): (&String, &String)| old == new || folder.join(new).exists();
+        if gate.command.iter().zip(&words).all(is_there) {
+            commands.push(format!("`{}`", words.join(" ")));
+        }
+    }
+    let list = commands.join(" and ");
+    (!commands.is_empty()).then(|| format!("Before you end, run in your folder: {list}. The driver runs the same check."))
 }
 
 /// Prepare the worker session of the live phase: its worktree and its brief. A new worktree starts from `head`, or from
@@ -519,17 +550,27 @@ pub(crate) fn begin_session(
     record: &mut OpRecord,
     s: &Settings,
     agent: &AgentFile,
+    gates: &[GateFile],
     head: &str,
 ) -> Result<Start, String> {
     let phase = record.phase;
-    let worktree = start_worktree(writes, record, head)?;
+    let folder = match &op.step {
+        Some(step) => Some(Arc::new(session_folder(writes.repo(), &step.unit, step.position, &commit_of(record, step))?)),
+        None => None,
+    };
+    let worktree = match &folder {
+        Some(folder) => folder.path().to_path_buf(),
+        None => start_worktree(writes, record, head)?,
+    };
+    let task = [Some(op.task.clone()), checks_of(op, gates, &worktree)].into_iter().flatten().collect::<Vec<_>>();
     let brief = Brief {
         operation: record.operation.clone(),
         kind: record.kind.clone(),
         phase,
+        unit: record.unit.clone(),
         position: op.position.clone(),
         agent_file: AGENT_COPY.into(),
-        task: op.task.clone(),
+        task: task.join("\n\n"),
         inputs: op.inputs.clone(),
         outputs: op.outputs.clone(),
         // A new name on every start, so the result of a session that outlived a crash never counts.
@@ -548,7 +589,27 @@ pub(crate) fn begin_session(
     record.agent = Some(agent.used.clone());
     record.running = Some(mark.clone());
     writes.store(record)?;
-    Ok(Start { dir: worktree, brief_path, brief, mark })
+    Ok(Start { dir: worktree, brief_path, brief, mark, _folder: folder })
+}
+
+/// The commit that the next session of a step starts from: the work of its earlier attempts, or the unit branch.
+fn commit_of(record: &OpRecord, step: &UnitStep) -> String {
+    record.last_commit.clone().unwrap_or_else(|| step.from.clone())
+}
+
+/// Take the work out of the folder of a step. Its branch keeps the commit, also when the gates fail. Returns the commit,
+/// or each reason why the work does not count.
+fn take_step(repo: &Path, step: &UnitStep, record: &OpRecord, start: &Start) -> Result<String, Vec<String>> {
+    let message = format!("pdd: {}, phase {}", record.operation, start.brief.phase);
+    let old = commit_of(record, step);
+    let commit = take_changes(repo, &step.unit, step.position, &step.from, &old, &start.dir, &message);
+    let commit = commit.map_err(|why| match why {
+        NotTaken::Forbidden(list) => list,
+        NotTaken::Failed(why) => vec![why],
+    })?;
+    let branch = format!("refs/heads/pdd/{}/{}", record.operation, start.brief.phase);
+    git_line(repo, &["update-ref", &branch, &commit]).map_err(|why| vec![why])?;
+    Ok(commit)
 }
 
 /// Commit the work of a session that ended, and return its event and the fact "Schema valid". A result counts only when
@@ -563,15 +624,22 @@ pub(crate) fn finish_session(
 ) -> Result<(Event, bool), String> {
     let repo = &writes.repo().to_path_buf();
     let (ev, schema_valid) = event_of(&end);
-    let base = record.base.clone().ok_or("a session with no base commit")?;
-    let outputs = allowed_outputs(repo, &base, &op.outputs)?;
     let mut invalid: Vec<String> = changed.into_iter().collect();
-    match commit_worktree(repo, &start.dir, &record.operation, start.brief.phase) {
-        Ok(commit) => {
-            invalid.extend(forbidden_changes(repo, &base, &commit, &outputs)?);
-            record.last_commit = Some(commit);
+    if let Some(step) = &op.step {
+        match take_step(repo, step, record, start) {
+            Ok(commit) => record.last_commit = Some(commit),
+            Err(why) => invalid.extend(why),
         }
-        Err(why) => invalid.push(why),
+    } else {
+        let base = record.base.clone().ok_or("a session with no base commit")?;
+        let outputs = allowed_outputs(repo, &base, &op.outputs)?;
+        match commit_worktree(repo, &start.dir, &record.operation, start.brief.phase) {
+            Ok(commit) => {
+                invalid.extend(forbidden_changes(repo, &base, &commit, &outputs)?);
+                record.last_commit = Some(commit);
+            }
+            Err(why) => invalid.push(why),
+        }
     }
     record.running = None;
     match &end {
@@ -682,13 +750,24 @@ pub(crate) struct GateJob {
     controls: TempDir,
     timeout: Duration,
     mark: String,
+    /// For a step of a unit: the id of the unit, and the commit that the step started from.
+    step: Option<(String, String)>,
 }
 
 pub(crate) struct GatesRan {
     candidate: TempDir,
     controls: TempDir,
     run: KindRun,
+    /// After an attack that passed: the gates of the kill step on the same commit. They judge every mutant so far, red team
+    /// and mechanical, so they say whether the whole round had a survivor (duty T2 of the unit `unit_loop`).
+    round: Option<KindRun>,
 }
+
+const ATTACK: &str = "unit-attack";
+const WHOLE_ROUND: &str = "unit-kill";
+
+/// The commit that a step of a unit started from, for its gates.
+pub(crate) const STEP_BASE: &str = "PDD_STEP_BASE";
 
 const CONTROLS_COPY: &str = "controls.json";
 
@@ -696,6 +775,8 @@ impl GateJob {
     /// Run the gates of the kind in a clean clone of the commit.
     pub(crate) fn run(self) -> Result<GatesRan, String> {
         let candidate = clone_at(&self.repo, &self.commit)?;
+        let env: Vec<(&str, &str)> =
+            self.step.iter().flat_map(|(unit, from)| [(UNIT, unit.as_str()), (STEP_BASE, from.as_str())]).collect();
         let places = Places {
             candidate: candidate.path(),
             repo: &self.repo,
@@ -703,9 +784,13 @@ impl GateJob {
             record: &self.controls.path().join(CONTROLS_COPY),
             timeout: self.timeout,
             mark: &self.mark,
+            env: &env,
         };
-        let run = run_kind(&self.gates, &self.kind, &places).map_err(|e| e.to_string())?;
-        Ok(GatesRan { candidate, controls: self.controls, run })
+        let run_all = |kind: &str| run_kind(&self.gates, kind, &places).map_err(|e| e.to_string());
+        let run = run_all(&self.kind)?;
+        let whole = self.kind == ATTACK && !matches!(run.verdict, Verdict::Fail);
+        let round = if whole { Some(run_all(WHOLE_ROUND)?) } else { None };
+        Ok(GatesRan { candidate, controls: self.controls, run, round })
     }
 }
 
@@ -713,18 +798,24 @@ impl GateJob {
 pub(crate) fn begin_gates(
     writes: &mut OwnWrites,
     config: &Config,
+    op: &Operation,
     record: &mut OpRecord,
     s: &Settings,
 ) -> Result<GateJob, String> {
     // A run that crashed after its review left these. They belong to that review, not to this run.
     record.findings.clear();
     record.no_reviewer = None;
+    record.survivors = None;
     let controls = TempDir::new("controls").map_err(|e| e.to_string())?;
     let job = GateJob {
         repo: writes.repo().to_path_buf(),
         kind: record.kind.clone(),
         commit: record.last_commit.clone().ok_or("Gating with no commit")?,
-        base: record.base.clone().ok_or("Gating with no base commit")?,
+        base: match &op.step {
+            Some(step) => step.start.clone(),
+            None => record.base.clone().ok_or("Gating with no base commit")?,
+        },
+        step: op.step.as_ref().map(|step| (step.unit.id.clone(), step.from.clone())),
         gates: config.gates.clone(),
         controls,
         timeout: s.gate_timeout,
@@ -752,14 +843,16 @@ pub(crate) fn finish_gates(
     ran: GatesRan,
     changed: Option<String>,
 ) -> Result<bool, String> {
-    let GatesRan { candidate, controls, run } = ran;
+    let GatesRan { candidate, controls, run, round } = ran;
     let tampered = changed.is_some();
     let mut failed: Vec<String> = changed.into_iter().collect();
     let mut gates = Vec::new();
     if !tampered {
         writes.controls(&controls.path().join(CONTROLS_COPY))?;
     }
-    for (g, output) in run.runs.iter().zip(&run.outputs) {
+    let mut survivors = Vec::new();
+    let own = run.runs.iter().zip(&run.outputs).map(|r| (false, r));
+    for (of_the_round, (g, output)) in own.chain(round.iter().flat_map(|r| r.runs.iter().zip(&r.outputs)).map(|r| (true, r))) {
         let name = String::from_utf8_lossy(&g.name).into_owned();
         let file = config.gates.iter().find(|f| f.name == name).ok_or("a gate of the run has no file")?;
         // Which instructions produced the change: the hash of the agent file, and the version of the plugin that has it.
@@ -773,7 +866,10 @@ pub(crate) fn finish_gates(
             time: now(),
             model: s.model.clone(),
         })?;
-        if result_name(&g.result) != "pass" {
+        if of_the_round && result_name(&g.result) == "fail" {
+            // No fault of the red team: this is what its round found.
+            survivors.push(output.clone());
+        } else if result_name(&g.result) != "pass" {
             failed.push(format!("{name}: {}\n{output}", result_name(&g.result)));
             gates.push(name.clone());
         }
@@ -786,6 +882,9 @@ pub(crate) fn finish_gates(
             }
         }
     }
+    // The verdict of the core on the step's own gates does not cover the round, whose gate can be broken too.
+    let round_is_known = failed.is_empty() || round.is_none();
+    record.survivors = (!survivors.is_empty()).then(|| survivors.join("\n"));
     record.running = None;
     record.failure_log = if failed.is_empty() { None } else { Some(failed.join("\n")) };
     match &record.failure_log {
@@ -797,7 +896,7 @@ pub(crate) fn finish_gates(
         Some(_) => {}
     }
     writes.store(record)?;
-    Ok(!tampered && !matches!(run.verdict, Verdict::Fail))
+    Ok(!tampered && round_is_known && !matches!(run.verdict, Verdict::Fail))
 }
 
 /// `plan/lock`, held while a driver runs, so two drivers never step the same records. A crash leaves the file; the
@@ -945,6 +1044,12 @@ pub(crate) fn apply_answer(
         });
         writes.log(&entry)?;
         record.answer = Some([vec![answer.text.clone()], decided.clone()].concat().join("\n"));
+        if record.unit.is_some() {
+            let is_accepted = |f: &&Finding| {
+                answer.findings.iter().any(|d| matches!(d, Decision::Accepted { number } if *number == f.number))
+            };
+            record.accepted = record.findings.iter().filter(is_accepted).map(|f| f.text.clone()).collect();
+        }
         record.decided.extend(decided);
         record.findings.clear();
     }
