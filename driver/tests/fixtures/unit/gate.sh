@@ -9,10 +9,12 @@ case $1 in
     kill)
         found=0
         for m in mutants/holders/*.rs; do
-            word=$(sed 's/word: //' "$m")
+            word=$(sed -n 's/^word: //p' "$m")
             [ "$word" = crash ] && exit 2
             grep -qx "$word" statements/holders/one.rs || { echo "survivor: $word"; found=1; }
         done
+        # The last mutant, for the page.
+        [ $found = 0 ] && echo "rejects: statements/holders/one.rs $m"
         exit $found ;;
     # The base branch can bring a rule that the code must keep.
     code) ! grep -q bad core/src/holders/decide.rs && { [ ! -f rule ] || grep -qf rule core/src/holders/decide.rs; } ;;

@@ -90,6 +90,9 @@ pub struct UnitState {
     pub step: u32,
     /// What the last attack round left open, for the kill writer.
     pub survivors: Option<String>,
+    /// For the path of a statement, the path of a mutant that it rejects, from the last attack round without a survivor.
+    #[serde(default)]
+    pub rejected: BTreeMap<String, String>,
     /// Why the unit came back, for the session of the next step. They stay until that step passes (duty T5).
     pub reasons: Vec<String>,
     /// Each review that no reviewer did, with the reason. The owner must know it.
@@ -186,6 +189,7 @@ impl UnitState {
             commit: commit.into(),
             step: 1,
             survivors: None,
+            rejected: BTreeMap::new(),
             reasons: vec![],
             not_reviewed: vec![],
             for_the_statements: vec![],

@@ -36,7 +36,7 @@ with no `verus!` block and no `use` line, because the judge adds them. The funct
 ```
 // pdd-mutant: <unit>/<file name without .rs>
 // pdd-input: (<one Rust expression for each parameter, where the output is wrong>)
-// pdd-idea: <the wrong behavior in one sentence>
+// pdd-idea: <the wrong behavior in one sentence that names a case, for a reader who does not see the code>
 // pdd-why-wrong: <the requirement that forbids it, quoted>
 
 pub open spec fn mutant_<name>(...) -> ... { ... }

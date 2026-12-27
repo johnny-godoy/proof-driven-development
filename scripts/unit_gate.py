@@ -18,7 +18,7 @@ What each step must show:
 - attack: there is a new mutant since the step started (in a session's folder every mutant counts as new), and each new one is judged `killed` or `survivor`. So each one differs from the spec at its
   input. Survivors are allowed, and the gate prints them.
 - kill: every mutant, red team and mechanical, is killed or proved equal to the spec, and the statements still hold for the
-  spec.
+  spec. The gate then prints a line `rejects: STATEMENT MUTANT` for each statement that rejects a mutant of the red team.
 - code: every function ensures every statement about it, the whole crate verifies, and each mutant of the code that
   verifies is explained by `statements_determine_spec`.
 
@@ -168,14 +168,15 @@ def statements(unit):
 
 
 def judge_all(unit, paths):
-    """[(path, verdict)]. A file that the judge refuses gets its reason as the verdict.
+    """[(path, verdict, the statement that rejects it or None)]. A file that the judge refuses gets its reason as the verdict.
 
     A broken proof anywhere in the copy would make every verdict unknown, so complete.rs is not in it."""
     def one(path):
         try:
-            return path, judge_mutant.judge(work, unit.name, path)["verdict"]
+            result = judge_mutant.judge(work, unit.name, path)
+            return path, result["verdict"], result.get("killed_by")
         except SystemExit as why:
-            return path, f"refused: {why}"
+            return path, f"refused: {why}", None
 
     with alone(unit, {"spec", "statements"}) as work, ThreadPoolExecutor(JOBS) as pool:
         return list(pool.map(one, paths))
@@ -198,7 +199,7 @@ def attack(unit):
         for field in ("idea", "why-wrong"):
             if not re.search(rf"^// pdd-{field}: \S", path.read_text(), re.M):
                 findings.append(f"{path.name}: header pdd-{field} is missing")
-    for path, verdict in judge_all(unit, new):
+    for path, verdict, _ in judge_all(unit, new):
         print(f"{verdict}: {path.stem}")
         if verdict not in ("killed", "survivor"):
             findings.append(f"{path.name}: {verdict}")
@@ -207,9 +208,16 @@ def attack(unit):
 
 def kill(unit):
     findings = check_statements.check(unit.repo, unit.name)
-    findings += [f"{path.name}: {verdict}" for path, verdict in judge_all(unit, unit.mutants()) if verdict != "killed"]
+    judged = judge_all(unit, unit.mutants())
+    findings += [f"{path.name}: {verdict}" for path, verdict, _ in judged if verdict != "killed"]
     findings = findings or verify(unit, {"spec", "statements", "complete"})
-    return findings or script("run_mutants.py", "--repo", unit.repo, "--unit", unit.name)
+    findings = findings or script("run_mutants.py", "--repo", unit.repo, "--unit", unit.name)
+    if not findings:
+        # For the page where the owner approves the statements: one mutant for each statement that rejects one. These lines
+        # come last, because the driver keeps only the end of the output.
+        for statement, path in sorted({by: path for path, _, by in reversed(judged)}.items()):
+            print(f"rejects: {statement} {path.relative_to(unit.repo)}")
+    return findings
 
 
 def code(unit):

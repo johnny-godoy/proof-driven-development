@@ -126,6 +126,10 @@ pub struct OpRecord {
     /// For an attack that passed: what the statements do not kill yet, or `None` when the whole round had no survivor.
     #[serde(default)]
     pub survivors: Option<String>,
+    /// For an attack that passed: for the path of a statement, the path of a mutant that it rejects, as the gate of the
+    /// whole round printed them.
+    #[serde(default)]
+    pub rejected: BTreeMap<String, String>,
     /// For the last check of a unit: every gate that did not pass said "fail", so the fault is in the work.
     #[serde(default)]
     pub fault_in_the_work: bool,
@@ -164,6 +168,7 @@ impl OpRecord {
             running: None,
             unit: op.step.as_ref().map(|s| s.unit.id.clone()),
             survivors: None,
+            rejected: BTreeMap::new(),
             fault_in_the_work: false,
             accepted: vec![],
             pending: None,
@@ -822,6 +827,7 @@ pub(crate) fn begin_gates(
     record.findings.clear();
     record.no_reviewer = None;
     record.survivors = None;
+    record.rejected.clear();
     let controls = TempDir::new("controls").map_err(|e| e.to_string())?;
     let job = GateJob {
         repo: writes.repo().to_path_buf(),
@@ -847,6 +853,12 @@ pub(crate) fn begin_gates(
     });
     writes.log(&entry)?;
     Ok(job)
+}
+
+/// The statement and the mutant of a line `rejects: STATEMENT MUTANT`.
+fn rejects(line: &str) -> Option<(String, String)> {
+    let mut words = line.strip_prefix("rejects: ")?.split_whitespace().map(str::to_string);
+    Some((words.next()?, words.next()?)).filter(|_| words.next().is_none())
 }
 
 /// Write one receipt for each gate, and return whether the gates pass. `changed` says what changed outside while they
@@ -885,6 +897,8 @@ pub(crate) fn finish_gates(
         if of_the_round && result_name(&g.result) == "fail" {
             // No fault of the red team: this is what its round found.
             survivors.push(output.clone());
+        } else if of_the_round && result_name(&g.result) == "pass" {
+            record.rejected.extend(output.lines().filter_map(rejects));
         } else if result_name(&g.result) != "pass" {
             failed.push(format!("{name}: {}\n{output}", result_name(&g.result)));
             gates.push(name.clone());
