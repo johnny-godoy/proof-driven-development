@@ -16,6 +16,10 @@ and the difference is a finding for the owner.
   you report progress, give the guarantee level of each claim (for example "PROVEN ON CODE, given H1 (guarded)"), so the
   owner sees its real strength.
 - Aim each claim at PROVEN ON CODE. Step down one level at a time, and record why the stronger level was not feasible.
+- An improvement of how we build pdd is also a feature of pdd. The owner asks for things here that the method did not name, such
+  as evidence inside a pull request, and a person who uses pdd must get the same experience. So with each such improvement, do the
+  part for users too, or add what is missing to `docs/what-users-get.md` in the same pull request. Say in the description which
+  of the two you did.
 - Work on one statement at a time: red, mutants, kill, freeze, green. Small units keep each review short and each revert
   clean.
 </principles>
