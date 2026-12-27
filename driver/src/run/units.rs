@@ -481,7 +481,7 @@ impl Run<'_> {
         let at = LoopState::of(&after(self.limit_of_rounds(), next.at.core()?, d.decision.outcome(d.text)));
         match d.decision {
             // The core hears it when the statements are merged (`approved`). The live step goes on.
-            Wish::Approve => next.said_yes = true,
+            Wish::Approve => (next.said_yes, next.yes_at) = (true, Some(self.plan.commit.clone())),
             Wish::MoreRounds => next.at = at,
             Wish::ChangeStatements if next.at.stage == "Spec" => {
                 // The spec writer goes on, and the statement writer reads the reason after it.

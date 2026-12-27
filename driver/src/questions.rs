@@ -13,6 +13,7 @@ use crate::answer::{Answer, Decision, OwnerRules};
 use crate::config::{Config, Operation, Unit};
 use crate::gates::file_sha256;
 use crate::operation::{left_answer, Finding, OpRecord};
+use crate::protected_files::changed_since_the_last_approval;
 use crate::run::{fill_in_held_files, load_records};
 use crate::unit_branch::{directories, header_words, statements_branch, statements_of, unit_branch};
 use crate::unit_decision::{left_decision, UnitDecision, Wish};
@@ -114,7 +115,9 @@ pub fn waiting(repo: &Path, config: &Config) -> Result<Waiting, String> {
         }
         if let Some(commit) = read.filter(|_| !state.said_yes) {
             let cards = cards(repo, unit, state, commit)?;
-            groups.push(of_approval(unit, state, cards, is_statements_merged, stopped_by(id)));
+            let mut group = of_approval(unit, state, cards, is_statements_merged, stopped_by(id));
+            group.questions[0]["protected"] = changed_since_the_last_approval(repo, &config.gates, &plan.commit)?;
+            groups.push(group);
         } else if matches!(next_work(&state.at.core()?).work, Work::AskAfterLastRound) {
             groups.push(of_last_round(unit, state, stopped_by(id)));
         }

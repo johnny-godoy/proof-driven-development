@@ -64,6 +64,34 @@ def kill():
             print(f"rejects: {statement} {mutant}")
 
 
+def git(repo, *args):
+    set_up = ["-c", "user.name=recording", "-c", "user.email=recording@invalid", "-c", "init.defaultBranch=main"]
+    subprocess.run(["git", *set_up, *args], cwd=repo, check=True)
+
+
+def commit(repo, message):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", message)
+
+
+def approve_once(pdd, repo):
+    """The owner approves and merges the first text. Then two gates change, and the owner sends the unit back."""
+    def decide(*args):
+        subprocess.run([pdd, "decide", "next-step", "--text", "1", *args], cwd=repo, capture_output=True, check=True)
+
+    decide("approve")
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge the statements", "pdd/statements/next-step")
+    subprocess.run([pdd, "run"], cwd=repo, capture_output=True)
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge the unit", "pdd/unit/next-step")
+    for step, why in (("code", "ci: give the gate of the code more time"), ("spec", "ci: check the spec with a new script")):
+        gate = repo / f".pdd/gates/unit-{step}.toml"
+        gate.write_text(gate.read_text().replace("cost_rank = 1", "cost_rank = 2"))
+        commit(repo, why)
+    write(repo / "notes.md", "No gate reads this.\n")
+    commit(repo, "docs: add notes")
+    decide("change-spec", "--why", "An agent may send it back twice, not three times.")
+
+
 def project(repo):
     me = str(Path(__file__).resolve())
     write(repo / "pdd.toml", f'[humans.owner]\ntime_zone = "UTC"\n[worker]\ncommand = {json.dumps([sys.executable, me, "session"])}\ntimeout_seconds = 60\n')
@@ -80,27 +108,33 @@ def project(repo):
     write(repo / "requirements.md", "See proposal 0014.\n")
     write(repo / "plan/units/next-step.toml", 'id = "next-step"\npurpose = "Decides what pdd does next for a unit."\n'
           f'requirements = ["requirements.md"]\ndirectory = "core/src/{UNIT}"\nfunctions = ["after"]\n')
-    git = ["git", "-c", "user.name=recording", "-c", "user.email=recording@invalid", "-c", "init.defaultBranch=main"]
-    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "start"]):
-        subprocess.run([*git, *args], cwd=repo, check=True)
+    git(repo, "init", "-q")
+    commit(repo, "start")
 
 
 def main(pdd, target):
     with tempfile.TemporaryDirectory(prefix="pdd-recording-") as tmp:
         repo = Path(tmp) / "shop"
         project(repo)
+        first = json.loads(subprocess.run([pdd, "run"], cwd=repo, capture_output=True, text=True).stdout)
+        assert first["units"][0]["end"] == "waits for your approval", first
+        approve_once(pdd, repo)
         run = subprocess.run([pdd, "run"], cwd=repo, capture_output=True, text=True)
         said = json.loads(run.stdout)
         assert said["units"][0]["end"] == "waits for your approval", said
         page = Path(json.loads(subprocess.run([pdd, "questions", Path(tmp) / "page"], cwd=repo, capture_output=True, text=True, check=True).stdout)["page"])
-        cards = {Path(c["file"]).stem: c for c in tomllib.loads(page.with_suffix(".toml").read_text())["question"][0]["cards"]}
+        question = tomllib.loads(page.with_suffix(".toml").read_text())["question"][0]
+        cards = {Path(c["file"]).stem: c for c in question["cards"]}
+        changed = question["protected"]["files"]
+        assert [line.split(":")[0] for line in changed] == [".pdd/gates/unit-code.toml", ".pdd/gates/unit-spec.toml"], changed
         assert sorted(cards) == STATEMENTS, sorted(cards)
         shown = {name: card["wrong"] for name, card in cards.items() if "wrong" in card}
         ideas = {Path(judge(f"mutants/{UNIT}/{m}.rs")).stem: re.search(r"^// pdd-idea: (.*)$", (ROOT / f"mutants/{UNIT}/{m}.rs").read_text(), re.M)[1]
                  for m in MUTANTS}
         assert shown == ideas, (shown, ideas)
         shutil.copy(page, target)
-    print(f"{target}: {len(cards)} statements, {len(shown)} with a wrong version that the verifier rejected")
+    print(f"{target}: {len(cards)} statements, {len(shown)} with a wrong version that the verifier rejected, "
+          f"{len(changed)} changed files named")
 
 
 if __name__ == "__main__":

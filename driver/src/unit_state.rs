@@ -106,6 +106,9 @@ pub struct UnitState {
     /// The owner said that every statement of the current text is right. The core hears it when they are merged too.
     #[serde(default)]
     pub said_yes: bool,
+    /// The commit of the base branch when the driver took the last yes. It stays when the unit goes back.
+    #[serde(default)]
+    pub yes_at: Option<String>,
     /// The commit of the base branch that the last check of the branch has in it.
     #[serde(default)]
     pub base: Option<String>,
@@ -195,6 +198,7 @@ impl UnitState {
             for_the_statements: vec![],
             statements: None,
             said_yes: false,
+            yes_at: None,
             base: None,
         }
     }

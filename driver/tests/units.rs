@@ -660,6 +660,8 @@ fn the_page_takes_the_approval_and_says_which_merge_is_missing() {
     let card = &page["question"][0]["cards"][0];
     assert_eq!((&card["claim"], &card["wrong"]), (&json!("One."), &json!("Two hold it.")), "{card}");
     assert_eq!(card["level"], "PROVEN ON CODE", "the code passed its gate before the approval");
+    let protected = &page["question"][0]["protected"];
+    assert!(protected["note"].as_str().unwrap().contains("first approval that pdd knows"), "{protected}");
     assert!(card["text"].as_str().unwrap().contains("by") && !card["text"].as_str().unwrap().contains("pdd-claim"));
 
     let (code, json) = f.take(json!([{ "question": "holders-text-1", "pick": 1, "words": {} }]));
@@ -788,4 +790,27 @@ fn a_unit_that_is_almost_at_the_approval_goes_on_before_a_new_task_starts() {
     assert_eq!(load_record(&f.repo, "a-new-task").unwrap().unwrap().state, "Done");
     // The code and the new task need the owner equally soon, so the name decides.
     assert_eq!(f.started()[before..], ["holders.4-statement-review", "a-new-task", "holders.5-code", "holders.6-code-review"]);
+}
+
+#[test]
+fn the_page_lists_what_changed_in_the_protected_files_since_the_last_approval() {
+    let f = Fixture::approved("protected", NO_GAP());
+    finished(f.run(), false);
+    f.merge("pdd/unit/holders");
+    let shown = |page: String| toml::from_str::<Value>(&page).unwrap()["question"][0]["protected"].clone();
+
+    // Another text of the same unit. Only its own statements changed since the yes, and they are on the cards.
+    f.decide(&["1", "change-spec", "--why", "Say more."]);
+    waits_for_approval(f.run());
+    let said = shown(f.questions("nothing").1);
+    assert_eq!(said["files"], json!([]), "{said}");
+    assert!(said["note"].as_str().unwrap().starts_with("Nothing changed since your last approval"), "{said}");
+
+    f.commit("notes.md", "Nothing depends on it.\n");
+    f.commit("gate.sh", "exit 0\n");
+    f.commit(".pdd/controls/unit-code/refused/IS_CONTROL", "y\n");
+    f.commit("statements/holders/one.rs", "// pdd-claim: Something else.\n");
+    let said = shown(f.questions("some").1);
+    let lines = |paths: [&str; 3]| json!(paths.map(|p| format!("{p}: {p}")));
+    assert_eq!(said["files"], lines([".pdd/controls/unit-code/refused/IS_CONTROL", "gate.sh", "statements/holders/one.rs"]));
 }
