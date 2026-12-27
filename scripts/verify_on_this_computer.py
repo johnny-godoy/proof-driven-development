@@ -95,7 +95,7 @@ def before():
     check("main is up to date", None if behind == "0" else f"commits missing here: {behind}. Type: git pull --ff-only")
     changed = git("status", "--porcelain")[1]
     check("no uncommitted file", None if not changed else changed.replace("\n", ", ")[:200])
-    check("no other run", "plan/lock exists. See 'When pdd stops' in VERIFICATION.md" if (ROOT / "plan/lock").exists() else None)
+    check("no other run", "plan/lock exists. See <recovery> in VERIFICATION.md" if (ROOT / "plan/lock").exists() else None)
     if failed:
         print("the real session was not tried, because something above fails")
     else:
