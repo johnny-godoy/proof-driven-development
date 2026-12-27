@@ -3,15 +3,19 @@
     python3 scripts/check_extraction.py extractions/a.toml
 
 Checks the header, the fields and vocabulary of each entry, that ids are unique
-and in order, and that each quote is a piece of one line of docs/method.md at
-the commit that the header names. It does not check that a quote supports its
+and in order, and that each quote is a piece of one line of the method at the
+commit that the header names. It does not check that a quote supports its
 rule, or that the extraction is complete: an agent or a human judges those.
 """
 
 import re
-import subprocess
 import sys
 import tomllib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stage0"))
+
+from lib import method_text  # noqa: E402
 
 ACTORS = {"driver", "plugin", "gate", "ci", "orchestrator", "human:owner", "human:auditor", "project", "report"}
 STRENGTHS = {"must", "must-not", "should", "should-not", "may", "defines"}
@@ -24,8 +28,7 @@ def norm(s):
 
 
 def method_lines(commit):
-    text = subprocess.run(["git", "show", f"{commit}:docs/method.md"], capture_output=True, text=True, check=True).stdout
-    return [norm(line) for line in text.splitlines()]
+    return [norm(line) for line in method_text(".", commit).splitlines()]
 
 
 def line_of(quote, lines):
@@ -62,7 +65,7 @@ def check(path):
         if r["strength"] not in STRENGTHS:
             findings.append(f"{rid}: unknown strength {r['strength']!r}")
         if not line_of(r["quote"], lines):
-            findings.append(f"{rid}: quote not found in docs/method.md: {r['quote'][:80]!r}")
+            findings.append(f"{rid}: quote not found in the method: {r['quote'][:80]!r}")
     return findings, rules
 
 

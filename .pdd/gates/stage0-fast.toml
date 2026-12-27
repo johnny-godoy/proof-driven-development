@@ -3,7 +3,7 @@ kinds = ["driver-code"]
 when = "every-commit"
 cost_rank = 10
 command = ["python3", "{base}/scripts/local_gate.py", "stage0", "frozen", "method-commit", "axioms", "diff"]
-inputs = ["core", "statements", "docs/method.md", "trusted.toml"]
+inputs = ["core", "statements", "docs/method.md", "docs/method", "trusted.toml"]
 negative_controls = [
     "axioms-reject-assume",
     "diff-reject-ensures-weakened",

@@ -264,7 +264,7 @@ fn task(repo: &Path, unit: &Unit, position: Position, state: &UnitState) -> Resu
         unit.functions.join(", ")
     )];
     if position == Position::StatementWriter && entry_type(repo, &state.start, "docs/method.md")?.is_some() {
-        let commit = git_line(repo, &["log", "-1", "--format=%H", &state.start, "--", "docs/method.md"])?;
+        let commit = git_line(repo, &["log", "-1", "--format=%H", &state.start, "--", "docs/method.md", "docs/method/"])?;
         parts.push(format!("The commit for `pdd-method-commit` is {commit}."));
     }
     if position == Position::Reviewer {
