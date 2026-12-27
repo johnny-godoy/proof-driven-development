@@ -11,7 +11,9 @@ PDD_STEP_BASE the commit that the step started from. Or the working directory is
 What each step must show:
 
 - spec: for each function f of the unit file there is a `spec_f` and a golden case that calls it. The spec names every
-  requirements file, defines no executable function, and verifies.
+  requirements file, defines no executable function, and verifies. When a requirements file comes from an interview, a comment
+  of the spec names each number in it, and the name of each type is made of words of glossary.toml. The gate prints what the
+  spec leaves open: a comment with `OPEN` and the number, or `NEW WORD` and the type.
 - statements: each one has the right shape, there are at most ten, and they hold for the spec.
 - attack: there is a new mutant since the step started (in a session's folder every mutant counts as new), and each new one is judged `killed` or `survivor`. So each one differs from the spec at its
   input. Survivors are allowed, and the gate prints them.
@@ -23,8 +25,8 @@ What each step must show:
 The first four steps look at the unit alone, with the units that its spec uses. In the steps before "kill", the proofs in
 complete.rs may be broken, because they use the statements, so these steps leave that file out.
 
-What this does not show: that the spec says what the requirements mean, and that each single requirement is cited. A
-later part gives the requirements numbers, and then a program can check that.
+What this does not show: that the spec says what the requirements mean. A number in a comment shows only that the writer did
+not forget the requirement.
 
 A negative control is a file control.toml:
 
@@ -114,6 +116,32 @@ def verify(unit, keep):
     return [f"it does not verify ({status}):\n{out[-1500:]}"]
 
 
+def numbers_and_words(unit, text, code):
+    """What is missing in a spec whose requirements come from an interview (proposal 0014, section 6)."""
+    files = [tomllib.loads((unit.repo / r).read_text()) for r in unit.requirements if re.fullmatch(r"requirements/.*\.toml", r)]
+    if not files:
+        return []
+    comments = re.findall(r"//.*", text)
+    findings = []
+    for number in [r["id"] for file in files for r in file["requirement"]]:
+        named = [c for c in comments if re.search(rf"\b{number}\b", c)]
+        if not named:
+            findings.append(f"spec.rs: no comment names the requirement {number}")
+        for c in (c for c in named if re.search(rf"\bOPEN\b.*\b{number}\b", c)):
+            print(f"left open: {c}")
+    glossary = tomllib.loads((unit.repo / "glossary.toml").read_text())
+    words = "|".join(re.escape(t["word"].replace(" ", "").lower()) for t in glossary["term"])
+    for name in re.findall(r"\b(?:struct|enum|type|union|trait)\s+(\w+)", code):
+        if re.fullmatch(f"(?:{words})+", name.replace("_", "").lower()):
+            continue
+        new = [c for c in comments if re.search(rf"\bNEW WORD\b.*\b{name}\b", c)]
+        if new:
+            print(f"not in the glossary: {new[0]}")
+        else:
+            findings.append(f"spec.rs: the type {name} is not made of words of glossary.toml")
+    return findings
+
+
 def spec(unit):
     text = (unit.directory / "spec.rs").read_text() if (unit.directory / "spec.rs").exists() else ""
     code = strip_rust(text)
@@ -127,6 +155,7 @@ def spec(unit):
     for path in unit.requirements:
         if path not in text:
             findings.append(f"spec.rs: does not name its source {path}")
+    findings += numbers_and_words(unit, text, code)
     for line in code.splitlines():
         if re.search(r"\bfn\s+\w+", line) and not re.search(r"\b(spec|proof)\s+fn\b", line) and "spec_fn" not in line:
             findings.append(f"spec.rs: an executable function: {line.strip()}")
