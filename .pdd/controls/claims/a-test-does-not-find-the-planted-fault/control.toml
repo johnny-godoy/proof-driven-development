@@ -1,0 +1,16 @@
+# The planted fault breaks the merge of an operation, and the test is about the names of a plan, so it still passes.
+expect = 'the test does not find a planted fault'
+[files]
+"claims/control.toml" = '''
+claim = "A claim."
+source = "docs/method.md"
+[[part]]
+name = "rule"
+says = "Something."
+test = "driver/tests/plan.rs::a_plan_with_an_unknown_predecessor_or_a_circle_starts_nothing"
+[[part.fault]]
+says = "A finished or blocked task holds nothing."
+file = "driver/src/waits.rs"
+old = "r.state != \"Cancelled\" && !is_merged"
+new = "r.state == \"Running\" && !is_merged"
+'''
