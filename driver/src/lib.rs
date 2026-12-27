@@ -12,6 +12,7 @@ pub mod init;
 pub mod interview;
 pub mod operation;
 pub mod own_writes;
+mod protected_files;
 pub mod questions;
 pub mod receipts;
 pub mod review;

@@ -40,6 +40,7 @@ its questions, so it recommends nothing, and the rules about the words do not co
     cards = [{level = "..", why = "..", claim = "..", source = "..", wrong = "..", file = "..", text = ".."}]
                               one card for each statement: `wrong` is a wrong version that it rejects, and `text` is the file.
                               A card without `source` or `wrong` says that it is missing
+    protected = {note = "..", files = [".."]}   what changed in the protected files since the last approval
 
 One round of an interview (proposal 0013, "The interview") sets these fields too:
 
@@ -259,6 +260,10 @@ for (const s of D.section) {
         one.append(d); all.append(one);
       });
       art.append(all);
+    }
+    if (q.protected) {
+      art.append(el('h4', null, 'What changed in the files that decide what counts as checked'), el('p', 'note', q.protected.note));
+      if (q.protected.files.length) { const u = el('ul', 'items'); for (const t of q.protected.files) u.append(el('li', null, t)); art.append(u); }
     }
     if (q.example) { const e = el('p', 'ex', 'Example: ' + q.example); e.id = 'ex-' + q.id; art.append(e); }
     if (q.image) {
