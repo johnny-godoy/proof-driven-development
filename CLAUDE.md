@@ -104,6 +104,10 @@ Open a pull request as ready for review once your work on it is finished and the
 still runs. Use a draft only while you still plan to push commits to it, and mark it ready yourself after the last one. The
 owner should never have to take a pull request out of draft.
 
+Write each description with `.github/pull_request_template.md`: the same rows and headings in the same order, so the owner finds
+each fact in the same place. The API does not fill in the template, so copy it, and remove its comments. Keep every row and
+heading, also when the answer is "None". Keep it under 300 words, and put details in the proposal or the commits.
+
 Do not write review status in a pull request title or description ("Draft", "waiting for review", "pending
 approval"). GitHub already shows whether a pull request is a draft, and the text goes stale after the owner approves.
 Describe what the change does and which proposal it implements. The `Status` header of the proposal file records the
