@@ -19,7 +19,7 @@ use crate::unit_branch::{
 };
 use crate::unit_decision::{does_not_count, left_decision, remove_decision, TakenDecision, UnitDecision, Wish};
 use crate::unit_state::{
-    operation_of, parse_unit, unit_ids, unit_states, unit_text, LoopState, UnitState, UnitStep, CHECK, KINDS,
+    file_text, operation_of, parse_unit, unit_ids, unit_states, unit_text, LoopState, UnitState, UnitStep, CHECK, KINDS,
 };
 use crate::waits::{is_in, waits_for, Plan, Wait};
 use pdd_core::machine::spec::{Event, Facts};
@@ -106,6 +106,10 @@ pub(super) fn read_units(
                 end = Some(UnitEnd::Stopped(why));
             }
         } else {
+            let wrong = crate::interview::problems_of(&unit, |path| file_text(repo, head, path));
+            if !wrong.is_empty() {
+                return Err(wrong.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "));
+            }
             let mut waits = Vec::new();
             for other in unit.after.iter().filter(|other| !is_finished(other)) {
                 if !ids.contains(other) {

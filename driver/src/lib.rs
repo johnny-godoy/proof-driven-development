@@ -9,6 +9,7 @@ pub mod config;
 pub mod gates;
 pub(crate) mod git;
 pub mod init;
+pub mod interview;
 pub mod operation;
 pub mod own_writes;
 pub mod questions;

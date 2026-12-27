@@ -29,7 +29,7 @@
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
     },
     "inputs": {
-      "description": "Other repository paths that every position of the unit may read, for example the types of another unit.",
+      "description": "Other repository paths that every position of the unit may read, for example the types of another unit. With requirements from an interview, glossary.toml must be here.",
       "type": "array",
       "uniqueItems": true,
       "items": { "type": "string", "minLength": 1 }
