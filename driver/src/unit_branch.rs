@@ -491,8 +491,8 @@ fn marked(text: &str, mark: Mark) -> Result<String, String> {
     if found { Ok(out) } else { Err("it has no line `pdd-status:`".into()) }
 }
 
-/// The statements of the unit in a commit: the path, the entry and the text.
-fn statements_of(repo: &Path, unit: &Unit, commit: &str) -> Result<Vec<(String, String)>, String> {
+/// The statements of the unit in a commit: the path and the text.
+pub(crate) fn statements_of(repo: &Path, unit: &Unit, commit: &str) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
     for (info, path) in files_of(repo, commit)? {
         if part_of(unit, &path) == Part::Statement && path.ends_with(".rs") {
@@ -504,14 +504,10 @@ fn statements_of(repo: &Path, unit: &Unit, commit: &str) -> Result<Vec<(String, 
     Ok(out)
 }
 
-/// What each statement of the unit says, in the plain words of its header.
-pub(crate) fn claims(repo: &Path, unit: &Unit, commit: &str) -> Result<Vec<String>, String> {
-    let claim = |(path, text): (String, String)| {
-        let line = text.lines().take(30).find(|l| header_name(l) == Some("claim"));
-        let words = line.and_then(|l| l.split_once(':')).map(|(_, words)| words.trim().to_string());
-        words.filter(|w| !w.is_empty()).unwrap_or_else(|| format!("{path} does not say its claim. Read the file."))
-    };
-    Ok(statements_of(repo, unit, commit)?.into_iter().map(claim).collect())
+/// The words of a line `// pdd-NAME: WORDS` in the header of a file.
+pub(crate) fn header_words<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let line = text.lines().take(30).find(|l| header_name(l) == Some(name))?;
+    line.split_once(':').map(|(_, words)| words.trim()).filter(|w| !w.is_empty())
 }
 
 /// Mark every statement of the unit, in a new commit on top of `commit`.

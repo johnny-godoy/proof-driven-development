@@ -294,10 +294,12 @@ impl Run<'_> {
             // T1: each hand-in gets the next number, also one with the same words.
             Work::WriteStatements | Work::KillSurvivors => {
                 next.survivors = None;
+                next.rejected.clear();
                 Outcome::NewText { text: text.checked_add(1).ok_or("no text number is left")? }
             }
             Work::AttackStatements => {
                 next.survivors = record.survivors.clone();
+                next.rejected = record.rejected.clone();
                 Outcome::RoundDone { text, survivors: record.survivors.is_some() }
             }
             Work::ReviewStatements => {

@@ -37,6 +37,9 @@ its questions, so it recommends nothing, and the rules about the words do not co
                               it asks for a date, and `min` and `max` are its limits
     said = ".."               the words of a session or a gate, shown as they are
     items = [".."]            a list under the question
+    cards = [{level = "..", why = "..", claim = "..", source = "..", wrong = "..", file = "..", text = ".."}]
+                              one card for each statement: `wrong` is a wrong version that it rejects, and `text` is the file.
+                              A card without `source` or `wrong` says that it is missing
 
 One round of an interview (proposal 0013, "The interview") sets these fields too:
 
@@ -116,6 +119,10 @@ article.changed{border-color:var(--mark);box-shadow:inset 4px 0 0 var(--mark)}
 .path li.you{background:var(--you);border:2px solid var(--mark);border-radius:20px;font-weight:600}
 .said{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere}
 .items{margin:0 0 12px;padding-left:28px;max-width:70ch}.items li{margin-bottom:6px;overflow-wrap:anywhere}
+.cards{list-style:none;margin:0 0 12px;padding:0}.cards>li{border:1px solid var(--edge);border-radius:12px;padding:14px;margin-bottom:12px;overflow-wrap:anywhere}
+.level{display:inline-block;padding:2px 10px;border:1px solid var(--edge);border-radius:999px;background:var(--soft);font-size:14px;font-weight:600}
+.cards h4{font-size:17px;line-height:1.4;margin:10px 0}.cards p{margin:0 0 8px;max-width:70ch}.cards .wrong{padding:10px 12px;border:2px dashed var(--mark);border-radius:8px;background:var(--you)}
+.cards b{display:block}summary{cursor:pointer;min-height:44px;padding:10px 0}.cards pre{margin:0;padding:10px;border-radius:8px;background:var(--soft);font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .ask{display:block;margin:0 12px 12px;font-size:14px;font-weight:600}
 .ask input,.ask textarea{display:block;margin-top:4px;min-height:44px}
 .ask input{font:16px/1.4 Inter,system-ui,sans-serif;padding:8px 10px;border:1px solid var(--edge);border-radius:8px;background:var(--bg);color:var(--ink)}
@@ -240,6 +247,19 @@ for (const s of D.section) {
     art.append(head, ask);
     if (q.said) art.append(el('p', 'said', q.said));
     if (q.items) { const u = el('ol', 'items'); for (const t of q.items) u.append(el('li', null, t)); art.append(u); }
+    if (q.cards) {
+      const all = el('ol', 'cards'); all.setAttribute('role', 'list');
+      q.cards.forEach((c, i) => {
+        const one = el('li'), part = (cls, name, text) => { const p = el('p', cls); p.append(el('b', null, name), text); one.append(p); };
+        one.append(el('span', 'level', c.level), el('p', 'note', c.why), el('h4', null, (i + 1) + '. ' + c.claim));
+        part(null, 'Where it comes from', c.source || 'The statement does not say.');
+        if (c.wrong) part('wrong', 'A wrong version, which this statement rejects', c.wrong);
+        else part(null, 'A wrong version', 'The record names none that this statement rejects.');
+        const d = el('details'); d.append(el('summary', null, 'Show the statement as the verifier reads it'), el('p', 'note', c.file), el('pre', null, c.text));
+        one.append(d); all.append(one);
+      });
+      art.append(all);
+    }
     if (q.example) { const e = el('p', 'ex', 'Example: ' + q.example); e.id = 'ex-' + q.id; art.append(e); }
     if (q.image) {
       const f = el('figure'), im = el('img'); im.src = q.image.src; im.alt = q.image.alt;

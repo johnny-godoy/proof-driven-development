@@ -14,9 +14,9 @@ use crate::config::{Config, Operation, Unit};
 use crate::gates::file_sha256;
 use crate::operation::{left_answer, Finding, OpRecord};
 use crate::run::{fill_in_held_files, load_records};
-use crate::unit_branch::{claims, directories, statements_branch, unit_branch};
+use crate::unit_branch::{directories, header_words, statements_branch, statements_of, unit_branch};
 use crate::unit_decision::{left_decision, UnitDecision, Wish};
-use crate::unit_state::{parse_unit, unit_ids, unit_states, unit_text, UnitState};
+use crate::unit_state::{file_text, parse_unit, unit_ids, unit_states, unit_text, UnitState};
 use crate::waits::{is_in, is_merged, read_plan, waits_for, Plan, Records};
 use pdd_core::unit_loop::decide::next_work;
 use pdd_core::unit_loop::spec::Work;
@@ -113,8 +113,8 @@ pub fn waiting(repo: &Path, config: &Config) -> Result<Waiting, String> {
             continue;
         }
         if let Some(commit) = read.filter(|_| !state.said_yes) {
-            let claims = claims(repo, unit, commit)?;
-            groups.push(of_approval(unit, state, claims, is_statements_merged, stopped_by(id)));
+            let cards = cards(repo, unit, state, commit)?;
+            groups.push(of_approval(unit, state, cards, is_statements_merged, stopped_by(id)));
         } else if matches!(next_work(&state.at.core()?).work, Work::AskAfterLastRound) {
             groups.push(of_last_round(unit, state, stopped_by(id)));
         }
@@ -274,7 +274,31 @@ fn of_finding(block: &str, name: &str, section: &Value, f: &Finding, is_unit: bo
     q
 }
 
-fn of_approval(unit: &Unit, state: &UnitState, claims: Vec<String>, is_merged: bool, stops: BTreeSet<String>) -> Group {
+/// One card for each statement (proposal 0020): how strong it is, what it says, where that comes from, and a wrong version that
+/// it rejects. The words are those of the headers, and nothing here checks them.
+fn cards(repo: &Path, unit: &Unit, state: &UnitState, commit: &str) -> Result<Vec<Value>, String> {
+    // The level rests on the gate of the last step that says something about each statement.
+    let (level, why) = match state.at.stage.as_str() {
+        "CodeReview" | "BranchCheck" => ("PROVEN ON CODE", "The gate unit-code passed: the code keeps to it."),
+        _ => ("PROVEN ON MODEL", "It holds for the spec. No code is checked against it yet."),
+    };
+    let card = |(path, text): (String, String)| {
+        let claim = header_words(&text, "claim").map_or_else(|| format!("{path} does not say its claim. Read the file."), str::to_string);
+        let code: String = text.split_inclusive('\n').filter(|l| !l.starts_with("// pdd-")).collect();
+        let mut card = json!({ "level": level, "why": why, "claim": claim, "file": path, "text": shortened(code.trim(), 4 * LONGEST) });
+        if let Some(source) = header_words(&text, "source") {
+            card["source"] = source.into();
+        }
+        let mutant = state.rejected.get(&path).map(|m| file_text(repo, commit, m)).transpose()?.flatten();
+        if let Some(idea) = mutant.as_deref().and_then(|m| header_words(m, "idea")) {
+            card["wrong"] = idea.into();
+        }
+        Ok(card)
+    };
+    statements_of(repo, unit, commit)?.into_iter().map(card).collect()
+}
+
+fn of_approval(unit: &Unit, state: &UnitState, cards: Vec<Value>, is_merged: bool, stops: BTreeSet<String>) -> Group {
     let text = state.at.text;
     let id = format!("{}-text-{text}", unit.id);
     let branch = statements_branch(unit);
@@ -282,9 +306,9 @@ fn of_approval(unit: &Unit, state: &UnitState, claims: Vec<String>, is_merged: b
     let merge = if is_merged { "They are merged already.".into() } else { format!("They are on the branch {branch}.") };
     section["note"] = format!("{} {merge}", section["note"].as_str().unwrap_or_default()).into();
     let yes = if is_merged { "pdd uses your merge of them" } else { "You: merge the branch with the statements" };
-    let question = json!({
+    let mut question = json!({
         "id": id, "section": section["id"], "kind": "decision", "title": format!("The statements of {}", unit.id),
-        "question": "Is each of these sentences right, and is none missing?", "items": claims,
+        "question": "Is each of these statements right, and is none missing?", "cards": cards,
         "alternatives": ["Yes. Each one is right.", "No. The statements must change.", "No. The spec behind them is wrong."],
         "asks": {
             "2": [{ "name": "why", "label": "Which one is wrong, or what is missing?" }],
@@ -296,6 +320,9 @@ fn of_approval(unit: &Unit, state: &UnitState, claims: Vec<String>, is_merged: b
             "3": ["A session changes the spec", "New statements come from it", "You: read them here"],
         },
     });
+    if !state.not_reviewed.is_empty() {
+        question["items"] = state.not_reviewed.iter().map(|r| format!("NOBODY REVIEWED THIS. {r}")).collect::<Vec<_>>().into();
+    }
     let wishes = vec![Wish::Approve, Wish::ChangeStatements, Wish::ChangeSpec];
     Group { about: About::Unit { unit: unit.id.clone(), text, wishes }, section, questions: vec![question], stops }
 }

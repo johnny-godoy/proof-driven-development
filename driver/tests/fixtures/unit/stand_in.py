@@ -58,7 +58,7 @@ elif do == "ask":
 elif do == "forbidden":
     write("mutants/holders/mine.rs", "word: x\n")
 elif position == "red-team":
-    write(f"mutants/holders/{op.replace('.', '_').replace('-', '_')}.rs", f"word: {do}\n")
+    write(f"mutants/holders/{op.replace('.', '_').replace('-', '_')}.rs", f"word: {do}\n// pdd-idea: Two hold it.\n")
 elif do == "bad":
     write({"spec-writer": "core/src/holders/spec.rs", "implementer": "core/src/holders/decide.rs"}[position], "bad\n")
 elif "PDD_UNIT" not in os.environ:

@@ -52,7 +52,8 @@ The file has no other spec function: a helper would hide a call to the spec.
 </shape>
 
 <rules>
-- One property for each statement, and one plain English sentence in `pdd-claim`. The claim says no more than the predicate
+- One property for each statement, and one plain English sentence in `pdd-claim`. The owner reads this sentence on a
+  card before they approve, so keep it below 200 characters. When it needs more, the statement holds two properties. The claim says no more than the predicate
   checks, because the owner approves the claim.
 - The predicate must not call a function of the spec. "The output is what the spec says" also repeats the errors of the spec.
 - The predicate has no `forall` and no `exists`, because a program judges each mutant at one concrete input.

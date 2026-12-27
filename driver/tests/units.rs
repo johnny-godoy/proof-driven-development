@@ -656,6 +656,11 @@ fn the_page_takes_the_approval_and_says_which_merge_is_missing() {
     let (json, page) = f.questions("first");
     assert_eq!(json["questions"], 1);
     assert!(page.contains("holders-text-1") && page.contains("One.") && page.contains("pdd/statements/holders"), "{page}");
+    let page: Value = toml::from_str(&page).unwrap();
+    let card = &page["question"][0]["cards"][0];
+    assert_eq!((&card["claim"], &card["wrong"]), (&json!("One."), &json!("Two hold it.")), "{card}");
+    assert_eq!(card["level"], "PROVEN ON CODE", "the code passed its gate before the approval");
+    assert!(card["text"].as_str().unwrap().contains("by") && !card["text"].as_str().unwrap().contains("pdd-claim"));
 
     let (code, json) = f.take(json!([{ "question": "holders-text-1", "pick": 1, "words": {} }]));
     assert_eq!((code, &json["taken"][0]["given"]["decision"]), (Some(0), &json!("approve")), "{json}");
@@ -748,6 +753,18 @@ fn the_page_offers_a_later_day_only_up_to_the_limit() {
     assert_eq!(f.take(answer(&json!("2099-01-01"))).0, Some(1));
     let (code, json) = f.take(answer(&due["max"]));
     assert_eq!((code, &json["taken"][0]["answer"]), (Some(0), &json!("applied")), "{json}");
+}
+
+/// Proposal 0020: the page shows the level that the evidence gives, and never a stronger one.
+#[test]
+fn a_statement_is_proven_on_the_model_only_until_the_code_passed() {
+    let mut sessions = NO_GAP();
+    sessions["implementer"] = json!(["ask", "work"]);
+    let f = Fixture::new("level", sessions);
+    blocked_at(f.run(), "5-code");
+    let page: Value = toml::from_str(&f.questions("level").1).unwrap();
+    let cards: Vec<&Value> = page["question"].as_array().unwrap().iter().filter_map(|q| q.get("cards")).collect();
+    assert_eq!((cards.len(), &cards[0][0]["level"]), (1, &json!("PROVEN ON MODEL")), "{page}");
 }
 
 /// Proposal 0014, section 7, "Ask early". The names are against the order, so an order by name alone fails.
