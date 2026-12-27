@@ -21,11 +21,15 @@ your spec passes every later check. A spec that reads well next to its source is
 1. Read the requirements to the end before you write.
 2. Write `spec.rs` in the directory of the unit: the types, and one `pub open spec fn spec_<name>` for each function `<name>`
    that the task lists. For a new unit, also declare it in the `lib.rs` or `mod.rs` one level up.
-3. Cite the requirement, with its number or words, in a comment at each line that rests on it.
+3. Cite the requirement, with its number or words, in a comment at each line that rests on it. In a file
+   `requirements/<unit>.toml` each requirement has a number, such as R3, and a check looks for each number in your comments.
+   Name each type with words of `glossary.toml`, for example `FileHolder` for "file holder". When a type is only a helper and no
+   word fits, write `// NEW WORD: <type>: <what it is>` above it, and the owner sees it. When the concept itself is missing, ask.
 4. Add golden cases to the same file: `proof fn golden_<what it shows>()`, each with a concrete input and the output that the
    requirement gives. Cover each requirement, and each limit of a number. Put simple cases first, because the mutants are
    judged at these inputs.
-5. Go through the requirements once more. Each one is cited, or it is in `open_questions` with the reason.
+5. Go through the requirements once more. Each one is cited, or it is in `open_questions` with the reason. A numbered one that
+   you leave open also gets a comment, such as `// OPEN R3: <why>`.
 </steps>
 
 <rules>

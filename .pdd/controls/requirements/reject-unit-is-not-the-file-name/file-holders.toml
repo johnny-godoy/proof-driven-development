@@ -1,0 +1,9 @@
+unit = "other"
+goal = "Two sessions never change one file."
+confirmed = "2026-12-27"
+
+[[requirement]]
+id = "R1"
+text = "A task holds its files until it is merged."
+example = "Task a changes price.rs and is not merged: task b cannot start with price.rs."
+from = "Round 1, How long a file is held"

@@ -8,6 +8,8 @@ gives the expected answer. The judge controls run the pinned Verus, so this
 takes about a minute.
 """
 
+import contextlib
+import io
 import re
 import shutil
 import subprocess
@@ -437,6 +439,40 @@ def equivalence_controls():
     return failures
 
 
+def interview_controls():
+    """What the gate of the spec asks when the requirements come from an interview, with the cases that must pass."""
+    import types
+
+    import unit_gate
+    comments = "// R1: a holder.\n// OPEN R2: which one?\n"
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "requirements").mkdir()
+        (work / "requirements/u.toml").write_text('[[requirement]]\nid = "R1"\n[[requirement]]\nid = "R2"\n')
+        (work / "glossary.toml").write_text('[[term]]\nword = "file holder"\n[[term]]\nword = "state"\n')
+        for name, sources, text, expect in (
+            ("accept each number and each word", ["requirements/u.toml"], comments + "pub struct FileHolder {}", None),
+            ("accept a type of two words", ["requirements/u.toml"], comments + "pub enum FileHolderState {}", None),
+            ("accept a new word with its meaning", ["requirements/u.toml"],
+             comments + "// NEW WORD: Pair: two numbers\npub struct Pair {}", None),
+            ("accept a source with no numbers", ["docs/standard.md"], "pub struct Pair {}", None),
+            ("reject a number that is only in the code", ["requirements/u.toml"], "// R1\npub const R2: u8 = 1;", "requirement R2"),
+            ("reject a longer number", ["requirements/u.toml"], "// R1, R22\n", "requirement R2"),
+            ("reject a type with a part of a word", ["requirements/u.toml"], comments + "pub struct Holder {}", "type Holder"),
+            ("reject a type with one word too many", ["requirements/u.toml"], comments + "pub struct StatePair {}", "type StatePair"),
+            ("reject a new word for another type", ["requirements/u.toml"],
+             comments + "// NEW WORD: Pairs: two\npub struct Pair {}", "type Pair"),
+        ):
+            unit = types.SimpleNamespace(repo=work, requirements=sources)
+            with contextlib.redirect_stdout(io.StringIO()):
+                findings = unit_gate.numbers_and_words(unit, text, unit_gate.strip_rust(text))
+            ok = not findings if expect is None else len(findings) == 1 and expect in findings[0]
+            failures += not ok
+            print(f"{'ok  ' if ok else 'FAIL'}  interview: {name}" + ("" if ok else f": {findings}"))
+    return failures
+
+
 def step_gate_controls():
     """Each negative control of the gates of a unit's steps is rejected, for the reason that it names."""
     failures = 0
@@ -499,7 +535,7 @@ def main():
         failures += second_function_controls(tmp)
         failures += two_unit_controls()
         failures += equivalence_controls()
-        failures += step_gate_controls()
+        failures += interview_controls() + step_gate_controls()
     print("all controls behave as expected" if not failures else f"{failures} controls failed")
     return 1 if failures else 0
 

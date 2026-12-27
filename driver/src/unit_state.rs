@@ -127,8 +127,12 @@ pub(crate) fn unit_states(repo: &Path) -> Result<BTreeMap<String, UnitState>, St
 
 /// The text of `plan/units/<id>.toml` in a commit, or `None` when it is not there.
 pub(crate) fn unit_text(repo: &Path, commit: &str, id: &str) -> Result<Option<String>, String> {
-    let path = format!("plan/units/{id}.toml");
-    if entry_type(repo, commit, &path)?.as_deref() != Some("blob") {
+    file_text(repo, commit, &format!("plan/units/{id}.toml"))
+}
+
+/// The text of a file in a commit, or `None` when it is not there.
+pub(crate) fn file_text(repo: &Path, commit: &str, path: &str) -> Result<Option<String>, String> {
+    if entry_type(repo, commit, path)?.as_deref() != Some("blob") {
         return Ok(None);
     }
     let text = git_bytes(repo, &["show", &format!("{commit}:{path}")])?;

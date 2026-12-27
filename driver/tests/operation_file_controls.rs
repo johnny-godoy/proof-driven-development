@@ -1,6 +1,7 @@
-//! Every control in `.pdd/controls/operation/` and `.pdd/controls/unit/`, and this repository's own configuration (proposal 0010, parts 1 and 3).
+//! Every control of the files that a person writes, in `.pdd/controls/`: operation, unit, requirements and glossary, and this repository's own configuration (proposal 0010, parts 1 and 3).
 
 use pdd_driver::config::{load, read_operation, read_unit, Problem};
+use pdd_driver::interview::{read_glossary, read_requirements};
 use pdd_driver::gates::{control_results, result_name, Record};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,17 @@ fn every_operation_file_control_behaves_as_expected() {
 #[test]
 fn every_unit_file_control_behaves_as_expected() {
     every_control_behaves_as_expected("unit", "file-holders.toml", |path, text| read_unit(path, text).map(drop));
+}
+
+#[test]
+fn every_requirements_file_control_behaves_as_expected() {
+    let read = |path: &Path, text: &str| read_requirements(path, text).map(drop);
+    every_control_behaves_as_expected("requirements", "file-holders.toml", read);
+}
+
+#[test]
+fn every_glossary_control_behaves_as_expected() {
+    every_control_behaves_as_expected("glossary", "glossary.toml", |path, text| read_glossary(path, text).map(drop));
 }
 
 fn every_control_behaves_as_expected(kind: &str, file: &str, read: impl Fn(&Path, &str) -> Result<(), Vec<Problem>>) {

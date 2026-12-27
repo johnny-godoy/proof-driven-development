@@ -390,6 +390,38 @@ fn a_changed_unit_file_or_log_stops_the_unit() {
 }
 
 #[test]
+fn a_mistake_in_the_files_of_the_interview_stops_the_run_before_any_session() {
+    let f = Fixture::new("interview", json!({ "red-team": [KILLED], "reviewer": [[]], "implementer": ["work"] }));
+    let commit = || {
+        git(&f.repo, &["add", "-A"]);
+        git(&f.repo, &["commit", "-qm", "interview"]);
+    };
+    let config = load(&f.repo).unwrap();
+    let nobody = Settings { worker_command: vec![], worker_timeout: Duration::ZERO, gate_timeout: Duration::ZERO, model: "x".into() };
+    let stops = |reason: &str| {
+        let why = run_plan(&f.repo, &config, &nobody).unwrap_err();
+        assert!(why.contains(reason), "{reason}: {why}");
+        assert!(!f.repo.join("plan/events.jsonl").exists(), "no step started");
+    };
+    let unit = unit_file("holders", &[]).replace("requirements.md", "requirements/holders.toml");
+    write(&f.repo, "plan/units/holders.toml", &unit);
+    commit();
+    stops("requirements/holders.toml: the unit 'holders' needs this file, and it is not there");
+    stops("glossary.toml: the unit 'holders' needs this file, and it is not there");
+    stops("plan/units/holders.toml: add \"glossary.toml\" to `inputs`");
+    let one = "[[requirement]]\nid = \"R1\"\ntext = \"One holder.\"\nexample = \"a, not b.\"\nfrom = \"Round 1\"\n";
+    let head = "unit = \"holders\"\ngoal = \"No lost work.\"\nconfirmed = \"2026-12-27\"\n";
+    write(&f.repo, "requirements/holders.toml", &format!("{head}{one}{one}"));
+    write(&f.repo, "glossary.toml", "[[term]]\nword = \"holder\"\nmeaning = \"Who may change a file.\"\n");
+    write(&f.repo, "plan/units/holders.toml", &format!("{unit}inputs = [\"glossary.toml\"]\n"));
+    commit();
+    stops("requirements/holders.toml: two requirements have the number R1");
+    write(&f.repo, "requirements/holders.toml", &format!("{head}{one}"));
+    commit();
+    waits_for_approval(f.run_all().units.remove(0).1);
+}
+
+#[test]
 fn a_unit_waits_for_the_units_before_it_and_for_files_that_others_hold() {
     let f = Fixture::new("waits", json!({ "red-team": [KILLED], "reviewer": [[]], "implementer": ["work"] }));
     write(&f.repo, "plan/units/next.toml", &unit_file("next", &["holders"]));
