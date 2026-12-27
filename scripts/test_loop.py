@@ -10,6 +10,7 @@ takes about a minute.
 
 import contextlib
 import io
+import json
 import re
 import shutil
 import subprocess
@@ -578,6 +579,60 @@ def claim_controls():
     return failures
 
 
+def real_run_controls():
+    """verify_on_this_computer.py finds a session that does not work, and collects the records of a run and nothing else."""
+    import verify_on_this_computer as real
+    failures = 0
+
+    def report(name, ok):
+        nonlocal failures
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'}  real run: {name}")
+
+    def refuses(out, repo):
+        try:
+            real.collect(out, repo)
+        except SystemExit as e:
+            return str(e)
+        return ""
+
+    report("know the prompt of the driver", real.PROMPT in (ROOT / "driver/src/worker.rs").read_text())
+    report("accept a session that writes the file", real.session_problem(["sh", "-c", "printf ready > ready.txt"]) is None)
+    said = """echo '{"result": "Not logged in", "permission_denials": []}'; exit 1"""
+    report("refuse a session that is not signed in, and say why", "Not logged in" in (real.session_problem(["sh", "-c", said]) or ""))
+    with tempfile.TemporaryDirectory() as t:
+        repo, config, out = Path(t, "repo"), Path(t, "config"), Path(t, "out")
+        (repo / "plan").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (config / "projects/x").mkdir(parents=True)
+        report("refuse to collect when nothing ran", "nothing ran" in refuses(out, repo))
+        log = json.dumps({"content": {"time": 1000, "note": f"{Path.home()}/x"}, "prev": ""}) + "\n"
+        (repo / "plan/events.jsonl").write_text(log)
+        report("refuse a directory in the clone", "outside this clone" in refuses(repo / "out", repo))
+        (repo / "plan/lock").touch()
+        report("refuse to collect during a run", "plan/lock exists" in refuses(out, repo))
+        (repo / "plan/lock").unlink()
+
+        def transcript(name, prompt, second):
+            tool = {"type": "tool_use", "name": "Skill", "input": {"skill": "code-review", "args": "a secret"}}
+            time = f"1970-01-01T01:00:{second}Z"
+            lines = [{"type": "user", "timestamp": time, "message": {"content": prompt}},
+                     {"type": "assistant", "timestamp": time, "message": {"model": "m", "content": [tool]}}]
+            (config / "projects/x" / name).write_text("\n".join(map(json.dumps, lines)))
+
+        transcript("of-pdd.jsonl", f"Read /b {real.PROMPT}", 10)
+        transcript("of-the-owner.jsonl", "my private question", 20)
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            real.collect(out, repo, config)
+        text = (out / "summary.json").read_text()
+        sessions = json.loads(text)["sessions"]
+        report("collect only the sessions of pdd", len(sessions) == 1 and sessions[0]["skills"] == ["code-review"])
+        report("collect no text of a session", "secret" not in text and "private question" not in text)
+        report("copy the log unchanged", (out / "events.jsonl").read_text() == log)
+        report("name the line with the home directory", "events.jsonl:1 holds the home directory" in printed.getvalue())
+    return failures
+
+
 def main():
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -626,7 +681,7 @@ def main():
         failures += second_function_controls(tmp)
         failures += two_unit_controls()
         failures += equivalence_controls()
-        failures += interview_controls() + step_gate_controls() + rule_count_controls() + claim_controls()
+        failures += interview_controls() + step_gate_controls() + rule_count_controls() + claim_controls() + real_run_controls()
     print("all controls behave as expected" if not failures else f"{failures} controls failed")
     return 1 if failures else 0
 
