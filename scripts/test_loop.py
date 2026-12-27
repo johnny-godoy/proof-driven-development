@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -530,6 +531,54 @@ def rule_count_controls():
     return failures + bool(problems)
 
 
+def claim_controls():
+    """claims.py shows no claim stronger than its evidence, and its gate accepts this repository and rejects each negative control."""
+    import claims
+    failures = 0
+
+    def report(name, ok, more=""):
+        nonlocal failures
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'}  claims: {name}" + ("" if ok else f"\n{more[-1500:]}"))
+
+    test = {"test": "driver/tests/plan.rs::x", "fault": [{"says": "f"}]}
+    now = {"verified": claims.digest(ROOT, claims.VERIFIED), "tested": claims.digest(ROOT, claims.TESTED), "verifier": "pass"}
+
+    def level(piece, result="pass", fault="fail", **other):
+        found = {"result": result, "faults": [{"says": "f", "result": fault}] if "fault" in piece else []}
+        return claims.level(ROOT, piece, {**now, "tests": {claims.test_key(piece): found}, **other} if "test" in piece else {**now, **other})[0]
+
+    proof = {"proof": "statements/ready/nothing_starts_that_conflicts_with_another_holder.rs"}
+    lemma = {"lemma": "core/src/unit_loop/complete.rs::loop_never_hangs"}
+    for name, got, want in [
+            ("a promised statement is proven on the code", level(proof), claims.PROVEN),
+            ("a statement does not count when the verifier fails", level(proof, verifier="verify-fail"), claims.MISSING),
+            ("a proof about older code does not count", level(proof, verified="old"), claims.MISSING),
+            ("a lemma is only about the model", level(lemma), claims.MODEL),
+            ("a test that finds its fault is a sample, and no proof", level(test), claims.SAMPLED),
+            ("a test with no planted fault does not count", level({"test": test["test"]}), claims.MISSING),
+            ("a test that misses its fault does not count", level(test, fault="pass"), claims.MISSING),
+            ("a fault that does not compile shows nothing", level(test, fault="it did not run: error"), claims.MISSING),
+            ("a test that fails does not count", level(test, result="fail"), claims.MISSING),
+            ("a test of older code does not count", level(test, tested="old"), claims.MISSING)]:
+        report(name, got == want, f"got {got}")
+    report("a proof about the model and a test of the code do not compare",
+           not claims.is_weaker(claims.MODEL, claims.SAMPLED) and not claims.is_weaker(claims.SAMPLED, claims.MODEL))
+    code = claims.strip_rust((ROOT / "core/src/unit_loop/complete.rs").read_text())
+    report("a lemma shows what it needs", "limit" in (claims.needs(code, "loop_never_hangs") or ""))
+
+    def gate(folder):
+        return subprocess.run([sys.executable, str(ROOT / "scripts/claims.py"), "gate"], cwd=folder, capture_output=True, text=True)
+
+    cases = sorted((ROOT / ".pdd/controls/claims").iterdir())
+    # Each one builds the driver or verifies the core, so more at once would be slower.
+    with ThreadPoolExecutor(2) as pool:
+        for case, r in zip(["this repository", *cases], pool.map(gate, [ROOT, *cases])):
+            name = case if case == "this repository" else f"reject, {case.name}"
+            report(f"gate: {name}", r.returncode == (case != "this repository"), r.stdout + r.stderr)
+    return failures
+
+
 def real_run_controls():
     """verify_on_this_computer.py finds a session that does not work, and collects the records of a run and nothing else."""
     import verify_on_this_computer as real
@@ -632,7 +681,7 @@ def main():
         failures += second_function_controls(tmp)
         failures += two_unit_controls()
         failures += equivalence_controls()
-        failures += interview_controls() + step_gate_controls() + rule_count_controls() + real_run_controls()
+        failures += interview_controls() + step_gate_controls() + rule_count_controls() + claim_controls() + real_run_controls()
     print("all controls behave as expected" if not failures else f"{failures} controls failed")
     return 1 if failures else 0
 

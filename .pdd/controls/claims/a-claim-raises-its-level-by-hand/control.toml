@@ -1,0 +1,15 @@
+# A person may lower a level, and never raise it: here there is no evidence at all.
+expect = 'which is not lower than the evidence'
+record = { verified = "", tested = "", verifier = "pass", tests = {} }
+[files]
+"claims/control.toml" = '''
+claim = "A claim."
+source = "docs/method.md"
+[[part]]
+name = "rule"
+says = "Something."
+missing = "Nobody wrote it yet."
+[lowered]
+to = "SAMPLED ON CODE"
+reason = "I am sure that it works."
+'''

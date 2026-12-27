@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-27), as orchestrator |
 | Method | `docs/method.md` at `3b2667cac305cf2dc1ac3c3b2d0af5a861fcb7f9`, sections "Guarantee levels and traceability" and "Reports for the auditor" |
@@ -127,3 +127,4 @@ Parts 2 and 3 can start before part 1 is finished. Until then they show each pie
 ## Change History
 
 - 2026-12-27: Draft.
+- 2026-12-27: Accepted. The owner merged this text, after the question whether they accept it.

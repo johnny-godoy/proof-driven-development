@@ -1,0 +1,14 @@
+# The table of claims names only what is there, and no claim is shown stronger than its evidence (proposal 0020).
+name = "claims"
+kinds = ["driver-code"]
+when = "every-commit"
+cost_rank = 35
+command = ["python3", "{base}/scripts/claims.py", "gate"]
+inputs = ["claims", "core", "driver", "statements", ".pdd/schemas", "Cargo.lock"]
+negative_controls = [
+    "a-claim-raises-its-level-by-hand",
+    "a-test-does-not-find-the-planted-fault",
+    "a-test-is-not-there",
+    "nothing-connects-two-parts",
+    "the-evidence-is-old",
+]

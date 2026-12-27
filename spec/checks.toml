@@ -534,3 +534,33 @@ partly = "A change that can be seen needs a recording. Nothing checks its captio
 by = ["statements/ready/accepted_plan_lists_each_predecessor_earlier.rs"]
 rules = ["R-0386"]
 partly = "The order is checked. There are no estimates and no automatic changes of the plan."
+
+# Guarantee levels (scripts/claims.py)
+
+[[check]]
+by = [".pdd/controls/claims/a-test-is-not-there"]
+rules = ["R-0204"]
+
+[[check]]
+by = [".pdd/controls/claims/a-test-does-not-find-the-planted-fault", ".pdd/controls/claims/the-evidence-is-old"]
+rules = ["R-0205"]
+
+[[check]]
+by = [".pdd/controls/claims/a-claim-raises-its-level-by-hand"]
+rules = ["R-0172"]
+partly = "A claim with several parts has a level for each part only, until the unit that combines them is built."
+
+[[check]]
+by = [".pdd/controls/claims/a-test-does-not-find-the-planted-fault"]
+rules = ["R-0175"]
+partly = "The script knows PROVEN, SAMPLED and MISSING, and not BOUNDED and MONITORED."
+
+[[check]]
+by = [".pdd/controls/claims/nothing-connects-two-parts"]
+rules = ["R-0184", "R-0185"]
+partly = "The gate asks for each link. No control tries a link that says why its evidence is missing."
+
+[[check]]
+by = [".pdd/controls/claims/a-test-is-not-there"]
+rules = ["R-0203"]
+partly = "The table has no column for a runtime check, and none for the mutants of a statement."
