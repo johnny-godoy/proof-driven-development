@@ -20,6 +20,9 @@ mutant_<name>, where <name> is the mutant's name, and a proof
 mutant that this run generates (comments and spacing aside), so a stale copy
 cannot stand in for a changed mutant.
 
+--part K/N judges only part K of N of the mutants, and writes only those
+(proposal 0018).
+
 Exit code 0 when every mutant is killed or proven equivalent; 1 otherwise.
 """
 
@@ -32,10 +35,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "stage0")]
 import judge_mutant  # noqa: E402
 import mutate_spec  # noqa: E402
 import rust_shapes  # noqa: E402
+from lib import part_numbers, part_of  # noqa: E402
 
 
 def norm(code):
@@ -71,6 +75,7 @@ def main():
     ap.add_argument("--repo", default=str(ROOT))
     ap.add_argument("--unit", default="machine")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--part", type=part_numbers, default=(1, 1))
     ap.add_argument("--json", type=Path, help="also write every verdict to this file")
     a = ap.parse_args()
     repo = Path(a.repo).resolve()
@@ -92,7 +97,8 @@ def main():
         return r
 
     with ThreadPoolExecutor(a.jobs) as pool:
-        results = list(pool.map(judge_agent, agent)) + list(pool.map(judge_mechanical, work.items()))
+        results = list(pool.map(judge_agent, part_of(agent, a.part)))
+        results += pool.map(judge_mechanical, part_of(list(work.items()), a.part))
     proven, findings = proven_equivalents(repo, a.unit, work)
     for r in results:
         if r["verdict"] == "equivalent on the candidates" and r["mutant"].split("/")[-1] in proven:

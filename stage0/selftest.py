@@ -24,6 +24,10 @@ self-test checks that no mutant and no job is lost between the parts.
 
 CI leaves out the jobs that a pull request cannot affect (proposal 0017). The
 self-test checks which files run which jobs, and which ends of the jobs count.
+
+A change of one unit judges that unit and the units that use it (proposal
+0018). The self-test makes small cores with changes in them, and checks which
+units each change judges.
 """
 
 import re
@@ -35,8 +39,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from changed import JOBS, changed_files, needed, verdict  # noqa: E402
-from gate_mutants import part_of  # noqa: E402
+from changed import JOBS, affected, changed_files, needed, tree, unit_jobs, verdict  # noqa: E402
+from lib import part_of  # noqa: E402
 from run import GATES, run_gate  # noqa: E402
 
 CONTROLS = Path(__file__).resolve().parent / "controls"
@@ -111,9 +115,19 @@ def workflow_problems(text):
         problems.append("the job stage0 can be skipped, and GitHub may take that for a pass")
     if re.findall(r"stage0/run\.py (.*)$", last, re.M) != ['--base "$BASE" --except mutants --except mutant-count']:
         problems.append("the job stage0 does not run every gate except the ones of the mutants")
-    if "python3 stage0/run.py --gate mutant-count\n" not in mutants:
-        problems.append("the job mutants does not count the mutants")
-    if 'if git show "$BASE:stage0/changed.py" > "$RUNNER_TEMP/changed.py"; then\n' not in jobs.get("changes", ""):
+    if ("python3 stage0/run.py --gate mutant-count \"${units[@]}\"\n" not in mutants
+            or "\n          UNITS: ${{ needs.changes.outputs.units }}\n" not in mutants
+            or 'for unit in $UNITS; do units+=(--unit "$unit"); done' not in mutants):
+        problems.append("the job mutants does not count the mutants of the units that had to run")
+    if "tar -xkf" not in mutants:
+        problems.append("the job mutants could write one mutant over another")
+    unit = jobs.get("unit", "")
+    if ("\n        include: ${{ fromJSON(needs.changes.outputs.unit_jobs) }}\n" not in unit
+            or re.findall(r'--part "([^"]*)"$', unit, re.M) != ["$PART/$PARTS"] * 2
+            or re.findall(r"^        if: (.*)$", unit, re.M) != ["matrix.step == 'spec'", "matrix.step == 'code'"]):
+        problems.append("the job unit does not run each part of each step")
+    if ('if git show "$BASE:stage0/changed.py" > "$RUNNER_TEMP/changed.py" && '
+            'grep -q "def unit_jobs" "$RUNNER_TEMP/changed.py"; then\n') not in jobs.get("changes", ""):
         problems.append("the job changes does not take the lists from the base branch")
     for job, group in JOBS.items():
         if re.findall(r"^    if: (.*)$", jobs.get(job, ""), re.M) != [f"needs.changes.outputs.{group} == 'true'"]:
@@ -140,7 +154,12 @@ def check_parts():
         ("the-parts-are-not-needed", "driver, plugin, mutants]", "driver, plugin]", "need every other job"),
         ("the-last-job-can-be-skipped", "    if: always()\n", "", "can be skipped"),
         ("the-last-job-forgets-a-gate", "--except mutant-count", "--except mutant-count --except verify", "every gate except"),
-        ("nobody-counts-the-mutants", "          python3 stage0/run.py --gate mutant-count\n", "", "does not count"),
+        ("nobody-counts-the-mutants", '          python3 stage0/run.py --gate mutant-count "${units[@]}"\n', "", "does not count"),
+        ("the-wrong-units-are-counted", "UNITS: ${{ needs.changes.outputs.units }}", "UNITS: machine", "does not count"),
+        ("one-mutant-hides-another", "tar -xkf", "tar -xf", "over another"),
+        ("the-units-are-a-fixed-list", "${{ fromJSON(needs.changes.outputs.unit_jobs) }}", "[{unit: machine}]", "each part of each step"),
+        ("a-step-runs-only-its-first-part", '"$PART/$PARTS"', '"1/$PARTS"', "each part of each step"),
+        ("a-step-never-runs", "matrix.step == 'code'", "matrix.step == 'none'", "each part of each step"),
         ("the-change-brings-its-own-lists", 'git show "$BASE:stage0', 'git show "HEAD:stage0', "from the base branch"),
         ("the-mutants-never-run", "outputs.mutants == 'true'", "outputs.mutants == 'yes'", "exactly when"),
         ("the-driver-asks-for-the-wrong-group", "outputs.rest == 'true'", "outputs.mutants == 'true'", "exactly when"),
@@ -197,9 +216,105 @@ def check_changes():
         yield f"verdict/{name}", (not verdict(needs)) == passes
 
 
+def small_core():
+    """A core with the units a, b (uses a), c (uses b), d (uses a statement of c) and e (uses nothing), as {path: text}."""
+    files = {"core/src/lib.rs": "pub mod statements;\n", "core/src/statements.rs": "use vstd::prelude::*;\n\n", "trusted.toml": ""}
+    for unit, uses in (("a", ""), ("b", "use crate::a::spec::*;\n"), ("c", "use crate::b::spec::*;\n"),
+                       ("d", "fn f() { c_holds_true(); }\n"), ("e", "use crate::e::spec::*;\n")):
+        files |= new_unit(files, unit, uses)
+    return files
+
+
+def new_unit(files, unit, uses=""):
+    return {
+        f"core/src/{unit}/spec.rs": f"use crate::statements::*;\n{uses}",
+        f"statements/{unit}/{unit}_holds.rs": f"pub open spec fn {unit}_holds() {{}}\nproof fn {unit}_holds_true() {{}}\n",
+        f"mutants/{unit}/wrong.rs": f"// a mutant of {unit}\n",
+        "core/src/lib.rs": files["core/src/lib.rs"] + f"pub mod {unit};\n",
+        "core/src/statements.rs": files["core/src/statements.rs"] + f'#[path = "../../statements/{unit}/{unit}_holds.rs"]\n'
+                                  f"pub mod {unit}_holds;\npub use {unit}_holds::*;\n\n",
+        "trusted.toml": files["trusted.toml"] + f'[[mutants]]\nunit = "{unit}"\nfile = "core/src/{unit}/x.rs"\n'
+                                                'functions = ["x", "y"]\nspec = 1\ncode_parts = 2\n',
+    }
+
+
+def check_units():
+    """(name, whether it is as expected) for the units that a change in a small core judges."""
+    old, everything = small_core(), "abcde"
+    spec, lib, wiring, trusted = "core/src/{}/spec.rs", "core/src/lib.rs", "core/src/statements.rs", "trusted.toml"
+
+    def add(path, text):
+        return {path: old.get(path, "") + text}
+
+    def move(unit, name):
+        return {path: None for path in old if f"/{unit}/" in path} | {path.replace(f"/{unit}/", f"/{name}/"): text
+                                                                      for path, text in old.items() if f"/{unit}/" in path}
+    for name, change, expect in (
+        ("a-unit-that-nobody-uses-runs-alone", add(spec.format("e"), "// x\n"), "e"),
+        ("a-unit-runs-the-units-that-use-it-also-through-others", add(spec.format("a"), "// x\n"), "abcd"),
+        ("a-unit-does-not-run-the-units-that-it-uses", add(spec.format("d"), "// x\n"), "d"),
+        ("a-statement-runs-the-units-that-name-it", add("statements/c/c_holds.rs", "// x\n"), "cd"),
+        ("a-mutant-runs-its-unit", add("mutants/e/other.rs", "// x\n"), "e"),
+        ("a-deleted-file-counts", {"mutants/e/wrong.rs": None}, "e"),
+        ("a-removed-link-still-counts", {spec.format("a"): "// x\n", spec.format("b"): "// no link\n"}, "abcd"),
+        ("a-removed-link-counts-on-the-side-that-lost-it", {spec.format("d"): "// no link\n"}, "d"),
+        ("a-new-link-counts", {**add(spec.format("e"), "use crate::a::spec::*;\n"), **add("mutants/a/new.rs", "// x\n")}, everything),
+        ("a-new-unit-runs-alone", new_unit(old, "f"), "f"),
+        ("a-new-unit-runs-alone-also-when-it-uses-another", new_unit(old, "f", "use crate::a::spec::*;\n"), "f"),
+        ("an-entry-in-trusted-toml-runs-its-unit", {trusted: old[trusted].replace('unit = "e"\n', 'unit = "e"\ncode = 1\n')}, "e"),
+        ("the-lines-of-a-unit-in-the-wiring-run-it", {wiring: old[wiring].replace(
+            '#[path = "../../statements/e/e_holds.rs"]\npub mod e_holds;\npub use e_holds::*;\n', "")}, "e"),
+        ("a-line-moved-in-the-wiring-with-the-wrong-form-runs-everything", {wiring: old[wiring].replace(
+            "pub use e_holds::*;", "pub use e_holds::e_holds;")}, everything),
+        ("another-line-in-a-shared-file-runs-everything", add(lib, "macro_rules! m { () => {} }\n"), everything),
+        ("another-table-in-trusted-toml-runs-everything", add(trusted, "[shown]\npaths = []\n"), everything),
+        ("a-text-with-a-unit-runs-the-unit", {**add(spec.format("e"), "// x\n"), "proposals/1.md": "x"}, "e"),
+        ("a-script-with-a-unit-runs-everything", {**add(spec.format("e"), "// x\n"), "scripts/run_mutants.py": "x"}, everything),
+        ("a-file-beside-the-units-runs-everything", {"core/src/extra.rs": "// x\n"}, everything),
+        ("a-manifest-of-the-core-runs-everything", {"core/Cargo.toml": "x"}, everything),
+        ("a-deleted-unit-runs-everything-else", {p: None for p in old if "/e/" in p}, "abcd"),
+        ("a-renamed-unit-runs-everything", move("e", "g"), "abcdg"),
+        *((f"a-hidden-name-runs-everything-{k}", add(spec.format("e"), text), everything) for k, text in enumerate((
+            "use crate::{a::spec::*};\n", "use super::super::a;\n", "use crate as c;\n", "use crate::r#a::spec::*;\n",
+            'include!("../a/spec.rs");\n', '#[path = "../a/spec.rs"]\nmod x;\n', '#[cfg_attr(all(), path = "../a/spec.rs")]\nmod x;\n',
+            "extern crate self as c;\n", "use crate::*;\n", "use crate::unknown::x;\n"))),
+        ("a-hidden-name-in-another-unit-runs-everything", {**add(spec.format("d"), "use crate::{a};\n"),
+                                                           **add(spec.format("a"), "// x\n")}, everything),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, source = Path(tmp) / "repo", Path(tmp) / "source"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            shas = []
+            for files in (old, old | change):
+                shutil.rmtree(source, ignore_errors=True)
+                for path, text in files.items():
+                    if text is not None:
+                        (source / path).parent.mkdir(parents=True, exist_ok=True)
+                        (source / path).write_text(text)
+                shas.append(commit_tree(repo, source, {}, "x"))
+            units, why = affected(repo, shas[0], changed_files(repo, shas[0]))
+        yield f"units/{name}" + ("" if units == list(expect) else f": {units}: {why}"), units == list(expect)
+
+    jobs = [(j["unit"], j["step"], j["part"], j["parts"], j["functions"]) for j in unit_jobs(old, ["a"])]
+    yield "units/a-job-for-each-part-of-each-step", jobs == [("a", "spec", 1, 1, "x y"), ("a", "code", 1, 2, "x y"),
+                                                             ("a", "code", 2, 2, "x y")]
+    try:
+        unit_jobs(old, ["no-entry"])
+        yield "units/a-unit-without-an-entry-is-refused", False
+    except SystemExit:
+        yield "units/a-unit-without-an-entry-is-refused", True
+    empty = run_gate("mutant-count", CONTROLS / "mutant-count/reject-no-generated/head", None, None, ["u"])
+    yield "units/a-unit-that-had-to-run-and-made-no-mutants-fails", any("fewer than" in f for f in empty)
+    other = run_gate("mutant-count", CONTROLS / "mutant-count/accept-enough/head", None, None, ["u", "missing"])
+    yield "units/a-unit-to-count-without-an-entry-fails", any("the unit missing has 0" in f for f in other)
+    here = Path(__file__).resolve().parent.parent
+    real = tree(here, "HEAD")
+    yield "units/this-core-has-an-entry-for-each-unit", len(unit_jobs(real, ["events", "unit_loop"])) >= 4
+
+
 def main():
     failed = 0
-    for name, ok in [*check_parts(), *check_changes()]:
+    for name, ok in [*check_parts(), *check_changes(), *check_units()]:
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")
         failed += not ok
     for gate in GATES:

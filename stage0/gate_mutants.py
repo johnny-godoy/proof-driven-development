@@ -30,21 +30,13 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from lib import CORE, check_verus_version, files_at, header, read, run_verus
+from lib import CORE, check_verus_version, files_at, header, part_of, read, run_verus
 
 DIFF_PATH = re.compile(r"^(?:\+\+\+|---) (?:a/|b/)?(\S+)", re.M)
 
 
 # Verus uses several processor cores itself, so more at once is not faster (proposal 0016).
 AT_ONCE = 2
-
-
-def part_of(items, part):
-    """The items that part (k, n) judges: every n-th one, from number k on. The parts 1 to n hold each item once."""
-    k, n = part
-    if not 1 <= k <= n:
-        raise ValueError(f"there is no part {k} of {n}")
-    return items[k - 1::n]
 
 
 def judge(repo, path):

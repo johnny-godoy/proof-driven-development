@@ -1,11 +1,12 @@
 # Stage 0: the hand-written gates. They do not use pdd.
-# The self-test runs every control through its gate. Each unit judges its spec
-# mutants and generates its code mutants in a job of its own, so the units run
-# in parallel. The driver job verifies the core and builds and tests the driver
-# against it (proposal 0009). The plugin job checks the plugin with a pinned
-# Claude Code, which needs no sign-in (proposal 0012). Six jobs share the generated mutants of every unit
-# and judge them (proposal 0016). A pull request leaves out the jobs that it cannot affect (proposal 0017). The last job, stage0, runs the other gates on the change. A change to this file goes through a proposal or a
-# direct approval of the owner (CLAUDE.md).
+# - changes: which jobs a pull request can affect. It leaves out the others (proposals 0017 and 0018).
+# - selftest: runs every control through its gate.
+# - unit: judges the spec mutants of a unit, or makes its code mutants. trusted.toml says how many jobs share that.
+# - driver: verifies the core, and builds and tests the driver against it (proposal 0009).
+# - plugin: checks the plugin with a pinned Claude Code, which needs no sign-in (proposal 0012).
+# - mutants: six jobs share the code mutants of every unit, and judge them (proposal 0016).
+# - stage0: the last job. It runs the other gates on the change, and says whether the whole run passed.
+# A change to this file goes through a proposal or a direct approval of the owner (CLAUDE.md).
 name: stage0
 
 on:
@@ -18,13 +19,16 @@ permissions:
 
 jobs:
   # Which of the slow jobs this change can affect (proposal 0017). The script and
-  # its lists come from the base branch. Without them, everything runs.
+  # its lists come from the base branch, and also say which units to judge
+  # (proposal 0018). A base without such a script runs everything.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       mutants: ${{ steps.changes.outputs.mutants }}
       rest: ${{ steps.changes.outputs.rest }}
+      units: ${{ steps.changes.outputs.units }}
+      unit_jobs: ${{ steps.changes.outputs.unit_jobs }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -38,10 +42,10 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -o pipefail
-          if git show "$BASE:stage0/changed.py" > "$RUNNER_TEMP/changed.py"; then
+          if git show "$BASE:stage0/changed.py" > "$RUNNER_TEMP/changed.py" && grep -q "def unit_jobs" "$RUNNER_TEMP/changed.py"; then
             python3 "$RUNNER_TEMP/changed.py" --base "$BASE" --event "$EVENT" | tee -a "$GITHUB_OUTPUT"
           else
-            printf 'mutants=true\nrest=true\n' | tee -a "$GITHUB_OUTPUT"
+            python3 stage0/changed.py --event everything | tee -a "$GITHUB_OUTPUT"
           fi
 
   selftest:
@@ -83,7 +87,7 @@ jobs:
           fi
 
   unit:
-    name: "unit ${{ matrix.unit }}"
+    name: "unit ${{ matrix.unit }} ${{ matrix.step }} ${{ matrix.part }}"
     needs: [changes]
     if: needs.changes.outputs.mutants == 'true'
     runs-on: ubuntu-24.04
@@ -91,53 +95,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - unit: machine
-            code: core/src/machine/step.rs
-            implementations: >-
-              --implementation core/src/machine/step.rs step
-          - unit: receipts
-            code: core/src/receipts/chain.rs
-            implementations: >-
-              --implementation core/src/receipts/chain.rs append
-              --implementation core/src/receipts/chain.rs verify
-          - unit: gate_plan
-            code: core/src/gate_plan/plan.rs
-            implementations: >-
-              --implementation core/src/gate_plan/plan.rs plan
-              --implementation core/src/gate_plan/plan.rs verdict
-              --implementation core/src/gate_plan/plan.rs gate_broken
-              --implementation core/src/gate_plan/plan.rs retry_budget
-          - unit: events
-            code: core/src/events/filter.rs
-            implementations: >-
-              --implementation core/src/events/filter.rs phase_after
-              --implementation core/src/events/filter.rs filtered_step
-          - unit: facts
-            code: core/src/facts/decide.rs
-            implementations: >-
-              --implementation core/src/facts/decide.rs every_finding_disposed
-              --implementation core/src/facts/decide.rs disposition_complete
-              --implementation core/src/facts/decide.rs repair_valid
-              --implementation core/src/facts/decide.rs part_is_name
-              --implementation core/src/facts/decide.rs path_allowed
-          - unit: ready
-            code: core/src/ready/decide.rs
-            implementations: >-
-              --implementation core/src/ready/decide.rs plan_accepted
-              --implementation core/src/ready/decide.rs predecessors_done
-              --implementation core/src/ready/decide.rs outputs_overlap
-              --implementation core/src/ready/decide.rs free_capacity
-          - unit: unit_loop
-            code: core/src/unit_loop/decide.rs
-            implementations: >-
-              --implementation core/src/unit_loop/decide.rs new_unit
-              --implementation core/src/unit_loop/decide.rs next_work
-              --implementation core/src/unit_loop/decide.rs after
+        include: ${{ fromJSON(needs.changes.outputs.unit_jobs) }}
     env:
       UNIT: ${{ matrix.unit }}
-      CODE: ${{ matrix.code }}
-      IMPLEMENTATIONS: ${{ matrix.implementations }}
+      FILE: ${{ matrix.file }}
+      FUNCTIONS: ${{ matrix.functions }}
+      STEP: ${{ matrix.step }}
+      PART: ${{ matrix.part }}
+      PARTS: ${{ matrix.parts }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -148,22 +113,27 @@ jobs:
         run: echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
 
       - name: Statements are complete and wired, and the implementation ensures each one
-        # IMPLEMENTATIONS is split into words on purpose.
-        run: python3 scripts/check_statements.py --unit "$UNIT" $IMPLEMENTATIONS
+        run: |
+          implementations=()
+          for function in $FUNCTIONS; do implementations+=(--implementation "$FILE" "$function"); done
+          python3 scripts/check_statements.py --unit "$UNIT" "${implementations[@]}"
 
       - name: Judge every spec mutant (fails unless each is killed or proven equivalent)
-        run: python3 scripts/run_mutants.py --unit "$UNIT"
+        if: matrix.step == 'spec'
+        run: |
+          python3 scripts/run_mutants.py --unit "$UNIT" --part "$PART/$PARTS"
+          tar -cf "mutants-$UNIT-$STEP-$PART.tar" "mutants/$UNIT/generated"
 
       - name: Generate the code mutants for the stage 0 mutant gates
-        run: python3 scripts/mutate_code.py "$CODE" --unit "$UNIT"
-
-      - name: Pack the generated mutants for the gates job
-        run: tar -cf "mutants-$UNIT.tar" "mutants/$UNIT/generated" "mutants/$UNIT/code"
+        if: matrix.step == 'code'
+        run: |
+          python3 scripts/mutate_code.py "$FILE" --unit "$UNIT" --part "$PART/$PARTS"
+          tar -cf "mutants-$UNIT-$STEP-$PART.tar" "mutants/$UNIT/code"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutants-${{ matrix.unit }}
-          path: mutants-${{ matrix.unit }}.tar
+          name: mutants-${{ matrix.unit }}-${{ matrix.step }}-${{ matrix.part }}
+          path: mutants-${{ matrix.unit }}-${{ matrix.step }}-${{ matrix.part }}.tar
           if-no-files-found: error
           retention-days: 7
 
@@ -248,10 +218,16 @@ jobs:
           merge-multiple: true
 
       - name: Unpack the generated mutants of every unit
-        run: for f in "$RUNNER_TEMP"/mutants/mutants-*.tar; do tar -xf "$f"; done
+        # -k refuses a file that is already there, so two jobs cannot give two mutants one name.
+        run: for f in "$RUNNER_TEMP"/mutants/mutants-*.tar; do tar -xkf "$f"; done
+
       - name: Every mutant is there, and this part of them is rejected
+        env:
+          UNITS: ${{ needs.changes.outputs.units }}
         run: |
-          python3 stage0/run.py --gate mutant-count
+          units=()
+          for unit in $UNITS; do units+=(--unit "$unit"); done
+          python3 stage0/run.py --gate mutant-count "${units[@]}"
           python3 stage0/run.py --gate mutants --part ${{ matrix.part }}/6
 
   # The branch rule requires the check named stage0, so its result stands for
