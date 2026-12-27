@@ -19,7 +19,9 @@ PINS = tomllib.loads((STAGE0 / "pins.toml").read_text())
 CORE = "core"
 STATEMENTS = "statements"
 EXTRACTIONS = "extractions"
+# The method (proposal 0019): an index, and one file for each topic. Before the split it was one file at the path of the index.
 METHOD = "docs/method.md"
+METHOD_FILES = "docs/method/"
 
 
 def git(repo, *args, check=True):
@@ -45,6 +47,22 @@ def files_at(repo, rev, prefix, suffix):
         return sorted(str(p.relative_to(repo)) for p in root.rglob(f"*{suffix}") if p.is_file())
     out = git(repo, "ls-tree", "-r", "--name-only", rev, "--", prefix, check=False)
     return sorted(p for p in out.splitlines() if p.endswith(suffix))
+
+
+METHOD_LINK = re.compile(r"\]\((method/[^)#\s]+)")
+
+
+def method_index(repo, rev):
+    """The text of the index at `rev`, the files that it links to in its order, and the files that are there. At a commit
+    before the split, both lists are empty and the text is the whole method."""
+    text = show(repo, rev, METHOD) or ""
+    return text, ["docs/" + link for link in METHOD_LINK.findall(text)], files_at(repo, rev, METHOD_FILES, "")
+
+
+def method_text(repo, rev):
+    """The text of the method at `rev`: its files, joined in the order of the index."""
+    text, linked, there = method_index(repo, rev)
+    return "".join(show(repo, rev, path) or "" for path in linked) if linked or there else text
 
 
 def read(repo, path):
