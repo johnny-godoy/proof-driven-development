@@ -18,3 +18,5 @@ plan/*
 node_modules/
 # scripts/page_check/check.mjs --controls
 scripts/page_check/control*.html
+# scripts/render_method.py
+docs/pages/
