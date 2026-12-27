@@ -19,6 +19,9 @@
 //! - `pdd decide UNIT --text N approve`: the owner read text N of the statements, and each one is right. It counts when their
 //!   branch is merged too. `more-rounds` allows all attack rounds again. `change-statements`, `change-spec` and `redo-code`
 //!   send the unit back, and need `--why TEXT`. The run that is going on takes the decision, or the next one.
+//! - `pdd interview FILE`: make the page of one round of an interview (proposal 0014, section 6), beside FILE, which is outside
+//!   the repository.
+//! - `pdd interview --check UNIT`: check the requirements, the glossary and the unit file that an interview wrote.
 //! - `pdd cancel OPERATION...`: cancel the first operation, for ever. The others must be the unfinished operations that
 //!   wait for it, which are cancelled too. When a name is missing, nothing changes and the command says what to type.
 //! - `pdd reopen OPERATION... --why TEXT`: do an operation that is Done again. The others must be the operations behind it
@@ -39,6 +42,7 @@ use pdd_driver::answer::{read_answer, Answer, OwnerRules};
 use pdd_driver::cancel_and_reopen::{cancel, reopen, Change};
 use pdd_driver::config::Config;
 use pdd_driver::init::{init, Refused, Wanted};
+use pdd_driver::interview::{check_files, make_round, Round};
 use pdd_driver::operation::{answer_operation, AnswerEnd, RunEnd, Settings};
 use pdd_driver::questions::{read_answers, waiting};
 use pdd_driver::run::{run_operation, run_plan, run_unit, OpenApproval, PlanEnd, UnitEnd};
@@ -53,6 +57,7 @@ const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --sa
                      pdd decide UNIT --text N approve|more-rounds | \
                      pdd decide UNIT --text N change-statements|change-spec|redo-code --why TEXT | \
                      pdd questions [NEW-DIRECTORY] | pdd questions --take FILE | \
+                     pdd interview FILE | pdd interview --check UNIT | \
                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
 
 fn check(repo: &Path) -> ExitCode {
@@ -314,6 +319,29 @@ fn questions(work: impl Fn(&Path, &Config) -> Result<(Value, u8), String>) -> Ex
     ExitCode::from(code)
 }
 
+fn interview(file: &Path) -> ExitCode {
+    let (json, code) = match make_round(Path::new("."), file) {
+        Ok(Round { page, round, questions }) => {
+            (json!({ "interview": "page made", "round": round, "questions": questions, "page": page }), 0)
+        }
+        Err(reason) => (json!({ "interview": "error", "reason": reason }), 1),
+    };
+    println!("{json}");
+    ExitCode::from(code)
+}
+
+fn check_interview(unit: &str) -> ExitCode {
+    let (json, code) = match check_files(Path::new("."), unit) {
+        Ok(read) => {
+            let next = format!("read and commit the files, then type: pdd run {unit}");
+            (json!({ "interview": "ready", "requirements": read.requirement.len(), "next": next }), 0)
+        }
+        Err(problems) => (json!({ "interview": "not ready", "problems": problems }), 1),
+    };
+    println!("{json}");
+    ExitCode::from(code)
+}
+
 /// Print what a cancel or a reopen did, or what the owner must type to confirm it. `end` is the rest of that command.
 fn change(verb: &str, end: &str, target: &str, made: Result<Change, String>) -> ExitCode {
     let (json, code) = match made {
@@ -401,6 +429,8 @@ fn main() -> ExitCode {
         ["questions", directory] if !directory.starts_with('-') => {
             questions(|repo, config| ask(repo, config, Some(Path::new(directory))))
         }
+        ["interview", "--check", unit] => check_interview(unit),
+        ["interview", file] if !file.starts_with('-') => interview(Path::new(file)),
         ["decide", unit, "--text", text, wish] => decide(Path::new("."), unit, text, wish, ""),
         ["decide", unit, "--text", text, wish, "--why", why] => decide(Path::new("."), unit, text, wish, why),
         ["cancel", names @ ..] if !names.is_empty() => {

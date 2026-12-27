@@ -1,10 +1,13 @@
 //! The two files that an interview ends with (proposal 0014, section 6): the numbered requirements of a unit, and the words
-//! of the project. The driver checks their form before a unit starts, so a mistake in them costs no session.
+//! of the project. The driver checks their form before a unit starts, so a mistake in them costs no session. It also makes
+//! the page of one round of the interview.
 
-use crate::config::{check_toml, Problem, Unit};
+use crate::config::{check_toml, read_unit, Problem, Unit};
+use crate::questions::{is_outside, render};
 use serde::Deserialize;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 const REQUIREMENTS_SCHEMA: &str = include_str!("../../.pdd/schemas/requirements.schema.json");
 const GLOSSARY_SCHEMA: &str = include_str!("../../.pdd/schemas/glossary.schema.json");
@@ -119,4 +122,51 @@ pub fn problems_of(unit: &Unit, text_of: impl Fn(&str) -> Result<Option<String>,
         problems.push(problem(Path::new(&file), format!("add \"{GLOSSARY}\" to `inputs`, so that each session sees the words")));
     }
     problems
+}
+
+/// The page of one round, and the number of its questions.
+pub struct Round {
+    pub page: PathBuf,
+    pub round: i64,
+    pub questions: usize,
+}
+
+/// Make the page of one round beside its file, which is outside the repository. The script that makes it refuses a round
+/// that breaks a rule of the interview, for example with more than seven questions.
+pub fn make_round(repo: &Path, file: &Path) -> Result<Round, String> {
+    let failed = |e: String| format!("{}: {e}", file.display());
+    is_outside(repo, file)?;
+    let text = fs::read_to_string(file).map_err(|e| failed(e.to_string()))?;
+    let round: toml::Value = toml::from_str(&text).map_err(|e| failed(e.to_string()))?;
+    let number = round.get("round").and_then(toml::Value::as_integer);
+    let number = number.filter(|n| *n > 0).ok_or_else(|| failed("a round of an interview needs `round`, its number".into()))?;
+    let questions = round.get("question").and_then(toml::Value::as_array).map_or(0, Vec::len);
+    if questions == 0 {
+        return Err(failed("a round needs a question".into()));
+    }
+    render(file)?;
+    Ok(Round { page: file.with_extension("html"), round: number, questions })
+}
+
+/// Check the files that the interview about `unit` wrote, as they are in the working tree.
+pub fn check_files(repo: &Path, unit: &str) -> Result<Requirements, Vec<Problem>> {
+    let text_of = |name: &str| match fs::read_to_string(repo.join(name)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    };
+    let source = format!("requirements/{unit}.toml");
+    let name = format!("plan/units/{unit}.toml");
+    let file = Path::new(&name);
+    let text = text_of(&name).map_err(|e| vec![problem(file, e)])?.ok_or_else(|| vec![problem(file, "it is not there".into())])?;
+    let read = read_unit(file, &text)?;
+    if !read.requirements.contains(&source) {
+        return Err(vec![problem(file, format!("add \"{source}\" to `requirements`"))]);
+    }
+    let problems = problems_of(&read, text_of);
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    let text = text_of(&source).ok().flatten().unwrap_or_default();
+    read_requirements(Path::new(&source), &text)
 }
