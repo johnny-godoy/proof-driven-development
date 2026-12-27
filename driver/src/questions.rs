@@ -366,12 +366,7 @@ impl Waiting {
             return Ok(None);
         }
         let failed = |e: std::io::Error| format!("{}: {e}", directory.display());
-        let parent = directory.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let repo = fs::canonicalize(repo).map_err(failed)?;
-        if fs::canonicalize(parent).map_err(failed)?.starts_with(&repo) {
-            return Err(format!("{} is in the repository, where pdd would take it for a change by a session: name another \
-                                directory", directory.display()));
-        }
+        is_outside(repo, directory)?;
         fs::create_dir(directory).map_err(failed)?;
         let data = self.as_questionnaire();
         let toml = directory.join("questions.toml");
@@ -382,8 +377,20 @@ impl Waiting {
     }
 }
 
+/// A page in the repository would look like a change by a session. `path` need not exist, but its directory must.
+pub(crate) fn is_outside(repo: &Path, path: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let repo = fs::canonicalize(repo).map_err(failed)?;
+    if fs::canonicalize(parent).map_err(failed)?.starts_with(&repo) {
+        return Err(format!("{} is in the repository, where pdd would take it for a change by a session: name another \
+                            directory", path.display()));
+    }
+    Ok(())
+}
+
 /// Make the page with the script that this program holds.
-fn render(toml: &Path) -> Result<(), String> {
+pub(crate) fn render(toml: &Path) -> Result<(), String> {
     let no_python = |e| format!("the page needs the program python3, version 3.11 or later: {e}");
     let mut child = Command::new("python3")
         // Isolated, so no file of the current directory runs instead of a module.

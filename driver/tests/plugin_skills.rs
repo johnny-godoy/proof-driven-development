@@ -43,9 +43,9 @@ fn usage() -> String {
 }
 
 #[test]
-fn the_plugin_has_the_four_skills_and_each_command_in_them_exists() {
+fn the_plugin_has_the_five_skills_and_each_command_in_them_exists() {
     let skills = all();
-    assert_eq!(skills.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["answer", "run", "setup", "task"]);
+    assert_eq!(skills.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["answer", "interview", "run", "setup", "task"]);
     let (usage, mut found) = (usage(), 0);
     for (name, text) in &skills {
         assert!(text.starts_with(&format!("---\nname: {name}\ndescription: ")), "{name}");
@@ -231,6 +231,7 @@ fn each_skill_names_the_lock_that_a_run_takes() {
 fn the_skills_allow_no_tool_that_can_change_something_and_only_the_user_starts_a_run() {
     let allowed = [
         ("answer", None),
+        ("interview", None),
         ("run", Some("Bash(pdd check)")),
         ("setup", Some("Bash(pdd --version) Bash(pdd check)")),
         ("task", Some("Bash(pdd check)")),
@@ -262,4 +263,63 @@ fn the_plugin_has_the_instructions_of_every_position_of_a_unit() {
         let schema: serde_json::Value = serde_json::from_str(&schema).unwrap();
         assert!(jsonschema::is_valid(&schema, &example), "{name}: its example is no valid result");
     }
+}
+
+#[test]
+fn the_examples_of_the_interview_skill_make_a_page_and_pass_the_check() {
+    let text = skill("interview");
+    let (dir, outside) = (empty("interview"), empty("interview-round"));
+    let round = outside.join("round.toml");
+    fs::write(&round, block(&text, "toml")).unwrap();
+    let round = round.to_str().unwrap();
+    let json = pdd(&dir, &["interview", round]);
+    assert_eq!((&json["round"], &json["questions"]), (&2.into(), &2.into()), "{json}");
+    names("interview", &json, &["page"]);
+    assert!(fs::read_to_string(json["page"].as_str().unwrap()).unwrap().contains("What I understood"));
+
+    write(&dir, "requirements/bookings.toml", &block(&text, "requirements"));
+    write(&dir, "plan/units/bookings.toml", &block(&text, "unit"));
+    let json = pdd(&dir, &["interview", "--check", "bookings"]);
+    names("interview", &json, &["problems"]);
+    assert!(json["problems"][0].to_string().contains("glossary.toml"), "{json}");
+    write(&dir, "glossary.toml", &block(&text, "glossary"));
+    let json = pdd(&dir, &["interview", "--check", "bookings"]);
+    assert_eq!((&json["interview"], &json["requirements"]), (&"ready".into(), &2.into()), "{json}");
+}
+
+#[test]
+fn a_round_that_breaks_a_rule_of_the_interview_makes_no_page() {
+    let (dir, outside) = (empty("round"), empty("round-outside"));
+    let good = block(&skill("interview"), "toml");
+    let one = &good[good.rfind("[[question]]").unwrap()..];
+    let six: String = (0..6).map(|n| one.replace("\"late\"", &format!("\"late{n}\""))).collect();
+    let inside = dir.join("round.toml");
+    fs::write(&inside, &good).unwrap();
+    let json = pdd(&dir, &["interview", inside.to_str().unwrap()]);
+    assert!(json["reason"].as_str().unwrap().contains("is in the repository"), "{json}");
+    for (name, round, why) in [
+        ("no-number", good.replace("round = 2\n", ""), "needs `round`"),
+        ("no-question", good[..good.find("[[question]]").unwrap()].to_string(), "needs a question"),
+        ("eight", format!("{good}\n{six}"), "at most 7"),
+        ("too-early", good.replace("after = [\"goal\"]", "after = [\"late\"]"), "keep it for the next round"),
+        ("no-example", good.replace("example = \"It is", "note = \"It is"), "needs an example"),
+        ("not-yes", good.replace("\"Yes. The end", "\"The end"), "starts with \"Yes\""),
+    ] {
+        let file = outside.join(format!("{name}.toml"));
+        fs::write(&file, round).unwrap();
+        let json = pdd(&dir, &["interview", file.to_str().unwrap()]);
+        assert!(json["reason"].as_str().is_some_and(|r| r.contains(why)), "{name}: {json}");
+        assert!(!file.with_extension("html").exists(), "{name}");
+    }
+}
+
+#[test]
+fn a_unit_that_does_not_name_its_requirements_is_not_ready() {
+    let dir = empty("not-named");
+    let json = pdd(&dir, &["interview", "--check", "bookings"]);
+    assert!(json["problems"][0].to_string().contains("it is not there"), "{json}");
+    let unit = block(&skill("interview"), "unit").replace("requirements/bookings.toml", "docs/standard.md");
+    write(&dir, "plan/units/bookings.toml", &unit);
+    let json = pdd(&dir, &["interview", "--check", "bookings"]);
+    assert!(json["problems"][0].to_string().contains("to `requirements`"), "{json}");
 }

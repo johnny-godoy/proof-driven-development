@@ -11,7 +11,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { must, video } from './video.mjs';
+import { pageVideo } from './page_video.mjs';
+import { must } from './video.mjs';
 
 const { chromium } = createRequire(new URL('../scripts/page_check/', import.meta.url))('playwright-core');
 const pdd = path.resolve(process.argv[2]), target = process.argv[3];
@@ -107,36 +108,7 @@ const beats = [
   [6, 'pdd reads your answers by itself. Nobody types them again.', p8, 'pdd questions --take answers.txt', took.taken.map(t => `${t.given.operation}: ${t.answer}`).join('\n')],
   [7, 'Both tasks go on and finish. No question is left.', null, 'pdd run', list(second)],
 ];
-let time = 0;
-const captions = [], record = { version: execFileSync(pdd, ['--version'], { encoding: 'utf8' }).trim(), beats: [] };
-for (const [seconds, caption, picture, command, output] of beats) {
-  captions.push([time, caption]);
-  record.beats.push({ at: time, picture, command, output });
-  time += seconds;
-}
-const frame = `<!DOCTYPE html><meta charset="utf-8"><style>
-*{box-sizing:border-box}body{margin:0;width:1280px;height:720px;background:#fff;color:#10223a;font:17px/1.35 Inter,"DejaVu Sans",sans-serif;display:grid;grid-template-rows:60px 1fr 88px}
-header{background:#4fb3e8;color:#0b1726;padding:0 32px;display:flex;align-items:center;justify-content:space-between;font-size:17px}header b{font-size:24px}
-main{display:grid;grid-template-columns:400px 1fr;gap:24px;padding:14px 28px}
-pre{margin:0;background:#10223a;color:#e8eef6;border-radius:10px;padding:14px;height:544px;font:15px/1.5 "DejaVu Sans Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden}pre i{color:#ffb27a;font-style:normal}
-#page{width:764px;height:544px;border:2px solid #66798c;border-radius:10px;overflow:hidden;display:grid;place-items:center;color:#4a5d73;font-size:20px}#page img{width:760px;height:540px;display:block}#page img[hidden]{display:none}
-footer{background:#10223a;color:#fff;display:grid;place-items:center;font-size:24px;font-weight:600;text-align:center;padding:0 32px}
-</style><header><b>Everything that waits for you, on one page</b><span id="clock"></span></header>
-<main><pre id="term"></pre><div id="page"><span id="none">The page opens here</span>${shots.map(s => `<img hidden src="${s}">`).join('')}</div></main><footer id="cap"></footer>`;
-
-/** Draw the moment t. It runs in the page. */
-async function draw([D, captions, t]) {
-  const $ = i => document.getElementById(i), esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  const seen = D.beats.filter(b => b.at <= t), now = seen.at(-1);
-  $('clock').textContent = `${D.version} · real commands, real page · the sessions are a stand-in`;
-  $('term').innerHTML = seen.filter(b => b.command).map(b => `<i>$ ${esc(b.command)}</i>\n${esc(b.output)}\n`).join('\n');
-  $('term').scrollTop = 1e6;
-  const images = [...document.images];
-  images.forEach((img, i) => { img.hidden = i !== now.picture; });
-  $('none').hidden = now.picture !== null;
-  $('none').textContent = t < 10 ? 'The page opens here' : 'Nothing waits for an answer';
-  $('cap').textContent = captions.filter(c => c[0] <= t).at(-1)[1];
-  await Promise.all(images.filter(i => !i.hidden).map(i => i.decode()));
-}
-
-await video({ page: frame, draw, record, captions, end: time, length: time, cover: 20, target });
+await pageVideo({
+  title: 'Everything that waits for you, on one page', stand_in: 'the sessions are a stand-in', pdd, shots, beats,
+  before: 'The page opens here', after: 'Nothing waits for an answer', cover: 20, target,
+});
