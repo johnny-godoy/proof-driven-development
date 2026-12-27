@@ -961,3 +961,32 @@ fn asking_during_a_run_does_not_disturb_it() {
     let ends: Vec<String> = end.operations.iter().map(|(n, e)| format!("{n} {}", words(e))).collect();
     assert_eq!(ends, ["a done", "b done"]);
 }
+
+/// Give the project a gate `claims` that runs `script` with `sh`, and return what `pdd claims` prints and its exit code.
+fn claims_with(f: &Fixture, script: &str) -> (String, Option<i32>) {
+    fs::write(f.repo.join("table.sh"), script).unwrap();
+    let gate = "name = \"claims\"\nkinds = [\"driver-code\"]\nwhen = \"every-commit\"\ncost_rank = 9\n\
+                command = [\"sh\", \"{base}/table.sh\"]\ninputs = []\nnegative_controls = [\"a-wrong-row\"]\n";
+    fs::write(f.repo.join(".pdd/gates/claims.toml"), gate).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("claims").arg(&f.repo).output().unwrap();
+    (String::from_utf8(out.stdout).unwrap(), out.status.code())
+}
+
+#[test]
+fn the_table_of_claims_is_printed_whole_and_a_table_that_is_wrong_is_no_success() {
+    let f = fixture("claims", 1, &[]);
+    let none = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("claims").arg(&f.repo).output().unwrap();
+    assert_eq!(none.status.code(), Some(1));
+    assert!(String::from_utf8(none.stdout).unwrap().contains("no gate `claims`"));
+
+    // Longer than what the driver keeps of the output of a gate, and from the files as they are now, without a commit.
+    let (table, code) = claims_with(&f, "echo FIRST ROW\nseq 1 5000\npwd\n");
+    assert!(table.starts_with("FIRST ROW\n1\n"), "{table:.200}");
+    assert!(table.trim_end().ends_with(f.repo.canonicalize().unwrap().to_str().unwrap()));
+    assert_eq!(code, Some(0));
+
+    assert_eq!(claims_with(&f, "echo 'FAIL  a test is not there'\nexit 1\n"), ("FAIL  a test is not there\n".into(), Some(1)));
+    let (said, code) = claims_with(&f, "exit 7\n");
+    assert!(said.contains("gave no result"), "{said}");
+    assert_eq!(code, Some(1));
+}

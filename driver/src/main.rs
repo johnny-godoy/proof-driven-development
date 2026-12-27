@@ -16,6 +16,8 @@
 //! - `pdd questions [DIRECTORY]`: write one page with everything that waits for the owner, the question that stops the most
 //!   work first, to a new directory outside the repository (proposal 0014, section 7). Print its path as JSON.
 //! - `pdd questions --take FILE`: read the text that the owner copied from that page, and hand in each answer.
+//! - `pdd claims [REPO]`: print the table of claims, with the strength of the evidence for each one (proposal 0020). It runs
+//!   the command of the gate `claims` on the files as they are now, so it shows a new claim before a commit.
 //! - `pdd decide UNIT --text N approve`: the owner read text N of the statements, and each one is right. It counts when their
 //!   branch is merged too. `more-rounds` allows all attack rounds again. `change-statements`, `change-spec` and `redo-code`
 //!   send the unit back, and need `--why TEXT`. The run that is going on takes the decision, or the next one.
@@ -31,9 +33,11 @@
 //! - 0: the check passes, the operation is Done or merged, the answer settles the block, or the cancel or the reopen
 //!   is made. For the whole plan: no operation has a problem. Some may wait, for example for your merge.
 //!   For `questions`: the page is written, there is no question, or each answer was taken.
+//!   For `claims`: the table is right.
 //!   For `init`: the project is ready, though a file that exists may need the lines that it prints.
 //! - 1: the driver must stop, or an operation is Blocked. For one operation also: it is Cancelled or has to wait. For the
-//!   whole plan also: operations wait for each other in a circle. For `init`: the project is not ready. For `cancel` and `reopen`: nothing changed, for example
+//!   whole plan also: operations wait for each other in a circle. For `init`: the project is not ready. For `claims`: the table names something that
+//!   is not there, or there is no table. For `cancel` and `reopen`: nothing changed, for example
 //!   because the command must name more operations.
 //! - 2: a usage error.
 //! - 3: an operation is Done and nobody reviewed the change.
@@ -41,6 +45,7 @@
 use pdd_driver::answer::{read_answer, Answer, OwnerRules};
 use pdd_driver::cancel_and_reopen::{cancel, reopen, Change};
 use pdd_driver::config::Config;
+use pdd_driver::gates::BASE;
 use pdd_driver::init::{init, Refused, Wanted};
 use pdd_driver::interview::{check_files, make_round, Round};
 use pdd_driver::operation::{answer_operation, AnswerEnd, RunEnd, Settings};
@@ -57,7 +62,7 @@ const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --sa
                      pdd decide UNIT --text N approve|more-rounds | \
                      pdd decide UNIT --text N change-statements|change-spec|redo-code --why TEXT | \
                      pdd questions [NEW-DIRECTORY] | pdd questions --take FILE | \
-                     pdd interview FILE | pdd interview --check UNIT | \
+                     pdd interview FILE | pdd interview --check UNIT | pdd claims [REPO] | \
                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
 
 fn check(repo: &Path) -> ExitCode {
@@ -70,6 +75,32 @@ fn check(repo: &Path) -> ExitCode {
             println!("{}", json!({ "start": "stop", "problems": problems }));
             ExitCode::from(1)
         }
+    }
+}
+
+/// Print the table of claims. The command writes to the terminal itself, because a table has no limit on its length.
+fn claims(repo: &Path) -> ExitCode {
+    let stop = |problems: Value| {
+        println!("{}", json!({ "claims": "stop", "problems": problems }));
+        ExitCode::from(1)
+    };
+    let config = match pdd_driver::config::load(repo) {
+        Ok(c) => c,
+        Err(problems) => return stop(json!(problems)),
+    };
+    let Some(gate) = config.gates.iter().find(|g| g.name == "claims") else {
+        return stop(json!(["this project has no gate `claims`, so nothing knows its claims: add .pdd/gates/claims.toml"]));
+    };
+    let here = match repo.canonicalize() {
+        Ok(path) => path,
+        Err(e) => return stop(json!([format!("{}: {e}", repo.display())])),
+    };
+    let command: Vec<String> = gate.command.iter().map(|a| a.replace(BASE, &here.display().to_string())).collect();
+    match std::process::Command::new(&command[0]).args(&command[1..]).current_dir(&here).status().map(|s| s.code()) {
+        Ok(Some(0)) => ExitCode::SUCCESS,
+        Ok(Some(1)) => ExitCode::from(1),
+        Ok(code) => stop(json!([format!("the gate `claims` gave no result ({code:?})")])),
+        Err(e) => stop(json!([format!("{}: {e}", command[0])])),
     }
 }
 
@@ -419,6 +450,8 @@ fn main() -> ExitCode {
         }
         ["check"] => check(Path::new(".")),
         ["check", repo] => check(&PathBuf::from(repo)),
+        ["claims"] => claims(Path::new(".")),
+        ["claims", repo] => claims(&PathBuf::from(repo)),
         ["run"] => run(Path::new("."), None),
         ["run", op] => run(Path::new("."), Some(op)),
         ["run", op, repo] => run(&PathBuf::from(repo), Some(op)),
