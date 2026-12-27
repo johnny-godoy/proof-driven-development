@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "claims.schema.json",
+  "title": "A claim about the whole program, claims/<name>.toml",
+  "description": "What the program does as a whole, and the evidence for each part of it (proposal 0020). A statement of a unit needs no such file. The file cannot name a level: scripts/claims.py works it out from the evidence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["claim", "source", "part"],
+  "properties": {
+    "claim": { "description": "The claim, in plain words.", "$ref": "#/$defs/text" },
+    "source": { "description": "Where the claim comes from: a file, and the words that it rests on.", "$ref": "#/$defs/text" },
+    "part": {
+      "description": "What must be true together for the claim to be true. Each part has one kind of evidence.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "says"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "says": { "$ref": "#/$defs/text" },
+          "proof": { "$ref": "#/$defs/text" },
+          "lemma": { "$ref": "#/$defs/text" },
+          "test": { "$ref": "#/$defs/text" },
+          "fault": { "$ref": "#/$defs/faults" },
+          "missing": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "link": {
+      "description": "One place where a part hands over to the next: what the second one needs, and the evidence that the first one gives it. With `missing`, the report shows a gap, and the claim gets no level.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to", "says"],
+        "properties": {
+          "from": { "$ref": "#/$defs/text" },
+          "to": { "$ref": "#/$defs/text" },
+          "says": { "$ref": "#/$defs/text" },
+          "proof": { "description": "A frozen statement that the code promises: statements/<unit>/<name>.rs", "$ref": "#/$defs/text" },
+          "lemma": { "description": "A lemma about the spec: core/src/<unit>/complete.rs::<name>", "$ref": "#/$defs/text" },
+          "test": { "description": "A test of the driver: driver/tests/<file>.rs::<name>", "$ref": "#/$defs/text" },
+          "fault": { "$ref": "#/$defs/faults" },
+          "missing": { "description": "Why there is no evidence.", "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "condition": {
+      "description": "What the claim rests on and does not show.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["says", "home"],
+        "properties": {
+          "says": { "$ref": "#/$defs/text" },
+          "home": { "description": "guarded: a check rejects the input before the condition fails. enforced: a monitor keeps it true. detected: a monitor reports it, possibly after harm. assumed: nothing checks it.", "enum": ["guarded", "enforced", "detected", "assumed"] },
+          "where": { "description": "The file with the check or the monitor. Not for an assumed condition.", "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "lowered": {
+      "description": "A person trusts the claim less than its evidence says. A level can only go down.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["to", "reason"],
+      "properties": {
+        "to": { "enum": ["PROVEN ON MODEL", "SAMPLED ON CODE", "MISSING"] },
+        "reason": { "$ref": "#/$defs/text" }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "[^\\s]" },
+    "faults": {
+      "description": "Changes that break the program. The test must fail with each one, or it shows nothing.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["says", "file", "old", "new"],
+        "properties": {
+          "says": { "$ref": "#/$defs/text" },
+          "file": { "type": "string", "pattern": "^(core|driver)/src/" },
+          "old": { "description": "Text that occurs once in the file.", "$ref": "#/$defs/text" },
+          "new": { "type": "string" }
+        }
+      }
+    }
+  }
+}
