@@ -85,7 +85,7 @@ def levels():
     head = "".join(f'<th scope="col">{t}</th>' for t in ("How completely", "ON CODE", "ON LINKED MODEL", "ON MODEL"))
     body = "".join(f'<tr><th scope="row">{n}<small>{escape(t)}</small></th>' + "".join(
         f'<td class="s{len(aim[n, c])}">{aim[n, c]}</td>' if (n, c) in aim else f'<td class="gap">{"A gap" if c == 2 else "Not a step"}</td>' for c in range(3)) + "</tr>" for n, t in rows)
-    return f'<div class="scroll"><table class="levels"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+    return f'<div class="scroll" tabindex="0" role="region" aria-label="Table of the guarantee levels"><table class="levels"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
 # The words of the "Diagram:" line in the text, up to its bracket.
