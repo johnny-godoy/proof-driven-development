@@ -1,0 +1,219 @@
+"""Show the evidence of a pull request in the pull request itself (proposal 0015).
+
+    python3 stage0/evidence.py make --base REV OUT     run each script that a commit names, and collect what it makes in OUT
+    python3 stage0/evidence.py post OUT                put OUT into one comment on the pull request
+
+`make` runs the code of the change, so CI gives it no right to write. `post` has that right and runs nothing of the change. CI takes
+it from the base branch, and it reads OUT as data.
+
+The files go into a commit below refs/evidence/, which is on no branch. So nobody commits them, a clone does not fetch them, and the
+pull request still shows them after its merge.
+
+A page becomes a picture, unless the script made one with the same name. A video becomes a moving picture with a link to the video,
+because GitHub does not play a video from a link. A script that fails is shown too, and `make` then ends with 1.
+"""
+
+import argparse
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+# Where the scripts put what they make.
+PLACES = ("evidence", "docs/pages")
+PICTURES = (".jpg", ".png", ".gif")
+KEPT = (*PICTURES, ".mp4")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+LONGEST = 6000
+MARK = "<!-- the evidence of this pull request, written by stage0/evidence.py -->"
+BOT = "github-actions[bot]"
+
+
+# ---- make: runs the code of the change ----
+
+def made(repo):
+    """{path: when it changed} of the files in the places that git does not track."""
+    tracked = set(subprocess.run(["git", "-C", str(repo), "ls-files", "-z", *PLACES], capture_output=True, text=True).stdout.split("\0"))
+    files = [path for place in PLACES for path in sorted((repo / place).glob("*")) if path.is_file() and not path.is_symlink()]
+    return {path: path.stat().st_mtime_ns for path in files if str(path.relative_to(repo)) not in tracked}
+
+
+def about(script):
+    """What the script says about itself: the comment at its top."""
+    lines = []
+    for line in script.read_text().splitlines()[1:]:
+        if not line.startswith("#"):
+            break
+        lines.append(line.lstrip("# ").strip())
+    return " ".join(lines)
+
+
+def picture_of_page(repo, page, target):
+    subprocess.run(["node", str(repo / "scripts/page_check/picture.mjs"), str(page), str(target)], check=True)
+
+
+def moving_picture(video, target):
+    """Few colors and few pictures a second keep it small. The recordings are pages with text."""
+    for rate, width in ((4, 960), (2, 800)):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-vf",
+                        f"fps={rate},scale={width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=none",
+                        str(target)], check=True)
+        if target.stat().st_size < 8_000_000:
+            return
+
+
+def run_script(repo, name, out):
+    """Run one script, and copy what it made. Returns its entry of index.json."""
+    before = made(repo)
+    ran = subprocess.run(["bash", name], cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(ran.stdout, flush=True)
+    new = [path for path, at in made(repo).items() if before.get(path) != at]
+    pictures = {path.stem for path in new if path.suffix in (*PICTURES, ".mp4")}
+    short, files, words = Path(name).stem, [], []
+    for path in new:
+        target = out / (path.name if path.stem.startswith(short) else f"{short}-{path.name}")
+        if path.suffix == ".jpg" and path.with_suffix(".mp4") in new:
+            continue  # the first picture of the video
+        if path.suffix in KEPT:
+            shutil.copy(path, target)
+            files.append(target.name)
+        if path.suffix == ".mp4":
+            moving_picture(path, target.with_suffix(".gif"))
+            files.append(target.with_suffix(".gif").name)
+        elif path.suffix == ".html" and path.stem not in pictures:
+            picture_of_page(repo, path, target.with_suffix(".jpg"))
+            files.append(target.with_suffix(".jpg").name)
+        elif path.suffix == ".txt":
+            words.append(path.read_text())
+    return {"script": name, "about": about(repo / name), "passed": ran.returncode == 0, "printed": ran.stdout[-LONGEST:],
+            "files": sorted(files), "words": "\n\n".join(words)[:LONGEST]}
+
+
+def make(repo, scripts, out):
+    out.mkdir(parents=True, exist_ok=True)
+    found = [run_script(repo, name, out) for name in scripts]
+    (out / "index.json").write_text(json.dumps(found, indent=2))
+    return 0 if all(entry["passed"] for entry in found) else 1
+
+
+# ---- post: may write, and reads the rest as data ----
+
+def plain(text):
+    """Text of the change, which must not become a link, a tag or a message to a person."""
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("@", "@\u200b")
+    return re.sub(r"([\\`*_\[\]()#!|~])", r"\\\1", " ".join(text.split()))
+
+
+def block(text):
+    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}text\n{text.strip()}\n{fence}"
+
+
+def folded(title, body):
+    return f"<details><summary>{title}</summary>\n\n{body}\n\n</details>"
+
+
+def comment(found, head, raw, blob, run):
+    """The text of the comment. `raw` and `blob` are the addresses of the files: as they are, and on a page of GitHub."""
+    parts = [MARK, "## Evidence", f"CI made this at commit {head[:10]}. [Everything that it printed]({run})."]
+    for entry in found:
+        name = Path(entry["script"]).stem
+        parts.append(f"### {name.replace('-', ' ').capitalize()}")
+        if not entry["passed"]:
+            parts.append("**This script failed, so what you see here may be incomplete.**")
+        parts.append(plain(entry["about"]))
+        for file in entry["files"]:
+            if file.endswith(PICTURES):
+                video = str(Path(file).with_suffix(".mp4"))
+                parts.append(f"![What {entry['script']} made. The text above says what it shows.]({raw}/{file})")
+                if video in entry["files"]:
+                    parts.append(f"[Play the video]({blob}/{video})")
+        if entry["words"].strip():
+            parts.append(folded("The video as text", block(entry["words"])))
+        if entry["printed"].strip():
+            printed = block(entry["printed"])
+            parts.append(printed if not entry["files"] else folded("What the script printed", printed))
+    return "\n\n".join(parts) + "\n"
+
+
+def checked(out):
+    """The entries of index.json, when each name in them is harmless and each file is there."""
+    found = json.loads((out / "index.json").read_text())
+    for entry in found:
+        if not re.fullmatch(r"evidence/[A-Za-z0-9][A-Za-z0-9._-]*\.sh", entry["script"]):
+            raise SystemExit(f"index.json names a wrong script: {entry['script']!r}")
+        for file in entry["files"]:
+            if not NAME.fullmatch(file) or not file.endswith(KEPT) or not (out / file).is_file() or (out / file).is_symlink():
+                raise SystemExit(f"index.json names a wrong file: {file!r}")
+    return found
+
+
+def api(method, path, data=None):
+    command = ["gh", "api", "-X", method, path] + (["--input", "-"] if data is not None else [])
+    ran = subprocess.run(command, input=json.dumps(data) if data is not None else None, capture_output=True, text=True)
+    if ran.returncode != 0:
+        raise SystemExit(f"{method} {path}: {ran.stdout.strip()} {ran.stderr.strip()}")
+    return json.loads(ran.stdout or "null")
+
+
+def store(repo, number, out, files):
+    """Put the files into a commit that is on no branch, and return its name."""
+    tree = []
+    for file in files:
+        content = base64.b64encode((out / file).read_bytes()).decode()
+        blob = api("POST", f"{repo}/git/blobs", {"content": content, "encoding": "base64"})
+        tree.append({"path": file, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+    made_tree = api("POST", f"{repo}/git/trees", {"tree": tree})
+    commit = api("POST", f"{repo}/git/commits", {"message": f"evidence of pull request {number}", "tree": made_tree["sha"], "parents": []})
+    ref = f"evidence/pr-{number}"
+    if any(r["ref"] == f"refs/{ref}" for r in api("GET", f"{repo}/git/matching-refs/{ref}")):
+        api("PATCH", f"{repo}/git/refs/{ref}", {"sha": commit["sha"], "force": True})
+    else:
+        api("POST", f"{repo}/git/refs", {"ref": f"refs/{ref}", "sha": commit["sha"]})
+    return commit["sha"]
+
+
+def post(out, env):
+    name, number, head = env["GITHUB_REPOSITORY"], int(env["NUMBER"]), env["HEAD_SHA"]
+    repo, server = f"repos/{name}", env["GITHUB_SERVER_URL"]
+    if api("GET", f"{repo}/pulls/{number}")["head"]["sha"] != head:
+        print("the pull request has a newer commit, and its own run shows the evidence")
+        return
+    found = checked(out)
+    files = sorted({file for entry in found for file in entry["files"]})
+    commit = store(repo, number, out, files) if files else ""
+    text = comment(found, head, f"https://raw.githubusercontent.com/{name}/{commit}", f"{server}/{name}/blob/{commit}",
+                   f"{server}/{name}/actions/runs/{env['GITHUB_RUN_ID']}")
+    page, old = 1, None
+    while old is None and (comments := api("GET", f"{repo}/issues/{number}/comments?per_page=100&page={page}")):
+        old = next((c for c in comments if c["user"]["login"] == BOT and c["body"].startswith(MARK)), None)
+        page += 1
+    if old:
+        api("PATCH", f"{repo}/issues/comments/{old['id']}", {"body": text})
+    else:
+        api("POST", f"{repo}/issues/{number}/comments", {"body": text})
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    step = ap.add_subparsers(dest="step", required=True)
+    making = step.add_parser("make")
+    making.add_argument("--base", required=True)
+    making.add_argument("out", type=Path)
+    step.add_parser("post").add_argument("out", type=Path)
+    args = ap.parse_args()
+    if args.step == "post":
+        post(args.out, os.environ)
+        return 0
+    here = Path(__file__).resolve().parent
+    named = subprocess.run([sys.executable, str(here / "gate_shown.py"), "--base", args.base], capture_output=True, text=True, check=True)
+    return make(here.parent, named.stdout.split(), args.out)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

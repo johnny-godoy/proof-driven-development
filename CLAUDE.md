@@ -98,6 +98,7 @@ Use conventional commits (`type(scope): description`), one purpose per commit, a
 
 When a change touches the driver, the plugin or the question page, end a commit message with `Shown-By: evidence/NAME.sh`
 or `Shown-By: nothing to see, REASON`, in the same paragraph as the other trailers. A check in stage 0 fails without it.
+CI runs that script and shows its pictures, videos and output in one comment on the pull request, so the owner never has to run it.
 Ask yourself each time what the owner would notice, because a change deep in the driver can be visible too. The reviewer
 questions each reason.
 

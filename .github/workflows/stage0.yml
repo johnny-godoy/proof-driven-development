@@ -1,6 +1,7 @@
 # Stage 0: the hand-written gates. They do not use pdd.
 # - changes: which jobs a pull request can affect. It leaves out the others (proposals 0017 and 0018).
 # - selftest: runs every control through its gate.
+# - evidence: runs the evidence scripts that the change names. show-evidence puts the result into the pull request (proposal 0015).
 # - unit: judges the spec mutants of a unit, or makes its code mutants. trusted.toml says how many jobs share that.
 # - driver: verifies the core, and builds and tests the driver against it (proposal 0009).
 # - plugin: checks the plugin with a pinned Claude Code, which needs no sign-in (proposal 0012).
@@ -74,17 +75,87 @@ jobs:
           python3 scripts/render_questionnaire.py scripts/page_check/control.toml
           CHROME="$(command -v google-chrome)" node scripts/page_check/check.mjs --controls
 
-      - name: Make each recording that this change names again
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+  # Runs each evidence script that a commit names, and keeps what it made for
+  # the job show-evidence (proposal 0015). This job runs the code of the change,
+  # so it cannot write to the repository.
+  evidence:
+    needs: [changes]
+    if: needs.changes.outputs.rest == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      found: ${{ steps.named.outputs.found }}
+    env:
+      BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Which scripts does this change name
+        id: named
         run: |
           scripts="$(python3 stage0/gate_shown.py --base "$BASE")"
-          if [ -n "$scripts" ]; then
-            sudo apt-get update -q && sudo apt-get install -yq ffmpeg
-            CHROME="$(command -v google-chrome)"
-            export CHROME
-            while read -r script; do bash "$script" < /dev/null; done <<< "$scripts"
-          fi
+          echo "$scripts"
+          if [ -n "$scripts" ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install the pinned Verus and what makes the pictures
+        if: steps.named.outputs.found == 'true'
+        run: |
+          echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
+          echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/page_check
+
+      - name: Make the evidence
+        if: steps.named.outputs.found == 'true'
+        run: python3 stage0/evidence.py make --base "$BASE" "$RUNNER_TEMP/evidence"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # Also when a script failed, so the pull request shows that.
+        if: always() && steps.named.outputs.found == 'true'
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 7
+
+  # Puts the evidence into one comment on the pull request. It is the only job
+  # that can write. So it runs nothing of the change: its script comes from the
+  # base branch, and it reads the evidence as data. A fork gets no such right.
+  # The job stage0 does not wait for it, because it checks nothing.
+  show-evidence:
+    needs: [evidence]
+    if: >-
+      always() && needs.evidence.outputs.found == 'true' && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/evidence
+
+      - name: Show it in the pull request
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The base has no such script only in the pull request that adds it.
+          git show "$BASE:stage0/evidence.py" > "$RUNNER_TEMP/evidence.py" || cp stage0/evidence.py "$RUNNER_TEMP/evidence.py"
+          python3 -I "$RUNNER_TEMP/evidence.py" post "$RUNNER_TEMP/evidence"
 
   unit:
     name: "unit ${{ matrix.unit }} ${{ matrix.step }} ${{ matrix.part }}"
@@ -234,7 +305,7 @@ jobs:
   # the whole run. It runs always, because GitHub skips a job when one that it
   # needs failed, and a skipped job can count as a pass.
   stage0:
-    needs: [changes, selftest, unit, driver, plugin, mutants]
+    needs: [changes, selftest, evidence, unit, driver, plugin, mutants]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 120

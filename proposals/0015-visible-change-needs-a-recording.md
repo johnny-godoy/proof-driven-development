@@ -74,3 +74,7 @@ question each time. That stops what happened here, which was forgetting.
 - 2026-12-25: Draft. The owner asked for it on the page of questionnaire 0014 ("Yes. Write that proposal.").
 - 2026-12-25: Accepted by the owner in chat, for all open pull requests, this text included: "everything is either merged
   or I enabled automerge (which means i approve contingent on ci actually being green)".
+- 2026-12-27: The owner asked in chat that the evidence is in the pull request itself: "One idea is adding a CI job that runs the
+  new evidence script and poats a commetn or edits the PR body to contain the result. This way, artifacts are not commited, get
+  associated to the pr and the reviewer doesn't need to get their local setup to run anything." The job `evidence` makes it, and
+  the job `show-evidence` puts it into one comment.
