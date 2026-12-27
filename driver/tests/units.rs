@@ -371,6 +371,23 @@ fn a_later_run_goes_on_from_the_log() {
     assert!(matches!(&end, UnitEnd::Stopped(why) if why.contains("work that is not of pdd")), "{end:?}");
 }
 
+/// The method is an index and a file for each topic. The writer gets the last commit that changed one of them.
+#[test]
+fn the_statement_writer_gets_the_commit_of_the_last_change_of_the_method() {
+    let f = Fixture::new("method", json!({ "statement-writer": ["ask"] }));
+    let commit = |path: &str| {
+        write(&f.repo, path, "x\n");
+        git(&f.repo, &["add", "-A"]);
+        git(&f.repo, &["commit", "-qm", path]);
+        git(&f.repo, &["rev-parse", "HEAD"])
+    };
+    commit("docs/method.md");
+    let method = commit("docs/method/loop.md");
+    commit("other.md");
+    f.run();
+    assert!(f.task("2-statements").contains(&format!("The commit for `pdd-method-commit` is {method}.")));
+}
+
 /// T9 and T10: a state that the core did not give stops the unit, or the log.
 #[test]
 fn a_changed_unit_file_or_log_stops_the_unit() {
