@@ -30,6 +30,9 @@ A change of one unit judges that unit and the units that use it (proposal
 units each change judges.
 """
 
+import contextlib
+import io
+import json
 import re
 import shutil
 import subprocess
@@ -39,6 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import evidence  # noqa: E402
 from changed import JOBS, affected, changed_files, needed, tree, unit_jobs, verdict  # noqa: E402
 from lib import part_of  # noqa: E402
 from run import GATES, run_gate  # noqa: E402
@@ -109,7 +113,7 @@ def workflow_problems(text):
     if len(numbers) != 1 or len(counts) != 1 or [int(k) for k in numbers[0].split(",")] != list(range(1, int(counts[0]) + 1)):
         problems.append("the job mutants does not run the parts 1 to N, each once")
     needs = re.findall(r"^    needs: \[([^\]]*)\]$", last, re.M)
-    if len(needs) != 1 or {n.strip() for n in needs[0].split(",")} != set(jobs) - {"stage0"}:
+    if len(needs) != 1 or {n.strip() for n in needs[0].split(",")} != set(jobs) - {"stage0", "show-evidence"}:
         problems.append("the job stage0 does not need every other job")
     if "\n    if: always()\n" not in "\n" + last or "\n        run: python3 stage0/changed.py --verdict\n" not in last:
         problems.append("the job stage0 can be skipped, and GitHub may take that for a pass")
@@ -132,6 +136,16 @@ def workflow_problems(text):
     for job, group in JOBS.items():
         if re.findall(r"^    if: (.*)$", jobs.get(job, ""), re.M) != [f"needs.changes.outputs.{group} == 'true'"]:
             problems.append(f"the job {job} does not run exactly when the group {group} needs it")
+    # The job that runs code of the change must not write, and the one that writes must not run code of the change.
+    shows = jobs.get("show-evidence", "")
+    writes = [name for name, body in jobs.items() if re.search(r": write(-all)?$", body, re.M)]
+    if writes != ["show-evidence"] or not text.split("\njobs:\n")[0].endswith("\npermissions:\n  contents: read\n"):
+        problems.append("a job that runs code of the change could write")
+    if (re.findall(r"^          (?:python3|bash|node|cargo|npm).*$", shows, re.M)
+            != ['          python3 -I "$RUNNER_TEMP/evidence.py" post "$RUNNER_TEMP/evidence"']
+            or 'git show "$BASE:stage0/evidence.py" > "$RUNNER_TEMP/evidence.py" ||' not in shows
+            or "github.event.pull_request.head.repo.full_name == github.repository" not in shows):
+        problems.append("the job show-evidence could run code of the change")
     if "continue-on-error" in text:
         problems.append("a job or a step may fail without a result")
     return problems
@@ -163,6 +177,14 @@ def check_parts():
         ("the-change-brings-its-own-lists", 'git show "$BASE:stage0', 'git show "HEAD:stage0', "from the base branch"),
         ("the-mutants-never-run", "outputs.mutants == 'true'", "outputs.mutants == 'yes'", "exactly when"),
         ("the-driver-asks-for-the-wrong-group", "outputs.rest == 'true'", "outputs.mutants == 'true'", "exactly when"),
+        ("the-evidence-is-made-with-the-right-to-write", "    outputs:\n      found:", "    permissions:\n      contents: write\n    outputs:\n      found:",
+         "could write"),
+        ("every-job-can-write", "permissions:\n  contents: read\n", "permissions: write-all\n", "could write"),
+        ("the-change-brings-the-script-that-writes", 'git show "$BASE:stage0/evidence.py"', 'git show "HEAD:stage0/evidence.py"',
+         "run code of the change"),
+        ("the-job-that-writes-runs-a-script-of-the-change", '          python3 -I "$RUNNER', '          bash evidence/x.sh\n          python3 -I "$RUNNER',
+         "run code of the change"),
+        ("nobody-waits-for-the-evidence", "selftest, evidence, unit", "selftest, unit", "need every other job"),
         ("a-part-may-fail", "    name: \"mutants ", "    continue-on-error: true\n    name: \"mutants ", "may fail"),
     ):
         broken = text.replace(old, new)
@@ -215,6 +237,37 @@ def check_changes():
         ("reject-a-missing-job", {k: v for k, v in ends("true", "true").items() if k != "mutants"}, False),
     ):
         yield f"verdict/{name}", (not verdict(needs)) == passes
+
+
+def check_evidence():
+    """(name, whether it is as expected) for what the evidence of a change becomes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, out = Path(tmp) / "repo", Path(tmp) / "out"
+        (repo / "evidence").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "evidence/old.jpg").write_text("old")
+        (repo / "evidence/kept.jpg").write_text("kept")
+        subprocess.run(["git", "-C", str(repo), "add", "evidence/kept.jpg"], check=True)
+        good = "#!/bin/bash\n# Show it to @someone, <b>here</b>.\necho '```'\necho new > evidence/good.jpg\necho x > evidence/good.html\n"
+        (repo / "evidence/good.sh").write_text(good)
+        (repo / "evidence/bad.sh").write_text("#!/bin/bash\n# It breaks.\necho half > evidence/kept.jpg\necho half > evidence/part.png\nexit 3\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            yield "evidence/a-script-that-fails-fails", evidence.make(repo, ["evidence/good.sh", "evidence/bad.sh"], out) == 1
+            yield "evidence/a-script-that-passes-passes", evidence.make(repo, ["evidence/good.sh"], Path(tmp) / "other") == 0
+        found = evidence.checked(out)
+        yield "evidence/only-what-the-script-made", [e["files"] for e in found] == [["good.jpg"], ["bad-part.png"]]
+        text = evidence.comment(found, "0" * 40, "https://raw", "https://blob", "https://run")
+        yield "evidence/the-pictures-are-in-the-comment", all(f"](https://raw/{f})" in text for f in ("good.jpg", "bad-part.png"))
+        yield "evidence/the-comment-says-which-one-failed", text.count("This script failed") == 1 and text.index("This script failed") > text.index("### Bad")
+        yield "evidence/words-of-the-change-stay-words", "@someone" not in text and "<b>" not in text and "````text" in text
+        for name, entry in (("a-file-outside", {"files": ["../x.jpg"]}), ("a-page", {"files": ["good.html"]}), ("a-missing-file", {"files": ["no.jpg"]}),
+                            ("another-script", {"script": "stage0/run.sh"})):
+            (out / "index.json").write_text(json.dumps([found[0] | entry]))
+            try:
+                evidence.checked(out)
+                yield f"evidence/reject-{name}", False
+            except SystemExit:
+                yield f"evidence/reject-{name}", True
 
 
 def small_core():
@@ -315,7 +368,7 @@ def check_units():
 
 def main():
     failed = 0
-    for name, ok in [*check_parts(), *check_changes(), *check_units()]:
+    for name, ok in [*check_parts(), *check_changes(), *check_evidence(), *check_units()]:
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")
         failed += not ok
     for gate in GATES:

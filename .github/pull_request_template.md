@@ -5,7 +5,7 @@
 | **You decide** | <!-- "Only the merge", or the one choice to check, with what you recommend --> |
 | **Approved by** | <!-- "Proposal 0014, section 6", "Your request in chat", or "Nothing yet: merging this approves it" --> |
 | **Protected files** | <!-- "None", or the paths from the table in CLAUDE.md --> |
-| **See it** | <!-- The recording or live page, or "Nothing to see: REASON" --> |
+| **See it** | <!-- "The comment Evidence below, made by CI", and what to look at in it, or "Nothing to see: REASON" --> |
 
 ## What changes
 
