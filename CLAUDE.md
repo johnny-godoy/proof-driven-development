@@ -2,8 +2,9 @@
 
 <project>
 pdd is a Claude Code plugin plus a driver that runs Proof-Driven Development with Adversarial Mutants (PDD). This
-repository builds pdd with PDD itself. `docs/method.md` is the method and the source of truth for the spec of pdd. Git
-versions it: each extraction, statement and report names the commit of `docs/method.md` that it was taken from, so a
+repository builds pdd with PDD itself. `docs/method.md` is the index of the method, which is in `docs/method/` with one
+file for each topic: read only the files that your task needs. The method is the source of truth for the spec of pdd. Git
+versions it: each extraction, statement and report names the commit of the method that it was taken from, so a
 reader can tell which version of the method a claim rests on. When this file and the method disagree, the method wins,
 and the difference is a finding for the owner.
 </project>
@@ -26,7 +27,7 @@ checks.
 
 | Path | Approval a change needs |
 | --- | --- |
-| `docs/method.md` | An accepted proposal or finding that gives the new text. Commit the method change with only the lines the gates require of it, such as `pdd-stale` |
+| `docs/method.md`, `docs/method/` | An accepted proposal or finding that gives the new text. Commit the method change with only the lines the gates require of it, such as `pdd-stale` |
 | `stage0/` | An accepted proposal |
 | `.github/workflows/`, `trusted.toml`, `.pdd/controls/` | An accepted proposal |
 | `statements/` with status `frozen` | The content never changes. The `status` field changes when the auditor reopens a statement |
@@ -44,7 +45,7 @@ proposal.
 <bootstrap>
 The last released pdd builds the next one, and stage 0 checks the result. Stage 0 is a small set of hand-written CI
 checks that do not use pdd: hashes of the frozen statements, a check that each extraction and statement names a
-commit of `docs/method.md` and is marked stale when the method changes after it, the verifier with proof shortcuts
+commit of the method and is marked stale when the method changes after it, the verifier with proof shortcuts
 banned, the axiom audit, the diff check against the pre-edit file, the mutant run, and the negative controls that every
 gate must reject. Until the first release exists, stage 0 alone is the gate.
 </bootstrap>
@@ -80,7 +81,7 @@ gate must reject. Until the first release exists, stage 0 alone is the gate.
 - Make each page work for everyone: with a keyboard, a screen reader, a narrow screen, and in both themes. Run
   `node scripts/page_check/check.mjs PAGE.html` before you send a page, because half of these faults are invisible to
   you.
-- Show that a feature works, do not only say it (`docs/method.md`, "Reports for the auditor"). A change that a person can
+- Show that a feature works, do not only say it (`docs/method/talking-to-people.md`, "Reports for the auditor"). A change that a person can
   see or use comes with a recording of the real program, with a caption for each step, or a live page. Behavior without a
   screen comes with a page that the compiled code feeds. Give the link in the pull request and in the chat. A caption
   states only what the record shows, and the script that makes it must fail when the record does not show it.

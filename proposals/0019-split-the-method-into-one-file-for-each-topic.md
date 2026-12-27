@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-27), as orchestrator |
 | Method | `docs/method.md` at `f0cddff61fa0960351b840cf38e5a6e3c682df2e`, the whole file |
@@ -95,3 +95,4 @@ text has no link to one of its own chapters that would break. The changed check 
 ## Change History
 
 - 2026-12-27: Draft. The owner asked in chat for the split ("you can in parallel write the splitting pr").
+- 2026-12-27: Accepted. The owner merged the pull request that says that merging approves the named changes.
