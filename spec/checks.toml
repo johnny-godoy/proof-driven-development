@@ -1,0 +1,536 @@
+# Which check covers which rule of the method, read by scripts/count_checked_rules.py. The rules are in spec/coverage.toml.
+# An entry with `partly` covers only a part, and says what is missing. An agent wrote this list: read it as a claim.
+
+# The loop of a unit
+
+[[check]]
+by = ["statements/unit_loop/passed_step_leads_only_to_the_step_after_it.rs"]
+rules = ["R-0072", "R-0342", "R-0352"]
+
+[[check]]
+by = ["statements/unit_loop/attack_round_leads_to_the_review_only_without_a_survivor.rs"]
+rules = ["R-0073"]
+
+[[check]]
+by = [
+    "statements/unit_loop/new_statements_go_to_the_attack_without_an_approval.rs",
+    "statements/unit_loop/attack_round_leads_to_the_review_only_without_a_survivor.rs",
+]
+rules = ["R-0087", "R-0378"]
+
+[[check]]
+by = ["statements/unit_loop/attack_round_leads_to_the_review_only_without_a_survivor.rs"]
+rules = ["R-0088"]
+partly = "There is no budget for mutants that nobody could judge."
+
+[[check]]
+by = ["statements/unit_loop/passed_step_leads_only_to_the_step_after_it.rs"]
+rules = ["R-0006"]
+partly = "The spec itself is not attacked with omission mutants."
+
+[[check]]
+by = ["driver/tests/units.rs::a_unit_runs_from_its_file_to_the_approval"]
+rules = ["R-0009", "R-0911"]
+partly = "The driver works on all statements of a unit together, not on one at a time."
+
+[[check]]
+by = [
+    "statements/unit_loop/approval_counts_only_after_the_statement_review_and_for_the_same_text.rs",
+    "driver/tests/units.rs::a_merge_without_a_yes_is_no_approval",
+]
+rules = ["R-0092", "R-0123", "R-0816"]
+
+[[check]]
+by = ["statements/unit_loop/code_goes_on_without_the_approval_and_the_last_check_waits_for_it.rs"]
+rules = ["R-0117"]
+partly = "The driver writes the code of all statements in one step."
+
+[[check]]
+by = [
+    "driver/tests/units.rs::the_owner_can_send_the_unit_back_while_the_code_is_written",
+    "driver/tests/units.rs::a_merged_unit_can_be_opened_again",
+]
+rules = ["R-0122"]
+
+[[check]]
+by = ["driver/tests/units.rs::the_owner_can_send_the_unit_back_while_the_code_is_written"]
+rules = ["R-0382"]
+partly = "The callers of the unit do not reopen."
+
+[[check]]
+by = ["driver/tests/units.rs::a_unit_runs_from_its_file_to_the_approval"]
+rules = ["R-0261"]
+
+[[check]]
+by = ["driver/tests/units.rs::a_finding_sends_the_unit_back_to_the_writer_that_it_names"]
+rules = ["R-0581"]
+partly = "A finding about a single task gets a new session, not the whole loop."
+
+[[check]]
+by = ["driver/tests/units.rs::a_finding_that_an_agent_may_not_act_on_is_a_question_for_the_owner"]
+rules = ["R-0586", "R-0796", "R-0578"]
+partly = "The driver asks about each finding that names no part. No check compares it with the spec."
+
+[[check]]
+by = ["driver/tests/units.rs::a_last_check_that_fails_goes_back_to_the_implementer"]
+rules = ["R-0089"]
+partly = "The project has no gates for outside oracles."
+
+[[check]]
+by = ["driver/tests/units.rs::a_finding_sends_the_unit_back_to_the_writer_that_it_names"]
+rules = ["R-0379", "R-0380"]
+partly = "It happens inside a unit. Other units that build on it do not reopen, and no guard is added."
+
+# The states of an operation
+
+[[check]]
+by = ["statements/machine/planned_becomes_ready_when_predecessors_done.rs"]
+rules = ["R-0424"]
+
+[[check]]
+by = [
+    "statements/machine/ready_starts_running_when_capacity_free.rs",
+    "driver/tests/operation.rs::the_worktree_of_each_session_names_its_phase",
+]
+rules = ["R-0425"]
+
+[[check]]
+by = ["statements/machine/running_moves_to_gating_when_result_valid.rs"]
+rules = ["R-0426"]
+partly = "The driver pushes nothing and starts no CI."
+
+[[check]]
+by = ["statements/machine/running_blocks_on_need_info_or_timeout.rs"]
+rules = ["R-0427"]
+partly = "There is no orchestrator session, so the owner gets each question."
+
+[[check]]
+by = [
+    "statements/machine/running_blocks_on_need_info_or_timeout.rs",
+    "driver/tests/operation.rs::a_session_past_its_timeout_blocks_and_keeps_its_worktree",
+]
+rules = ["R-0428"]
+
+[[check]]
+by = ["statements/machine/gating_becomes_done_when_gates_pass.rs"]
+rules = ["R-0429"]
+partly = "The owner merges. No plan is solved again."
+
+[[check]]
+by = [
+    "statements/machine/failed_gate_retries_or_blocks.rs",
+    "driver/tests/operation.rs::a_failed_gate_with_a_retry_left_starts_a_new_session_with_the_failure_log",
+]
+rules = ["R-0430"]
+partly = "There are no holdouts."
+
+[[check]]
+by = [
+    "statements/machine/failed_gate_retries_or_blocks.rs",
+    "driver/tests/operation.rs::a_failed_gate_with_no_retry_left_blocks_and_writes_the_pending_entry",
+]
+rules = ["R-0431"]
+
+[[check]]
+by = ["statements/machine/blocked_returns_to_ready_on_valid_repair.rs"]
+rules = ["R-0432"]
+
+[[check]]
+by = [
+    "statements/machine/done_returns_to_planned_when_statement_reopens.rs",
+    "driver/tests/plan.rs::a_reopen_sends_everything_behind_it_back_to_wait_for_the_new_version",
+]
+rules = ["R-0433"]
+
+[[check]]
+by = [
+    "statements/machine/removal_cancels_any_live_operation.rs",
+    "driver/tests/plan.rs::a_cancel_names_everything_that_waits_and_then_frees_the_files",
+]
+rules = ["R-0423", "R-0434", "R-0385"]
+
+[[check]]
+by = [
+    "statements/machine/failed_gate_retries_or_blocks.rs",
+    "statements/machine/blocked_returns_to_ready_on_valid_repair.rs",
+    "statements/machine/running_blocks_on_need_info_or_timeout.rs",
+]
+rules = ["R-0422"]
+
+[[check]]
+by = [
+    "statements/machine/gating_becomes_done_when_gates_pass.rs",
+    "statements/machine/failed_gate_retries_or_blocks.rs",
+    "statements/machine/unlisted_events_ignored_except_reopen_on_active_states.rs",
+]
+rules = ["R-0396"]
+
+[[check]]
+by = ["statements/machine/unlisted_events_ignored_except_reopen_on_active_states.rs"]
+rules = ["R-0397"]
+
+[[check]]
+by = ["statements/machine/unlisted_events_ignored_except_reopen_on_active_states.rs"]
+rules = ["R-0394", "R-0453", "R-0895"]
+partly = "The transitions are proved, and no model checker runs on a state machine file."
+
+[[check]]
+by = [
+    "statements/gate_plan/verdict_passes_when_the_plan_has_gates_that_all_passed_and_are_not_broken.rs",
+    "statements/gate_plan/verdict_fails_when_the_plan_is_empty_or_a_gate_did_not_pass_or_is_broken.rs",
+    "driver/tests/operation.rs::a_passing_attempt_with_a_clean_review_is_done_after_four_phases",
+]
+rules = ["R-0395"]
+
+[[check]]
+by = ["driver/tests/operation.rs::a_failed_gate_with_a_retry_left_starts_a_new_session_with_the_failure_log"]
+rules = ["R-0242", "R-0318", "R-0436"]
+
+[[check]]
+by = ["statements/machine/failed_gate_retries_or_blocks.rs"]
+rules = ["R-0437", "R-0438"]
+partly = "There is no orchestrator session: the owner decides at once."
+
+[[check]]
+by = ["statements/machine/failed_gate_retries_or_blocks.rs"]
+rules = ["R-0401", "R-0830"]
+partly = "The rules for a spent budget are proved. The critical path is not known."
+
+[[check]]
+by = ["driver/tests/operation.rs::a_need_info_result_blocks_before_any_gate_runs"]
+rules = ["R-0532"]
+
+# Sessions and their files
+
+[[check]]
+by = ["driver/tests/worker.rs::every_result_control_behaves_as_expected"]
+rules = ["R-0390", "R-0797"]
+
+[[check]]
+by = ["driver/tests/worker.rs::a_result_file_in_prose_is_no_valid_result"]
+rules = ["R-0420"]
+
+[[check]]
+by = ["driver/tests/worker.rs::a_listed_deviation_goes_to_the_orchestrator_not_to_the_gates"]
+rules = ["R-0391"]
+partly = "It goes to the owner, because there is no orchestrator session."
+
+[[check]]
+by = ["driver/src/worker.rs::every_brief_control_behaves_as_expected"]
+rules = ["R-0418"]
+
+[[check]]
+by = [
+    "driver/tests/operation.rs::a_run_stopped_in_gating_runs_the_gates_again_on_restart",
+    "driver/tests/units.rs::a_later_run_goes_on_from_the_log",
+]
+rules = ["R-0330", "R-0403", "R-0404", "R-0831"]
+
+[[check]]
+by = [
+    "driver/tests/plan.rs::two_operations_with_different_files_run_at_the_same_time",
+    "driver/tests/operation.rs::the_worktree_of_each_session_names_its_phase",
+]
+rules = ["R-0406"]
+partly = "The sessions run and stop. There is no schedule."
+
+[[check]]
+by = ["driver/tests/operation.rs::the_worktree_of_each_session_names_its_phase"]
+rules = ["R-0497"]
+
+[[check]]
+by = ["driver/tests/operation.rs::a_passing_attempt_with_a_clean_review_is_done_after_four_phases"]
+rules = ["R-0405", "R-0421", "R-0491", "R-0884"]
+partly = "Without an orchestrator, a solver, a push or a merge by the driver."
+
+[[check]]
+by = ["driver/tests/operation.rs::a_change_outside_the_outputs_makes_the_result_invalid"]
+rules = ["R-0324"]
+
+[[check]]
+by = ["driver/tests/unit_branch.rs::a_change_that_the_position_may_not_make_is_refused"]
+rules = ["R-0326"]
+
+[[check]]
+by = ["driver/tests/unit_branch.rs::each_position_finds_only_the_files_that_it_may_read"]
+rules = ["R-0219", "R-0220", "R-0221", "R-0223"]
+
+[[check]]
+by = ["driver/tests/unit_branch.rs::each_position_finds_only_the_files_that_it_may_read"]
+rules = ["R-0222"]
+partly = "A mutant says in its header what its author thought."
+
+[[check]]
+by = ["driver/tests/units.rs::no_session_finds_what_its_position_must_not_see"]
+rules = ["R-0228", "R-0240"]
+
+[[check]]
+by = ["driver/tests/unit_branch.rs::each_position_finds_only_the_files_that_it_may_read"]
+rules = ["R-0231", "R-0232", "R-0411", "R-0412"]
+partly = "The folder holds only the allowed files. The network is open, and a session can read other places of the computer."
+
+[[check]]
+by = [
+    "driver/tests/operation.rs::the_reviewer_does_not_get_the_implementers_notes_or_the_history",
+    "driver/tests/units.rs::no_session_finds_what_its_position_must_not_see",
+]
+rules = ["R-0225", "R-0254", "R-0813"]
+
+[[check]]
+by = ["driver/tests/unit_branch.rs::a_change_that_the_position_may_not_make_is_refused"]
+rules = ["R-0018"]
+partly = "The paths are fixed. No position has a measure."
+
+[[check]]
+by = ["driver/tests/plugin_skills.rs::the_plugin_has_the_instructions_of_every_position_of_a_unit"]
+rules = ["R-0410", "R-0463", "R-0490", "R-0883"]
+partly = "The orchestrator, the researcher and the reporter have no agent file, and there are no hooks."
+
+[[check]]
+by = ["driver/tests/plan.rs::an_operation_that_blocks_does_not_stop_the_others"]
+rules = ["R-0383"]
+
+# Statements and mutants
+
+[[check]]
+by = [
+    "driver/tests/unit_branch.rs::a_change_that_the_position_may_not_make_is_refused",
+    "stage0/controls/frozen/reject-changed-since-base",
+]
+rules = ["R-0090", "R-0229"]
+
+[[check]]
+by = ["stage0/controls/frozen/reject-changed-since-base", "stage0/controls/frozen/reject-hash-wrong"]
+rules = ["R-0091", "R-0625"]
+
+[[check]]
+by = ["stage0/controls/frozen/reject-changed-since-base"]
+rules = ["R-0606", "R-0512", "R-0217"]
+partly = "The hashes are checked. GitHub has no file owners."
+
+[[check]]
+by = ["stage0/controls/frozen/reject-changed-since-base"]
+rules = ["R-0624"]
+partly = "The statements are Rust files with a header, not one structured file."
+
+[[check]]
+by = [".pdd/controls/unit-attack/a-mutant-equals-the-spec-at-its-input"]
+rules = ["R-0083", "R-0084", "R-0686"]
+
+[[check]]
+by = [".pdd/controls/unit-kill/a-mutant-survives"]
+rules = ["R-0100", "R-0102", "R-0103", "R-0104", "R-0114", "R-0668"]
+
+[[check]]
+by = [".pdd/controls/unit-kill/a-mutant-survives"]
+rules = ["R-0099", "R-0101"]
+partly = "Nothing classifies a mutant that nobody could judge, and no property test runs."
+
+[[check]]
+by = ["stage0/controls/mutants/reject-survivor"]
+rules = ["R-0016", "R-0620", "R-0621", "R-0661", "R-0662"]
+
+[[check]]
+by = ["stage0/controls/mutants/reject-survivor"]
+rules = ["R-0017"]
+partly = "The gate fails. The level of the claim does not change by itself."
+
+[[check]]
+by = ["stage0/controls/mutants/reject-survivor"]
+rules = ["R-0015"]
+partly = "There are no omission mutants and no pairs of mutants."
+
+[[check]]
+by = ["stage0/controls/mutant-count/reject-fewer-red-team", "stage0/controls/mutant-count/reject-fewer-spec"]
+rules = ["R-0646", "R-0648"]
+
+[[check]]
+by = [".pdd/controls/unit-statements/the-spec-breaks-a-statement"]
+rules = ["R-0080"]
+
+[[check]]
+by = [
+    ".pdd/controls/unit-statements/the-spec-breaks-a-statement",
+    ".pdd/controls/unit-code/the-code-skips-a-statement",
+]
+rules = ["R-0153"]
+partly = "No gate shows that the spec is complete."
+
+[[check]]
+by = [".pdd/controls/unit-spec/a-golden-case-is-wrong"]
+rules = ["R-0157"]
+
+[[check]]
+by = [".pdd/controls/unit-spec/a-source-is-not-named", ".pdd/controls/unit-spec/a-requirement-is-not-cited"]
+rules = ["R-0075", "R-0659", "R-0125"]
+partly = "The spec must name its source and each number. No check opens the cited place."
+
+# Proof and trusted base
+
+[[check]]
+by = ["stage0/controls/verify/reject-proof-fails"]
+rules = ["R-0043", "R-0052"]
+
+[[check]]
+by = [
+    "stage0/controls/axioms/reject-assume",
+    "stage0/controls/axioms/reject-external-body",
+    "stage0/controls/axioms/accept-allow-listed",
+]
+rules = ["R-0604", "R-0615", "R-0616", "R-0619"]
+
+[[check]]
+by = ["stage0/controls/axioms/reject-assume"]
+rules = ["R-0465", "R-0609", "R-0877"]
+partly = "The gate reads our own files. It checks no signature and no library."
+
+[[check]]
+by = ["stage0/controls/axioms/reject-external", "stage0/controls/axioms/reject-external-body"]
+rules = ["R-0755"]
+
+[[check]]
+by = ["stage0/controls/axioms/reject-rlimit-infinity"]
+rules = ["R-0056", "R-0605", "R-0442"]
+partly = "The versions are pinned and a check of the time limit exists. No control shows that a wrong version fails."
+
+[[check]]
+by = ["stage0/controls/diff/reject-ensures-weakened", "stage0/controls/diff/reject-spec-body-changed"]
+rules = ["R-0501"]
+
+[[check]]
+by = ["stage0/controls/method-commit/reject-not-marked-stale"]
+rules = ["R-0503", "R-0094"]
+partly = "A statement gets the mark. The unit does not reopen by itself."
+
+[[check]]
+by = [".pdd/controls/unit-code/the-code-skips-a-statement"]
+rules = ["R-0716", "R-0724"]
+partly = "The code of the core has mutants. There is no measure of the branches that tests reach."
+
+# Gates
+
+[[check]]
+by = [
+    ".pdd/controls/start/reject-gate-without-negative-control",
+    "driver/tests/gates.rs::a_gate_whose_control_passes_fails_the_verdict",
+]
+rules = ["R-0462", "R-0476", "R-0477"]
+
+[[check]]
+by = ["statements/gate_plan/gate_is_broken_unless_every_negative_control_failed_it.rs"]
+rules = ["R-0635"]
+
+[[check]]
+by = [
+    "driver/tests/gates.rs::changing_a_gate_file_reruns_its_controls",
+    "driver/tests/gates.rs::changing_a_control_reruns_the_controls_and_an_unchanged_one_reuses_the_record",
+]
+rules = ["R-0632"]
+
+[[check]]
+by = [
+    "stage0/controls/verify/reject-proof-fails",
+    "stage0/controls/frozen/reject-changed-since-base",
+    "stage0/controls/axioms/reject-assume",
+]
+rules = ["R-0504", "R-0634"]
+partly = "There is no control with a spec that says nothing or that nothing can satisfy."
+
+[[check]]
+by = ["statements/gate_plan/plan_orders_gates_by_cost_rank_then_by_name.rs"]
+rules = ["R-0475"]
+
+[[check]]
+by = ["statements/gate_plan/plan_orders_gates_by_cost_rank_then_by_name.rs"]
+rules = ["R-0633", "R-0812"]
+partly = "The order follows the numbers in the gate files. No check says that the numbers are right."
+
+[[check]]
+by = ["driver/tests/start_controls.rs::every_start_control_behaves_as_expected"]
+rules = ["R-0457", "R-0474", "R-0487", "R-0470"]
+
+[[check]]
+by = [
+    "statements/gate_plan/retry_budget_is_the_number_of_the_first_line_that_names_the_kind_or_zero.rs",
+    ".pdd/controls/start/reject-pdd-negative-retries",
+]
+rules = ["R-0435"]
+
+[[check]]
+by = ["driver/tests/start_controls.rs::every_start_control_behaves_as_expected"]
+rules = ["R-0452", "R-0455", "R-0461", "R-0468", "R-0480", "R-0908", "R-0909"]
+partly = "Gates, limits and time zones are data files. The state machine, the repairs, the verifiers and the working hours are not."
+
+# Receipts
+
+[[check]]
+by = [
+    "statements/receipts/append_names_the_hash_of_the_last_entry.rs",
+    "statements/receipts/verify_rejects_an_entry_that_does_not_name_the_hash_before_it.rs",
+]
+rules = ["R-0440"]
+
+[[check]]
+by = [
+    ".pdd/controls/receipts/reject-missing-tool-versions",
+    ".pdd/controls/receipts/reject-missing-input-hashes",
+    ".pdd/controls/receipts/reject-missing-result",
+]
+rules = ["R-0439", "R-0316", "R-0897"]
+partly = "The field for the versions of the tools is almost empty, and the model is the command of the worker."
+
+# Reviews and answers
+
+[[check]]
+by = [
+    "statements/facts/every_finding_is_disposed_exactly_with_no_reviewer_or_valid_review_of_live_phase_without_findings.rs",
+]
+rules = ["R-0579"]
+
+[[check]]
+by = ["statements/facts/answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair.rs"]
+rules = ["R-0574"]
+
+[[check]]
+by = ["statements/facts/disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range.rs"]
+rules = ["R-0576", "R-0584", "R-0590", "R-0591"]
+
+[[check]]
+by = ["statements/facts/disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range.rs"]
+rules = ["R-0580", "R-0587"]
+partly = "The text must be there. No program tries the input or reads what a deferral waits for."
+
+[[check]]
+by = ["driver/tests/operation.rs::a_review_with_findings_blocks_and_numbers_them"]
+rules = ["R-0262"]
+partly = "A finding blocks until the owner decides. That is stricter than the rule."
+
+[[check]]
+by = ["driver/tests/plan.rs::an_answer_during_a_run_starts_the_blocked_operation_again_in_the_same_run"]
+rules = ["R-0534"]
+partly = "No orchestrator changes the plan after an answer."
+
+[[check]]
+by = ["driver/tests/plan.rs::a_page_has_at_most_seven_questions"]
+rules = ["R-0544"]
+
+[[check]]
+by = ["driver/tests/plan.rs::the_page_asks_first_what_stops_the_most_work_also_through_others"]
+rules = ["R-0536"]
+
+[[check]]
+by = ["driver/tests/units.rs::the_page_takes_a_question_and_the_findings_of_a_review"]
+rules = ["R-0024", "R-0417", "R-0537", "R-0539", "R-0540"]
+partly = "pdd writes the page and takes the answers. It has no default answer, and it does not say what each answer changes."
+
+[[check]]
+by = ["stage0/controls/shown/reject-no-line", "stage0/controls/shown/reject-missing-script"]
+rules = ["R-0518", "R-0885"]
+partly = "A change that can be seen needs a recording. Nothing checks its captions."
+
+# The plan
+
+[[check]]
+by = ["statements/ready/accepted_plan_lists_each_predecessor_earlier.rs"]
+rules = ["R-0386"]
+partly = "The order is checked. There are no estimates and no automatic changes of the plan."

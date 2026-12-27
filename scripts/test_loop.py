@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "stage0"))
 
 import check_statements  # noqa: E402
+import count_checked_rules  # noqa: E402
 import judge_mutant  # noqa: E402
 from lib import run_verus  # noqa: E402
 
@@ -487,6 +488,47 @@ def step_gate_controls():
     return failures
 
 
+def rule_count_controls():
+    """count_checked_rules.py accepts the list of this repository, and refuses each planted fault."""
+    row = '[[row]]\nid = "{}"\nsection = "s"\nrule = "r"\ndisposition = "{}"\n{}'
+    matrix = "".join([row.format("R-0001", "Formalized", ""), row.format("R-0002", "Formalized", ""),
+                      row.format("R-0003", "Excluded", ""), row.format("R-0004", "External validator", 'validator = "human:owner"\n')])
+    good = '[[check]]\nby = ["statements/u/a.rs"]\nrules = ["R-0001"]\n'
+    more = '[[check]]\nby = ["driver/tests/t.rs::it_works"]\nrules = ["R-0002"]\npartly = "x"\n'
+    cases = [
+        ("accept a list whose checks are there", good + more, None),
+        ("refuse a statement that is not there", good.replace("a.rs", "b.rs"), "no such statement"),
+        ("refuse a statement that is not frozen", good.replace("a.rs", "draft.rs"), "not frozen"),
+        ("refuse a test that is not there", more.replace("it_works", "it_work"), "no such test"),
+        ("refuse a function that is no test", more.replace("it_works", "helper"), "no such test"),
+        ("refuse a control that is not there", good.replace("statements/u/a.rs", "stage0/controls/none"), "no such control"),
+        ("refuse a file that is no check", good.replace("statements/u/a.rs", "README.md"), "no statement, test or control"),
+        ("refuse an unknown rule", good.replace("R-0001", "R-0009"), "not in spec/coverage.toml"),
+        ("refuse a rule that is left out", good.replace("R-0001", "R-0003"), "left out"),
+        ("refuse a rule for a person", good.replace("R-0001", "R-0004"), "for a person"),
+        ("refuse a rule with two checks", good + good, "has a check already"),
+        ("refuse a part that does not say what is missing", more.replace('"x"', '" "'), "`partly` is empty"),
+        ("refuse a check with no program", good.replace('"statements/u/a.rs"', ""), "`by` is empty"),
+    ]
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        for name, text in {"spec/coverage.toml": matrix, "statements/u/a.rs": "// pdd-status: frozen\n",
+                           "statements/u/draft.rs": "// pdd-status: red\n",
+                           "driver/tests/t.rs": "#[test]\nfn it_works() {}\nfn helper() {}\n"}.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        for name, text, expect in cases:
+            (repo / "spec/checks.toml").write_text(text)
+            problems, _ = count_checked_rules.read(repo)
+            ok = not problems if expect is None else any(expect in p for p in problems)
+            failures += not ok
+            print(f"{'ok  ' if ok else 'FAIL'}  rule count: {name}" + ("" if ok else f": {problems}"))
+    problems, _ = count_checked_rules.read(ROOT)
+    print(f"{'FAIL' if problems else 'ok  '}  rule count: every check of spec/checks.toml is there" + "".join(f"\n      {p}" for p in problems))
+    return failures + bool(problems)
+
+
 def main():
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -535,7 +577,7 @@ def main():
         failures += second_function_controls(tmp)
         failures += two_unit_controls()
         failures += equivalence_controls()
-        failures += interview_controls() + step_gate_controls()
+        failures += interview_controls() + step_gate_controls() + rule_count_controls()
     print("all controls behave as expected" if not failures else f"{failures} controls failed")
     return 1 if failures else 0
 
