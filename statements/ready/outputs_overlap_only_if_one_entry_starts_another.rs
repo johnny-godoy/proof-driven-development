@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 39974e067117a491b35796ba59f21f84183c03ea6ba4491f24a4350507ddd714
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0011-several-operations-at-once.md, "What is proved": ""Free capacity" is true exactly when fewer sessions run than the limit, and no operation that holds files can write a file that this one can write"
 // pdd-claim: Two lists of outputs overlap only if the path of an entry in one list equals or is the start, in whole parts, of the path of an entry in the other list (decision 0010: names that differ only in upper and lower case are different files).
 use vstd::prelude::*;

@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 602c77384c1e2355ebd48a3493c21dae29955f223f53b5d0922b4f2fae12a2f8
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: decisions/0009-review-answers-and-paths.md: "The text is needed only when the block has no findings."
 // pdd-claim: An answer whose text is empty or blank is not a valid repair of a block with no findings (decision 0009: the text is needed only when the block has no findings; a blank text, with only bytes up to 0x20, counts as missing).
 use vstd::prelude::*;

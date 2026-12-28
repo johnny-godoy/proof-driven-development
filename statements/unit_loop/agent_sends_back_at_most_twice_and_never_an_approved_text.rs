@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 9bf2df4e4b52041783d9c73c0cf3b6a0991b1abb4e867def4d2b46b4e0d78c06
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: decisions/0013-next-step-of-a-unit.md: "An agent may send it back, but at most twice, and then it asks me."
 // pdd-claim: An agent sends the unit back only for the text that it works on, only while it has a send-back left, and each time uses one: to the statements or the spec from the statement review and the code review, while the owner did not approve the text (reading: what the owner approved, an agent does not change) and an attack round is left (reading: else nobody would attack the new statements), and to the code from the code review and from the check of the whole branch, which runs only after the approval. The rounds do not start again (reading). Else nothing changes.
 use vstd::prelude::*;

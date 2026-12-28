@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 8ce06d395afcb5107a029f5b289ea593496f12bc5fad9f7408663cbb3964db70
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": ""Repair valid" is true exactly when the answer names the open block and gives each of its findings exactly one complete disposition"
 // pdd-claim: An answer is not a valid repair when a finding of the block does not have exactly one disposition, or when that disposition is not complete: a rejection needs a clause that is not blank, and a deferral needs a reason that is not blank and a due day from today to today plus max_deferral_days, both included (decision 0009: two dispositions for one finding make the answer invalid, also when they are equal; a blank text, with only bytes up to 0x20, counts as missing; a due day from today to the limit is accepted, both included).
 use vstd::prelude::*;

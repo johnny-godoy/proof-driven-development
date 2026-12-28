@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 476c7569c95f80734a3631b7bceb4311d78ce3acb558c022a9efbcb715e36b46
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: decisions/0010-what-may-start.md, "What follows": "Two operations conflict when one of them may write a path that the other one may write or reads: their `outputs` overlap, or the `inputs` of one overlap with the `outputs` of the other."
 // pdd-claim: There is free capacity only if, for every holder with another name, no entry of the outputs of the operation equals, starts or is started by an entry of the inputs or outputs of the holder, and no entry of its inputs does so with an entry of the outputs of the holder (decision 0010: a file and a path below it count as the same place).
 use crate::facts::spec::*;

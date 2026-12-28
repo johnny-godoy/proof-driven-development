@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 913b7393e4254eefa921d10ffcca183305eebd6ec88f0f2e181c4b5e99531490
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: docs/method.md, "Running it on Claude Code": "So the driver tags each event with the session or CI run it comes from, and drops an event from an older session or CI run before it reaches the state machine."
 // pdd-claim: An event whose tag names a phase before the live phase is dropped, with no step result and no change to the filter.
 use vstd::prelude::*;

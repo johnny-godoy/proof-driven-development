@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 09531755b56499956a6dac0e5f24df33cc3e5dc5e0d8bf8674a90a49db2d2a34
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0011-several-operations-at-once.md, "What is proved": "A plan is accepted exactly when each name is unique"
 // pdd-claim: A plan is accepted only if no two operations in it have the same name.
 use vstd::prelude::*;

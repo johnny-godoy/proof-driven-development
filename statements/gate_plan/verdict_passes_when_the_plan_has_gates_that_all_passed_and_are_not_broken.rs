@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 17cbb919d5e1bd52ab1e0ba62d3cbd77478b420c141d3265fe0df10c38138604
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0007-gate-plan.md, "The verdict is pass only when every gate of the plan passed; a fail or a missing result gives fail" and decisions/0007-gate-plan.md, "A kind with no gate fails: Yes. An empty plan gives fail." and "Runs after the last gate of the plan are ignored: Yes."
 // pdd-claim: When the plan has at least one gate and each gate of the plan has, at its place in the runs, a run with its name that passed and a self-test in which each of its negative controls failed it, the verdict is pass, whatever runs follow the last gate (decision 0007: an empty plan gives fail, and runs after the last gate of the plan are ignored).
 use vstd::prelude::*;

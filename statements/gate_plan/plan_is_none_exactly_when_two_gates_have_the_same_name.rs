@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 53cc25ad31c0f3b7db149994cc80231e4784b43f6fa20adef95f6baef9da6d64
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0007-gate-plan.md, "The plan for a kind holds exactly the gates whose `kinds` name it, each once, ordered by `cost_rank`" and decisions/0007-gate-plan.md, "Gate names are unique across all kinds: Yes. Names are unique across all gate files." and "the core also gives no plan for any kind when two gate files share a name"
 // pdd-claim: There is no plan exactly when two gates of the input have the same name, whatever their kinds (decision 0007: names are unique across all gate files, and the core rejects a repeat for every kind).
 use vstd::prelude::*;

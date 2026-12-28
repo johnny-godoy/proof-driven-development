@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: bc3b9e1b8ab39ca9775f7778e968af0bd089dc698b7d0fd989793cb7a6c99924
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0005-receipt-hash-chain.md, "What is proved": "the first names the fixed start value"; decisions/0006-receipt-chain.md: "The first entry names an empty value as its previous hash"
 // pdd-claim: The check rejects a chain whose first entry names a value other than the start value, the empty sequence (decision 0006).
 use vstd::prelude::*;

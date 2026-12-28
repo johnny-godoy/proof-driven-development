@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 05bb7418ecf12fb580059e46c9c90ba1471a12dc8014a35c18590b9ad76e9406
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0009-driver-runs-one-operation.md: "An event from an older session or CI run never reaches `step`"
 // pdd-claim: An event of the live phase whose step acts at phase u32::MAX is refused with the reason that no next phase number exists, and the step is not applied (decision 0008: phase numbers never go back).
 use vstd::prelude::*;
