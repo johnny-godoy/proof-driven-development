@@ -1,6 +1,7 @@
 # What a user of pdd gets of our improvements
 
 An improvement that helps us build pdd must also reach the people who use pdd. This list says what does, and what is still missing.
+`docs/what-users-get.toml` has the same for each script, gate and CI job, and CI fails when one is on no list.
 The release waits until nothing is missing. When you change a row, look at the program or the plugin first, not only at this list.
 
 ## A user has it
@@ -15,6 +16,8 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | Several tasks at once, each in its own worktree | `pdd run` |
 | A card for each statement, with its level and a wrong version that it rejects | `pdd questions` |
 | A reviewer that uses the code review of Claude Code and a security pass | The agent `reviewer` |
+| One format for each pull request | The project template, `copier copy` |
+| Files that a project can update later, with the user's own changes kept | `copier update` |
 | The subscription of Claude Code instead of the API | `pdd.toml`, `[worker]` |
 
 ## A user does not have it yet
@@ -26,7 +29,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | A visible change says how it is shown | The gate `shown` in stage 0, for paths in `trusted.toml` | A gate that a project can switch on, and a rule for the agent that writes the code |
 | The evidence inside the pull request | A CI job | A workflow file for the project |
 | CI that runs only what a change can affect | `stage0/changed.py` | A workflow file, and lists that fit the project |
-| One format for each pull request, open as ready for review | `.github/pull_request_template.md`, `CLAUDE.md` | The template, and pdd opens or describes the pull request with it |
+| pdd opens each pull request, ready for review | `CLAUDE.md` | pdd writes its text, and `/pdd:run` offers to open it |
 | A check that a page works for everyone | `scripts/page_check/` | Nothing for the pages of pdd, which are checked here. A project with pages of its own could use the check |
 | Tests on the user's own computer, handed to Claude | `VERIFICATION.md` | A way to write such a file for checks that only a person can do |
 

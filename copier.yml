@@ -1,0 +1,41 @@
+# The questions of the project template of pdd (proposal 0021). The files are in template/. A link there becomes a normal
+# file in the project, so this repository and every project use the same script.
+#
+# Nothing here may run code: no _tasks, _migrations or _jinja_extensions. Copier would then ask the user to trust us.
+_subdirectory: template
+_min_copier_version: "9.19.3"
+
+proofs:
+  type: bool
+  default: true
+  help: Do you want proofs? This adds a Rust crate that Verus verifies. Say no when the project has no Rust code.
+
+github:
+  type: bool
+  default: true
+  help: Do you use GitHub? This adds one format for all pull requests.
+
+_exclude:
+  - "{% if not proofs %}/core{% endif %}"
+  - "{% if not proofs %}/.pdd/tools/install_verus.sh{% endif %}"
+  - "{% if not proofs %}/.pdd/tools/pins.toml{% endif %}"
+  - "{% if not proofs %}/Cargo.toml{% endif %}"
+  - "{% if not proofs %}/rust-toolchain.toml{% endif %}"
+  - "{% if not proofs %}/trusted.toml{% endif %}"
+  - "{% if not github %}/.github{% endif %}"
+
+# These belong to the user after the first copy. An update never touches them.
+_skip_if_exists:
+  - /Cargo.toml
+  - /trusted.toml
+  - /core/src/lib.rs
+  - /core/src/statements.rs
+
+_message_after_copy: |
+
+  The files of pdd are in your project. Read them, and commit them together with .copier-answers.yml.
+  {%- if proofs %}
+  - Cargo.toml: when you had one already, it is unchanged. Add "core" to its members.
+  - .gitignore: it must contain target/
+  {%- endif %}
+  Later, `copier update` brings newer versions and keeps your changes.

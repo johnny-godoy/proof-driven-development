@@ -1,5 +1,5 @@
-# Pinned tools of stage 0. CI installs exactly these and checks the hashes.
-# A change here is a change to stage 0: the human makes it, through a proposal.
+# The pinned tools of the proofs. CI installs exactly these and checks the hashes.
+# A change here changes what counts as proved, so the owner approves it.
 
 [verus]
 version = "0.2026.12.13.c2ee748"
@@ -10,4 +10,4 @@ z3 = "4.16.0"            # shipped inside the Verus zip
 timeout_seconds = 600
 
 [python]
-version = ">=3.11"       # stage 0 uses the standard library only (tomllib)
+version = ">=3.11"       # the scripts use the standard library only (tomllib)

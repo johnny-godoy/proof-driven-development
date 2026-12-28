@@ -1,5 +1,5 @@
 # The verified core. `cargo verus build` verifies this crate and then compiles it, so the driver links the source
-# that was verified. The stage 0 verify gate also checks core/src/lib.rs with Verus and --no-cheating.
+# that was verified. The gates also check core/src/lib.rs with Verus and --no-cheating.
 [package]
 name = "pdd_core"
 version = "0.1.0"
@@ -10,7 +10,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
-# The vstd release of the Verus version pinned in stage0/pins.toml.
+# The vstd release of the Verus version pinned in pins.toml.
 vstd = "=0.0.0-2026-12-13-1030"
 
 [package.metadata.verus]

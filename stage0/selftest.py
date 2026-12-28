@@ -165,7 +165,7 @@ def check_parts():
     for name, old, new, reason in (
         ("a-part-is-missing", "part: [1, 2, ", "part: [1, ", "parts 1 to N"),
         ("another-number-of-parts", "matrix.part }}/6", "matrix.part }}/7", "parts 1 to N"),
-        ("the-parts-are-not-needed", "driver, plugin, mutants]", "driver, plugin]", "need every other job"),
+        ("the-parts-are-not-needed", "plugin, template, mutants]", "plugin, template]", "need every other job"),
         ("the-last-job-can-be-skipped", "    if: always()\n", "", "can be skipped"),
         ("the-last-job-forgets-a-gate", "--except mutant-count", "--except mutant-count --except verify", "every gate except"),
         ("nobody-counts-the-mutants", '          python3 stage0/run.py --gate mutant-count "${units[@]}"\n', "", "does not count"),
@@ -184,6 +184,7 @@ def check_parts():
          "run code of the change"),
         ("the-job-that-writes-runs-a-script-of-the-change", '          python3 -I "$RUNNER', '          bash evidence/x.sh\n          python3 -I "$RUNNER',
          "run code of the change"),
+        ("nobody-waits-for-the-template", "plugin, template, mutants]", "plugin, mutants]", "need every other job"),
         ("nobody-waits-for-the-evidence", "selftest, evidence, unit", "selftest, unit", "need every other job"),
         ("a-part-may-fail", "    name: \"mutants ", "    continue-on-error: true\n    name: \"mutants ", "may fail"),
     ):
@@ -268,6 +269,31 @@ def check_evidence():
                 yield f"evidence/reject-{name}", False
             except SystemExit:
                 yield f"evidence/reject-{name}", True
+
+
+def check_links():
+    """(name, whether it is as expected) for what a link in the template means. A control directory cannot hold a link."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        for path in ("scripts/a.py", "docs/what-users-get.toml", "template/tools/a.py"):
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / "scripts/a.py").write_text("")
+        (repo / "docs/what-users-get.toml").write_text("")
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        link = repo / "template/tools/a.py"
+        for name, make, listed, reason in (
+            ("accept-what-the-template-links-to", lambda: link.symlink_to("../../scripts/a.py"), "", None),
+            ("reject-on-a-list-and-in-the-template", lambda: link.symlink_to("../../scripts/a.py"), '[missing]\n"scripts/a.py" = "x"\n',
+             "the template has it already"),
+            ("reject-a-copy-in-the-template", lambda: link.write_text(""), "", "stays in this repository only"),
+        ):
+            link.unlink(missing_ok=True)
+            make()
+            (repo / "docs/what-users-get.toml").write_text(listed)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            with contextlib.redirect_stdout(io.StringIO()):
+                found = run_gate("reaches-users", repo, None)
+            yield f"reaches-users/{name}", any(reason in f for f in found) if reason else not found
 
 
 def small_core():
@@ -368,7 +394,7 @@ def check_units():
 
 def main():
     failed = 0
-    for name, ok in [*check_parts(), *check_changes(), *check_evidence(), *check_units()]:
+    for name, ok in [*check_parts(), *check_changes(), *check_evidence(), *check_links(), *check_units()]:
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")
         failed += not ok
     for gate in GATES:
