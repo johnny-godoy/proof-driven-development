@@ -43,9 +43,9 @@ fn usage() -> String {
 }
 
 #[test]
-fn the_plugin_has_the_five_skills_and_each_command_in_them_exists() {
+fn the_plugin_has_the_six_skills_and_each_command_in_them_exists() {
     let skills = all();
-    assert_eq!(skills.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["answer", "interview", "run", "setup", "task"]);
+    assert_eq!(skills.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["answer", "handoff", "interview", "run", "setup", "task"]);
     let (usage, mut found) = (usage(), 0);
     for (name, text) in &skills {
         assert!(text.starts_with(&format!("---\nname: {name}\ndescription: ")), "{name}");
@@ -231,6 +231,7 @@ fn each_skill_names_the_lock_that_a_run_takes() {
 fn the_skills_allow_no_tool_that_can_change_something_and_only_the_user_starts_a_run() {
     let allowed = [
         ("answer", None),
+        ("handoff", None),
         ("interview", None),
         ("run", Some("Bash(pdd check)")),
         ("setup", Some("Bash(pdd --version) Bash(pdd check)")),
@@ -285,6 +286,19 @@ fn the_examples_of_the_interview_skill_make_a_page_and_pass_the_check() {
     write(&dir, "glossary.toml", &block(&text, "glossary"));
     let json = pdd(&dir, &["interview", "--check", "bookings"]);
     assert_eq!((&json["interview"], &json["requirements"]), (&"ready".into(), &2.into()), "{json}");
+}
+
+#[test]
+fn the_handoff_skill_names_the_parts_that_the_file_of_this_repository_has() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let (ours, text) = (fs::read_to_string(root.join("VERIFICATION.md")).unwrap(), skill("handoff"));
+    let mut last = 0;
+    for part in ["<context>", "<rules>", "<checks>", "<recovery>", "<results>"] {
+        assert!(ours.contains(&format!("\n{part}\n")), "{part}");
+        let at = text.find(&format!("**`{part}`.**")).unwrap_or_else(|| panic!("the form does not name {part}"));
+        assert!(at > last, "{part} is not in this order");
+        last = at;
+    }
 }
 
 #[test]
