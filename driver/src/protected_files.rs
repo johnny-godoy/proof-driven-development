@@ -2,8 +2,8 @@
 //! report).
 //!
 //! This is I/O outside the verified core (SAMPLED ON CODE). A changed gate or control can let wrong work pass, and no other check
-//! sees that. So the page of an approval lists each one. The files are `pdd.toml`, `trusted.toml`, all of `.pdd/`, the workflows of
-//! GitHub, each script that a gate command names, a statement that was there before, and the paths of `[protected]` in `pdd.toml`. A
+//! sees that. So the page of an approval lists each one. The files are `pdd.toml`, `trusted.toml`, all of `.pdd/`, the CI files
+//! of GitHub and GitLab, each script that a gate command names, a statement that was there before, and the paths of `[protected]` in `pdd.toml`. A
 //! script that such a script starts is not found.
 
 use crate::config::{lists, Config, GateFile};
@@ -57,6 +57,8 @@ fn is_protected(repo: &Path, scripts: &[&str], path: &str, old: &str, new: &str)
     Ok(matches!(path, "pdd.toml" | "trusted.toml")
         || path.starts_with(".pdd/")
         || path.starts_with(".github/workflows/")
+        || path == ".gitlab-ci.yml"
+        || path.starts_with(".gitlab/") && [".yml", ".yaml"].iter().any(|end| path.ends_with(end))
         || scripts.contains(&path))
 }
 

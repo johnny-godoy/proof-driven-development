@@ -1,6 +1,6 @@
 //! The `pdd` command.
 //!
-//! - `pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] [--ci github|none] [--proofs]
+//! - `pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] [--ci github|gitlab|none] [--proofs]
 //!   [--visible PATH]...`: prepare the project in this directory (proposals 0012 and 0022). COMMAND runs its tests. With FILE at
 //!   PATH they must fail and print TEXT. It tries both, writes only files that do not exist, and prints what it did as JSON. It
 //!   also writes the files for CI, for proofs, and for the evidence of a change under a visible PATH.
@@ -67,7 +67,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] \
-                     [--ci github|none] [--proofs] [--visible PATH]... | pdd update | \
+                     [--ci github|gitlab|none] [--proofs] [--visible PATH]... | pdd update | \
                      pdd check [REPO] | pdd run | pdd run OPERATION-OR-UNIT [REPO] | pdd answer FILE [REPO] | \
                      pdd decide UNIT --text N approve|more-rounds | \
                      pdd decide UNIT --text N change-statements|change-spec|redo-code --why TEXT | \
@@ -476,6 +476,7 @@ fn init_options(args: &[&str]) -> Option<(Wanted, PathBuf)> {
     parts.ci = match ci.as_deref() {
         None => None,
         Some("github") => Some(Ci::GitHub),
+        Some("gitlab") => Some(Ci::GitLab),
         Some("none") => Some(Ci::None),
         Some(_) => return None,
     };

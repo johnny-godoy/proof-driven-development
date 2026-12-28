@@ -10,8 +10,8 @@
 use crate::config::{check_toml, load, Problem};
 use crate::gates::TempDir;
 use crate::git::{git, git_bytes, git_line};
-use crate::init::{core_is_ours, existing, has_place, has_pull_request_format, ignore_lines, is_tool, new_file, write_new, NewFile, NotWritten};
-use crate::init::{PULL_REQUEST_FORMAT, SCRIPT, SCRIPT_TEXT};
+use crate::init::{core_is_ours, existing, has_place, has_own_format, ignore_lines, is_tool, new_file, write_new, NewFile, NotWritten};
+use crate::init::{SCRIPT, SCRIPT_TEXT};
 use crate::start::{check, KindPlan};
 use crate::template::{self, is_of_the_owner, Ci, Parts};
 use serde::{Deserialize, Serialize};
@@ -210,7 +210,7 @@ pub fn update_to(repo: &Path, version: &str, files_of: impl Fn(&Parts, Ci) -> Ve
         .collect();
     let new_hashes = hashes(repo, &new.iter().collect::<Vec<_>>())?;
     let head = in_head(repo)?;
-    let (core_fits, has_format) = (core_is_ours(repo), has_pull_request_format(repo));
+    let core_fits = core_is_ours(repo);
     let marks = [format!("pdd {}", record.version), format!("pdd {version}")];
 
     // First decide about every file, and then write.
@@ -239,7 +239,7 @@ pub fn update_to(repo: &Path, version: &str, files_of: impl Fn(&Parts, Ci) -> Ve
             (Some(_), None) => Step::Leave("you removed it"),
             (None, there) => match (there, existing(repo, file)) {
                 (None, None) if path.starts_with("core/") && !core_fits => Step::Leave("the directory core/ holds something else"),
-                (None, None) if path == PULL_REQUEST_FORMAT && has_format => Step::Leave("you have your own format"),
+                (None, None) if has_own_format(repo, path) => Step::Leave("you have your own format"),
                 (None, None) => Step::Write,
                 _ if is_of_the_owner(path) => Step::Nothing,
                 _ if is_tool(path) => Step::CannotWrite,
@@ -357,7 +357,7 @@ pub fn update_to(repo: &Path, version: &str, files_of: impl Fn(&Parts, Ci) -> Ve
     if now != record {
         write_record(repo, &now)?;
     }
-    let lines = ignore_lines(repo, has.proofs);
+    let lines = ignore_lines(repo, has.proofs, has.visible);
     if !lines.is_empty() {
         done.warnings.push(format!("these lines are missing in .gitignore: {}", lines.join(" ")));
     }

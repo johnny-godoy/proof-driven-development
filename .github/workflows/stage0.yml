@@ -280,6 +280,12 @@ jobs:
       - name: Build pdd
         run: cargo build --locked -p pdd-driver
 
+      # The jobs for GitLab make evidence, and they run here without GitLab.
+      - name: Install what makes the pictures
+        run: |
+          echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg rsync
+
       - name: New projects are complete, verify, and keep the user's changes in an update
         run: python3 stage0/try_template.py
 
