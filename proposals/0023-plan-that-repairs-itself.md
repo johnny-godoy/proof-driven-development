@@ -2,12 +2,12 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-28), as orchestrator |
 | Method | `docs/method/` at `3b2667cac305cf2dc1ac3c3b2d0af5a861fcb7f9`, "Repairing the plan" and "Checking the orchestrator" in `parallel-work.md`, "Where a block goes" in `running-on-claude-code.md`, and "The review loop" in `talking-to-people.md` |
 | Requires | Proposals 0011, 0012 and 0014 (accepted) |
-| Questionnaire | `questionnaires/0016-plan-that-repairs-itself.toml` |
+| Questionnaire | `questionnaires/0016-plan-that-repairs-itself.toml`, answered in `decisions/0015-plan-that-repairs-itself.md` |
 | Touches the trust root | Yes: `.pdd/schemas/`, `.pdd/gates/`, `.pdd/controls/` and a new file `.pdd/repairs.toml`. Not stage 0, not the workflows, not the method |
 
 ## Abstract
@@ -138,3 +138,4 @@ Each one comes with a video, and with its part for the users of pdd: `pdd init` 
 ## Change History
 
 - 2026-12-28: Draft, as the second part of the table in proposal 0012.
+- 2026-12-28: Accepted by the owner in chat ("I agree with all recommended answers"), with the changes to the protected files.
