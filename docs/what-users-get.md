@@ -30,5 +30,4 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | A check that a page works for everyone | `scripts/page_check/` | Nothing for the pages of pdd, which are checked here. A project with pages of its own could use the check |
 | Tests on the user's own computer, handed to Claude | `VERIFICATION.md` | A way to write such a file for checks that only a person can do |
 
-The way to a user is the project template of [proposal 0012](../proposals/0012-install-pdd-in-another-project.md), which nobody has built yet. It
-needs a proposal of its own.
+The way to a user is the project template of [proposal 0021](../proposals/0021-project-template.md).
