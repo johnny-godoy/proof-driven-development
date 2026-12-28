@@ -23,6 +23,12 @@
       "minItems": 1,
       "uniqueItems": true,
       "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+    },
+    "harmless": {
+      "description": "Files whose change cannot change what this gate says, so `pdd ci` leaves the gate out. A name that ends in / is a directory, and any other name is one file. There is no wildcard. A file on no list runs the gate.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[^/*\\\\]+(/[^/*\\\\]+)*/?$" }
     }
   }
 }
