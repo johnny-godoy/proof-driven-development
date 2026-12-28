@@ -31,6 +31,7 @@ pub struct Project {
     pub plugin: PluginSource,
     #[serde(default)]
     pub protected: Protected,
+    pub commits: Option<Commits>,
     #[serde(default, rename = "loop")]
     pub unit_loop: UnitLoop,
 }
@@ -40,6 +41,13 @@ pub struct Project {
 pub struct Protected {
     /// A name that ends in `/` is a directory.
     pub paths: Vec<String>,
+}
+
+/// The table `[commits]` (proposal 0021, section 8).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Commits {
+    /// The most lines that a commit adds and removes together, unless its message gives a reason. The schema refuses 0.
+    pub most_lines: u32,
 }
 
 /// Whether a list of paths, as in `[protected]` or in `harmless` of a gate file, names this file.

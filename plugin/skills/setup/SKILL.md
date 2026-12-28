@@ -75,6 +75,9 @@ The user can still add a part, such as proofs. For that, run `pdd init` again wi
 10. **Fit it to the project.** Propose each of these that applies, and write it when the user agrees:
    - With CI, copy `programs.sha256` from the directory of this skill to `.pdd/programs.sha256`. CI then installs the ready program and
      checks its hash. Without the file, CI builds pdd each time, which takes minutes.
+   - `.pdd/rules.md` holds the rules that CI checks. Add the line `@.pdd/rules.md` to their `CLAUDE.md`, so that Claude also follows them
+     when it works without pdd. A commit may change 400 lines without a reason. When their commits are often larger, propose
+     another number for `most_lines` in `pdd.toml`, or to take the table `[commits]` out.
    - `.pdd/ci_setup.sh` is theirs. It holds what the tests need on a new computer, such as the installation of packages. Take it
      from the CI that the project has. A gate runs the test command in a clone of its own, so what that command installs
      itself does not go here.

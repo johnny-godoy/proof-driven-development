@@ -210,3 +210,5 @@ Read on 2026-12-27, from the repository of Copier: its
 - 2026-12-28: The check of approved statements that part 3 left open is built: the gate `approved`. It compares with the base, so a
   project needs no list of numbers for its mutants.
 - 2026-12-28: The page check of section 7 is built. It also knows pages that are not made like ours.
+- 2026-12-28: Section 8 is built: `.pdd/rules.md`, and `pdd ci` checks the size of a commit. "One purpose for each commit" and "no
+  skipped hook" stay out, because no program can see them afterwards. With this, every part of the proposal is built.
