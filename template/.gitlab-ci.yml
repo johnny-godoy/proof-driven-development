@@ -1,0 +1,3 @@
+# The gates of pdd on each merge request. The file belongs to pdd, so write your own jobs here and not there.
+include:
+  - local: .gitlab/pdd.yml

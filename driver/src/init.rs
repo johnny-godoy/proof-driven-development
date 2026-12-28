@@ -13,7 +13,7 @@ use crate::gates::{checkout, clone_at, control_dir, run_gate, BASE};
 use crate::git::{git, git_bytes, git_line};
 use crate::receipts::{hex, sha256};
 use crate::start::{check, KindPlan};
-use crate::template::{self, ci_of, is_a_beginning, valid_visible, Ci, Parts};
+use crate::template::{self, ci_of, is_a_beginning, valid_visible, Ci, Parts, GITLAB_CI};
 use crate::update::{hashes, record_of, write_record, Has, Record, RECORD};
 use crate::worker::stop_marked;
 use jiff::tz::TimeZone;
@@ -27,10 +27,10 @@ use std::time::{Duration, Instant};
 
 const GATE: &str = "tests";
 const CONTROL: &str = "broken-file";
-pub(crate) const PULL_REQUEST_FORMAT: &str = ".github/pull_request_template.md";
 pub(crate) const SCRIPT: &str = ".pdd/run_tests.sh";
 pub(crate) const SCRIPT_TEXT: &str = include_str!("run_tests.sh");
 /// What the driver writes in a project and nobody commits.
+const PAGE_TOOLS: &str = ".pdd/tools/page_check/node_modules/";
 const IGNORED: [&str; 4] = [".pdd/work/", "plan/*", "!plan/operations/", "!plan/units/"];
 
 /// What the owner says about the project.
@@ -355,22 +355,37 @@ fn gate_with_this_name(repo: &Path) -> Option<String> {
 }
 
 /// The lines of `.gitignore` that are missing, and the whole file when there is none.
-pub(crate) fn ignore_lines(repo: &Path, proofs: bool) -> Vec<&'static str> {
+pub(crate) fn ignore_lines(repo: &Path, proofs: bool, visible: bool) -> Vec<&'static str> {
     let now = fs::read_to_string(repo.join(".gitignore")).unwrap_or_default();
     let has = |l: &str| now.lines().any(|have| have.trim_end() == l);
     let mut lines: Vec<_> = IGNORED.into_iter().filter(|l| !has(l)).collect();
     if proofs && !["target", "target/", "/target", "/target/"].into_iter().any(has) {
         lines.push("target/");
     }
+    // What makes the pictures leaves this, when somebody runs it on their own computer.
+    if visible && !["node_modules", "node_modules/", PAGE_TOOLS].into_iter().any(has) {
+        lines.push(PAGE_TOOLS);
+    }
     lines
 }
 
-/// Whether the project has a format for its pull requests, in one of the places and spellings that GitHub knows.
-pub(crate) fn has_pull_request_format(repo: &Path) -> bool {
-    ["", ".github", "docs"].iter().filter_map(|d| fs::read_dir(repo.join(d)).ok()).flatten().flatten().any(|e| {
-        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-        name.starts_with("pull_request_template")
+/// Whether the project has a format of its own in place of the file at `path`: GitHub and GitLab read their file in any
+/// spelling, and GitHub also in other places.
+pub(crate) fn has_own_format(repo: &Path, path: &str) -> bool {
+    let (dirs, starts): (&[&str], _) = match path {
+        ".github/pull_request_template.md" => (&["", ".github", "docs"], "pull_request_template"),
+        ".gitlab/merge_request_templates/Default.md" => (&[".gitlab/merge_request_templates"], "default.md"),
+        _ => return false,
+    };
+    dirs.iter().filter_map(|d| fs::read_dir(repo.join(d)).ok()).flatten().flatten().any(|e| {
+        e.file_name().to_string_lossy().to_ascii_lowercase().starts_with(starts)
     })
+}
+
+/// Whether the CI file of the project includes the one of pdd already.
+fn includes_pdd(repo: &Path) -> bool {
+    let text = fs::read_to_string(repo.join(GITLAB_CI)).unwrap_or_default();
+    text.lines().any(|l| !l.trim_start().starts_with('#') && l.contains(".gitlab/pdd.yml"))
 }
 
 /// Whether the directory core/ is free, or holds the crate that pdd put there.
@@ -437,7 +452,7 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
     let (mut written, mut already_there, mut not_written) = (Vec::new(), Vec::new(), Vec::new());
     let has_gate = !gate.iter().any(|f| existing(repo, f) == Some(false));
     let mut files = vec![(true, new_file("pdd.toml", project_file(&wanted.test, &zone, &wanted.parts)))];
-    let lines = ignore_lines(repo, wanted.parts.proofs);
+    let lines = ignore_lines(repo, wanted.parts.proofs, !wanted.parts.visible.is_empty());
     if !lines.is_empty() {
         files.push((true, new_file(".gitignore", format!("# Files of pdd that nobody commits\n{}\n", lines.join("\n")))));
     }
@@ -455,11 +470,14 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
 
     let mut held_back = Vec::new();
     let tools_fit = !others.iter().any(|f| is_tool(&f.path) && existing(repo, f) == Some(false));
-    let (core_fits, has_format) = (core_is_ours(repo), has_pull_request_format(repo));
+    let core_fits = core_is_ours(repo);
+    // Before the first file is written, because pdd writes a format too.
+    let own_formats: Vec<String> = others.iter().map(|f| f.path.clone()).filter(|p| has_own_format(repo, p)).collect();
     for file in others {
         let fits = if file.path.starts_with("core/") { core_fits } else { tools_fit || !file.path.starts_with(".pdd/") || is_a_beginning(&file.path) };
         let there = match existing(repo, &file) {
-            None if has_format && file.path == PULL_REQUEST_FORMAT => Some(false),
+            None if own_formats.contains(&file.path) => Some(false),
+            Some(false) if file.path == GITLAB_CI && includes_pdd(repo) => Some(true),
             there => there,
         };
         match there {

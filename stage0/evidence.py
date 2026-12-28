@@ -2,6 +2,7 @@
 
     python3 stage0/evidence.py make --base REV OUT     run each script that a commit names, and collect what it makes in OUT
     python3 stage0/evidence.py post OUT                put OUT into one comment on the pull request
+    python3 stage0/evidence.py page OUT PAGE.html      put OUT into one page, for a system that links to a file, such as GitLab
 
 `make` runs the code of the change, so CI gives it no right to write. `post` has that right and runs nothing of the change. CI takes
 it from the base branch, and it reads OUT as data.
@@ -18,6 +19,7 @@ The comment starts with what the newest commit names. The rest, and each text, i
 
 import argparse
 import base64
+import html
 import json
 import os
 import re
@@ -82,7 +84,10 @@ def video_of_text(repo, title, text, target):
 
 
 def title_of(name):
-    return re.sub(r"\bCi\b|\bci\b", "CI", Path(name).stem.replace("-", " ").capitalize())
+    title = Path(name).stem.replace("-", " ").capitalize()
+    for word in ("CI", "GitLab", "GitHub"):
+        title = re.sub(rf"\b{word}\b", word, title, flags=re.I)
+    return title
 
 
 def moving_picture(video, target):
@@ -118,7 +123,8 @@ def run_script(repo, name, out):
             files.append(target.with_suffix(".jpg").name)
         elif path.suffix == ".txt":
             words.append(path.read_text())
-    if ran.stdout.strip() and not files:
+    captions = any(line.startswith("# ") for line in ran.stdout.splitlines())
+    if ran.stdout.strip() and (not files or captions and not any(f.endswith(".mp4") for f in files)):
         video = out / f"{short}.mp4"
         if video_of_text(repo, title_of(name), ran.stdout, video):
             moving_picture(video, video.with_suffix(".gif"))
@@ -251,6 +257,43 @@ def post(out, env):
         api("POST", f"{repo}/issues/{number}/comments", {"body": text})
 
 
+# ---- page: one file with everything in it ----
+
+STYLE = """body{font:17px/1.5 system-ui,sans-serif;max-width:1000px;margin:0 auto;padding:16px;color:#10223a;background:#fff}
+video,img{max-width:100%;height:auto;border:1px solid #66798c}pre{overflow:auto;background:#f2f5f8;padding:12px}
+:focus-visible,video:focus,video:focus-within{outline:3px solid #0b5cad;outline-offset:3px}summary{cursor:pointer;padding:8px 0;font-weight:600}.failed{border:3px solid #a84300;padding:8px 12px}"""
+
+
+def as_page(found, out):
+    """The evidence as one page that needs no other file. A video plays in it."""
+    def data(file, kind):
+        return f"data:{kind};base64,{base64.b64encode((out / file).read_bytes()).decode()}"
+
+    def folded_text(title, text):
+        return f"<details><summary>{title}</summary><pre tabindex=0>{html.escape(text.strip())}</pre></details>"
+
+    parts = []
+    for entry in found:
+        title = html.escape(title_of(entry["script"]))
+        parts.append(f"<section><h2>{title}</h2>")
+        if not entry["passed"]:
+            parts.append('<p class="failed">This script failed, so what you see here may be incomplete.</p>')
+        parts.append(f"<p>{html.escape(entry['about'])}</p>")
+        for file in entry["files"]:
+            if file.endswith(".mp4"):
+                parts.append(f'<video controls preload="metadata" aria-label="{title}. The text below says the same." src="{data(file, "video/mp4")}"></video>')
+            elif str(Path(file).with_suffix(".mp4")) not in entry["files"]:
+                kind = {".jpg": "jpeg"}.get(Path(file).suffix, Path(file).suffix[1:])
+                parts.append(f'<img alt="What {html.escape(entry["script"])} made. The text above says what it shows." src="{data(file, f"image/{kind}")}">')
+        if entry["words"].strip():
+            parts.append(folded_text("The video as text", entry["words"]))
+        if entry["printed"].strip():
+            parts.append(folded_text("What the script printed", entry["printed"]))
+        parts.append("</section>")
+    head = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Evidence</title>'
+    return f"{head}<style>{STYLE}</style></head><body><main><h1>Evidence</h1>{''.join(parts)}</main></body></html>\n"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     step = ap.add_subparsers(dest="step", required=True)
@@ -258,7 +301,13 @@ def main():
     making.add_argument("--base", required=True)
     making.add_argument("out", type=Path)
     step.add_parser("post").add_argument("out", type=Path)
+    page = step.add_parser("page")
+    page.add_argument("out", type=Path)
+    page.add_argument("page", type=Path)
     args = ap.parse_args()
+    if args.step == "page":
+        args.page.write_text(as_page(checked(args.out), args.out))
+        return 0
     if args.step == "post":
         post(args.out, os.environ)
         return 0

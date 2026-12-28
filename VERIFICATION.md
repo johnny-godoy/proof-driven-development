@@ -21,6 +21,7 @@ https://github.com/johnny-godoy/proof-driven-development to a new folder, read i
 | 5 | Two tasks at once | You | Two real sessions work at the same time | Waits for 2 |
 | 6 | The skills in Claude Code | The owner, with you | Claude follows the instructions of a skill well | Waits |
 | 7 | A screen reader | The owner | A page can be used without seeing it | Waits |
+| 8 | A merge request on GitLab | The owner, with you | GitLab runs the jobs of pdd, and shows the evidence | Waits |
 
 The cloud session keeps the column "State" up to date.
 
@@ -48,7 +49,7 @@ The cloud session keeps the column "State" up to date.
 
 1. Read `../pdd-results/PROGRESS.md`, when it is there: an earlier session of you may have done a part. Go on where it stopped.
 2. Tell the owner in a few lines which checks wait and how long they take, and ask which ones they want today. Keep the order of the
-   table. Checks 6 and 7 can come at any time.
+   table. Checks 6, 7 and 8 can come at any time.
 3. Do one check. Write to `../pdd-results/PROGRESS.md` when it starts and when it ends: the time, the command, the end. A run takes
    hours, and your context can be shortened in between, so this file is your memory.
 4. After each check that ran pdd, collect its records as `<results>` says. Then tell the owner how it ended, and ask whether to go on.
@@ -218,6 +219,32 @@ The page is `questionnaires/0015-who-holds-files.html`. Git ignores it. Do not m
 
 The owner closes their eyes or turns the screen away, and tries to hear the first question, choose the second answer, and find the
 button that copies the answers. **Passed:** all three work. Write down where they got lost.
+
+</check>
+
+<check number="8" who="the owner, with you">
+
+### 8. A merge request on GitLab
+
+The jobs for GitLab ran only in a stand-in for it. This needs an account on GitLab and an empty private project there. Ask the owner
+before each push. `CLONE` is the path of the clone.
+
+1. In a new directory, make a small Python project with one test and a page `templates/home.html`, and commit it. Its remote
+   `origin` is the project on GitLab.
+2. Write a test that always fails to a file outside the project. Then run this, with `CONTROL` as its path:
+
+   ```bash
+   CLONE/target/debug/pdd init --test "python3 -m unittest discover tests" --broken CONTROL --as tests/test_pdd_control.py --says "test_pdd_control" --visible templates/
+   ```
+
+3. pdd has no release yet, so change `--tag v0.1.0` in `.gitlab/pdd.yml` to `--branch main`. Commit everything and push `main`.
+4. On a new branch, change the page. Add `evidence/title.sh`, which prints the new title, and end the commit message with the line
+   `Shown-By: evidence/title.sh`. Push it and open a merge request.
+5. On another branch, break the function that the test checks. Push it and open a merge request.
+
+**Passed:** the first merge request is green, and it has two links: the table of the gates, and the evidence, which opens in the
+browser with a video that plays. The second one is red. Write down how long each job took, and the end of the log of each job that
+failed for another reason.
 
 </check>
 

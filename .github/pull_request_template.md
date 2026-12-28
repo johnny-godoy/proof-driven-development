@@ -5,11 +5,11 @@
 | **You decide** | <!-- "Only the merge", or the one choice to check, with what you recommend --> |
 | **Approved by** | <!-- "Proposal 0014, section 6", "Your request in chat", or "Nothing yet: merging this approves it" --> |
 | **Protected files** | <!-- "None", or the changed files that decide what counts as checked --> |
-| **See it** | <!-- What to look at, for example "The comment Evidence below, made by CI", or "Nothing to see: REASON" --> |
+| **See it** | <!-- What to look at, for example "The evidence below, made by CI", or "Nothing to see: REASON" --> |
 
 ## What changes
 
-<!-- At most seven points. Start each with the behavior in bold, then an example. No list of files: GitHub shows them. -->
+<!-- At most seven points. Start each with the behavior in bold, then an example. No list of files, because the page has one. -->
 
 ## How strong this is
 

@@ -427,7 +427,7 @@ fn a_project_gets_the_files_of_the_parts_that_it_wants() {
     let trusted: toml::Table = text("trusted.toml").parse().unwrap();
     assert_eq!(trusted["shown"]["paths"].as_array().unwrap()[1].as_str(), Some("a \"file\".html"));
     assert!(trusted["allow"].as_array().unwrap().is_empty());
-    assert!(text(".gitignore").ends_with("target/\n"));
+    assert!(text(".gitignore").ends_with("target/\n.pdd/tools/page_check/node_modules/\n"));
     let tools = &load(&dir).unwrap().project.worker.command;
     assert!(tools.iter().any(|t| t.contains("unit_gate.py") && t.contains("bash evidence/")), "{tools:?}");
 
@@ -450,13 +450,15 @@ fn a_project_gets_the_files_of_the_parts_that_it_wants() {
 fn pdd_takes_the_ci_that_belongs_to_the_address_of_the_repository() {
     let mut w = wanted();
     w.parts.ci = None;
-    for (n, url, github) in [(0, "git@github.com:a/b.git", true), (1, "https://git.example.org/github/b", false)] {
+    for (n, url, github) in [(0, "git@github.com:a/b.git", true), (1, "https://git.example.org/github/b", false), (2, "git@gitlab.com:a/b.git", false)] {
         let dir = project(&format!("address-{n}"));
         git(&dir, &["remote", "add", "a", "https://github.com/a/fork"]);
         git(&dir, &["remote", "add", "origin", url]);
         let done = prepare(&dir, &w).unwrap();
         assert_eq!(done.written.iter().any(|f| f == ".github/workflows/pdd.yml"), github, "{done:?}");
-        assert_eq!(done.warnings.iter().any(|w| w.contains("pdd ci --base")), !github, "{done:?}");
+        let gitlab = n == 2;
+        assert_eq!(done.written.iter().any(|f| f == ".gitlab/pdd.yml"), gitlab, "{done:?}");
+        assert_eq!(done.warnings.iter().any(|w| w.contains("pdd ci --base")), !github && !gitlab, "{done:?}");
     }
 }
 
@@ -499,6 +501,26 @@ fn files_of_the_owner_stay_beside_the_ones_of_pdd() {
     let done = prepare(&dir, &everything()).unwrap();
     assert!(!done.report().1 && !dir.join("core/Cargo.toml").exists(), "{done:?}");
     assert!(done.warnings.iter().any(|w| w.contains("core/ holds something else")));
+}
+
+#[test]
+fn the_ci_file_and_the_format_of_a_project_on_gitlab_stay() {
+    let dir = project("gitlab");
+    write(&dir, ".gitlab-ci.yml", "test:\n  script: make\n# not this: .gitlab/pdd.yml\n");
+    write(&dir, ".gitlab/merge_request_templates/default.md", "mine\n");
+    commit(&dir);
+    let mut w = wanted();
+    w.parts.ci = Some(Ci::GitLab);
+    let done = prepare(&dir, &w).unwrap();
+    let mut left: Vec<_> = done.not_written.iter().map(|n| n.file.as_str()).collect();
+    left.sort();
+    assert_eq!(left, [".gitlab-ci.yml", ".gitlab/merge_request_templates/Default.md"], "{done:?}");
+    assert!(done.report().1 && dir.join(".gitlab/pdd.yml").exists());
+    assert!(!dir.join(".github").exists());
+    // With the line of pdd in it, the file needs nothing more.
+    write(&dir, ".gitlab-ci.yml", "include: .gitlab/pdd.yml\ntest:\n  script: make\n");
+    let again = prepare(&dir, &w).unwrap();
+    assert!(again.not_written.iter().all(|n| n.file != ".gitlab-ci.yml"), "{again:?}");
 }
 
 #[test]

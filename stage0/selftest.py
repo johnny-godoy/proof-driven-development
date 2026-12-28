@@ -247,6 +247,9 @@ def check_evidence():
         both = [found[0], found[0] | {"script": "evidence/older.sh", "about": "It shows. It fails when it breaks. Needs git."}]
         text = evidence.comment(both, "0" * 40, "https://raw", "https://blob", "https://run")
         yield "evidence/an-older-one-is-folded", "### Good" in text and "### Older" not in text and "<summary><b>Older</b></summary>\n\nIt shows.\n" in text
+        page = evidence.as_page(found, out)
+        yield "evidence/the-page-has-the-pictures-and-the-failure", page.count("src=\"data:image/") == 2 and page.count("This script failed") == 1
+        yield "evidence/words-of-the-change-are-no-html", "<b>here" not in page and "&lt;b&gt;here" in page
         long = [entry | {"printed": "x" * 6000, "words": "y" * 6000} for entry in both[:1] + both[1:] * 9]
         text = evidence.comment(long, "0" * 40, "https://raw", "https://blob", "https://run")
         yield "evidence/a-long-comment-keeps-the-pictures", len(text) < 65536 and text.count("](https://raw/good.jpg)") == 10 and "xxx" in text

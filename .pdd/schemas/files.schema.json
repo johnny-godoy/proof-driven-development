@@ -14,7 +14,7 @@
       "additionalProperties": false,
       "required": ["ci", "proofs", "visible"],
       "properties": {
-        "ci": { "enum": ["github", "none"] },
+        "ci": { "enum": ["github", "gitlab", "none"] },
         "proofs": { "type": "boolean" },
         "visible": { "type": "boolean" }
       }

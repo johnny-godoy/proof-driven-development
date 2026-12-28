@@ -16,7 +16,8 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | Several tasks at once, each in its own worktree | `pdd run` |
 | A card for each statement, with its level and a wrong version that it rejects | `pdd questions` |
 | A reviewer that uses the code review of Claude Code and a security pass | The agent `reviewer` |
-| One format for each pull request | `pdd init`, for a project on GitHub |
+| One format for each pull request | `pdd init`, for a project on GitHub or GitLab |
+| The same checks and evidence on GitLab, with links in the merge request | `pdd init --ci gitlab` |
 | The gates that check each step of a unit, with their examples of bad work | `pdd init --proofs` |
 | The table of claims, with the strength of the evidence for each one, and a gate that refuses a wrong table | `pdd claims`, after `pdd init --proofs` |
 | CI that runs only what a change can affect, with one table that says why | `pdd ci`, and the workflow that `pdd init` writes |

@@ -51,8 +51,8 @@ The user asked for: $ARGUMENTS (one task id, one unit id, or nothing for the who
 </ends>
 
 <pull_request>
-When a task or a unit is `done`, or a unit has statements to read, and the repository has a remote on GitHub, offer to open
-the pull request. Do nothing on GitHub before the user says yes, because other people can see it.
+When a task or a unit is `done`, or a unit has statements to read, and the repository has a remote on GitHub or GitLab, offer to
+open the pull request, which GitLab calls a merge request. Do nothing there before the user says yes, because other people can see it.
 
 1. Run `pdd pull-request <task or unit id>`. It prints the `title`, the `branch`, and the path of the `text`. It takes long
    when the change has claims, because it looks at their evidence again.
@@ -65,14 +65,21 @@ the pull request. Do nothing on GitHub before the user says yes, because other p
    gh pr create --base <their branch> --head <branch> --title "<title>" --body-file <text>
    ```
 
+   On GitLab, it is:
+
+   ```bash
+   glab mr create --target-branch <their branch> --source-branch <branch> --title "<title>" --description "$(cat <text>)"
+   ```
+
+   When that program is missing, the push prints a link that opens the merge request, and the user pastes the text there.
    It is ready for review and no draft, because the work is finished. Give them the link.
 
-The base branch on GitHub must have the commit that the work started from. When `git status` says that their branch is ahead
+The base branch there must have the commit that the work started from. When `git status` says that their branch is ahead
 of the remote one, tell them first: the pull request would show those commits too.
 </pull_request>
 
 A merge must keep the commit in the history of the branch that is checked out here. After a squash or a rebase, pdd does
-not see the merge, and the next tasks wait for ever. After a merge on GitHub, the user pulls before the next run.
+not see the merge, and the next tasks wait for ever. After a merge there, the user pulls before the next run.
 
 For the whole plan, `end` is `plan`, and `operations` has one entry for each task. `wait_for_each_other` lists tasks
 that wait for each other in a circle, which only a change of the task files solves. When the answer has `start` with the

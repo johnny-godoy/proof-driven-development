@@ -9,6 +9,7 @@ Without PDD, it builds the program. It also builds a later version from the last
 - a project with proofs verifies with the Verus that its own files install. VERUS can name an installed one, to save time;
 - the gates are the ones of this repository. In a project without a unit they refuse each example of bad work, and they
   accept a good unit;
+- the jobs for GitLab run in gitlab-ci-local, which also knows the schema of GitLab. This needs npm, rsync, ffmpeg and CHROME;
 - `pdd update` of a later version brings the new texts, keeps the changes of the user, and never touches the user's own files.
 
 Exit code 0 is pass and 1 is fail.
@@ -47,6 +48,7 @@ FILES = {
                *(f".pdd/gates/unit-{step}.toml" for step in STEPS), ".pdd/gates/claims.toml", *below(".pdd/controls", "unit-*/**/*"),
                *below(".pdd/controls", "claims/**/*"), ".pdd/schemas/claims.schema.json",
                *(f".pdd/tools/{name}" for name in TOOLS), *below("scripts/example_unit", "**/*", ".pdd/tools/example_unit")],
+    "gitlab": [".pdd/ci_setup.sh", ".gitlab-ci.yml", ".gitlab/pdd.yml", ".gitlab/merge_request_templates/Default.md"],
     "github": [".pdd/ci_setup.sh", ".github/pull_request_template.md", ".github/workflows/pdd.yml"],
     "visible": ["trusted.toml", "evidence/.gitignore", ".pdd/gates/shown.toml", *below("stage0/controls/shown", "**/*", ".pdd/controls/shown"),
                 *(f".pdd/tools/{name}" for name in ("lib.py", "pins.toml", "gate_shown.py", "evidence.py", "page_check/package.json",
@@ -54,7 +56,7 @@ FILES = {
                                                     "page_check/video.mjs"))],
     "github and visible": [".github/workflows/evidence.yml"],
 }
-QUESTIONS = ("proofs", "github", "visible")
+SYSTEMS = ("github", "gitlab", "none")
 NEW = "<!-- of the new version -->\n"
 VISIBLE = "src/pages/ public/"
 
@@ -84,7 +86,7 @@ def set_up(pdd, place, answers):
     """A new project with a small test, after `pdd init` with these parts."""
     project = new_project(place, {"test.sh": "[ ! -e broken ] || { echo the file broken is here; exit 1; }\n"})
     (project.parent / "broken").write_text("x\n")
-    parts = ["--ci", "github" if answers["github"] else "none", *(["--proofs"] if answers["proofs"] else []),
+    parts = ["--ci", next(ci for ci in SYSTEMS if answers[ci]), *(["--proofs"] if answers["proofs"] else []),
              *(part for path in VISIBLE.split() if answers["visible"] for part in ("--visible", path))]
     said = run(pdd, "init", "--test", "sh {base}/test.sh", "--broken", project.parent / "broken", "--as", "broken",
                "--says", "the file broken is here", "--time-zone", "UTC", *parts, at=project)
@@ -251,15 +253,15 @@ def main():
         pdd = program()
         builder = ThreadPoolExecutor(1)
         newer = builder.submit(newer_program, tmp)
-        for values in product((True, False), repeat=len(QUESTIONS)):
-            answers = dict(zip(QUESTIONS, values))
-            what = ", ".join(f"{q}: {'yes' if yes else 'no'}" for q, yes in answers.items())
-            project = set_up(pdd, tmp / f"project-{'-'.join(q for q in QUESTIONS if answers[q]) or 'nothing'}", answers)
+        for proofs, ci, visible in product((True, False), SYSTEMS, (True, False)):
+            answers = {"proofs": proofs, "visible": visible, **{system: system == ci for system in SYSTEMS}}
+            project = set_up(pdd, tmp / f"project-{proofs}-{ci}-{visible}", answers)
+            what = f"proofs: {'yes' if proofs else 'no'}, CI: {ci}, visible: {'yes' if visible else 'no'}"
             say(f"a project with {what}", check_files(project, answers))
-            if answers["visible"] and not answers["proofs"]:
+            if visible and not proofs and ci != "gitlab":  # The same files as on GitHub, and the jobs below run them.
                 say("its gate refuses each example of bad work", check_gates(project))
                 say("the evidence of a visible change", check_shown(project))
-            if all(answers.values()):
+            if proofs and visible and ci == "github":
                 updated = shutil.copytree(project, tmp / "updated")
                 say("its core verifies", verify(project, tmp))
                 say("the gates refuse each example of bad work", check_gates(project))
@@ -269,6 +271,9 @@ def main():
         (project / "pdd.toml").unlink()
         say("a wrong list of files is found", [] if len(check_files(project, answers)) == 2 else ["it is not"])
         say("an update keeps the changes of the user", check_update(newer.result(), updated))
+        # The script stops when the bad change passes.
+        run("bash", "evidence/merge-request-on-gitlab.sh", at=HERE)
+        say("the jobs for GitLab accept a good change and refuse a bad one", [])
     return 1 if failed else 0
 
 

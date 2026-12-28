@@ -40,8 +40,8 @@ The user can still add a part, such as proofs. For that, run `pdd init` again wi
    small new test that always fails, with a name that says so, such as `pdd_control`. Write it outside the project, in a
    temporary directory, because in the project it would break the real tests.
 6. **The other parts.** Read the project, propose an answer to each of these with your reason, and ask once for all:
-   - **CI.** pdd reads the address of the repository, and writes the files for GitHub. `--ci github` or `--ci none` says it
-     directly. On another system, the CI of the project calls `pdd ci --base REV`.
+   - **CI.** pdd reads the address of the repository, and writes the files for GitHub or GitLab. `--ci github`,
+     `--ci gitlab` or `--ci none` says it directly, for example when GitLab runs under another name. On another system, the CI of the project calls `pdd ci --base REV`.
    - **What a person can see.** `--visible templates/` for each directory or file where a change can be visible. A change there
      must then come with a script that shows it, and the pull request shows what the script makes.
    - **Proofs.** `--proofs` adds a Rust crate in `core/` that Verus verifies, the gates for each step of a unit, and the claims of
@@ -79,6 +79,9 @@ The user can still add a part, such as proofs. For that, run `pdd init` again wi
      ```
    - With proofs, `bash .pdd/tools/install_verus.sh` installs the right verifier and prints its path, and the variable `VERUS`
      must hold that path when pdd runs. It downloads a program, so ask first.
+   - On GitLab, `.gitlab-ci.yml` must include `.gitlab/pdd.yml`. When the file was there before, propose the lines from `not_written`.
+     When its list `stages` has no `test`, name one of its stages in `.gitlab/pdd.yml`. Tell the user to protect the main branch and
+     to turn on "Pipelines must succeed", because without that a red merge request can still be merged.
    - On GitHub, tell the user to protect the main branch and to require the check `gates`, because without that a red pull request
      can still be merged. The first pull request, which brings the gates, checks nothing, and the table says so.
 

@@ -161,3 +161,5 @@ The template of proposal 0021 stays the source of the files, so none of its work
 - 2026-12-28: Part 1 is built: `pdd init` writes the files, with CI for GitHub and `.pdd/ci_setup.sh`.
 - 2026-12-28: Part 2 is built: `pdd update`, and Copier is gone. One detail is new. After a join, no commit holds the text of pdd
   alone, so pdd keeps it in `.pdd/originals/` for the next update. The texts of the method come in a change of their own.
+- 2026-12-28: Part 3 is built: the files for GitLab. The evidence is one page with the videos in it. The jobs also ran in
+  gitlab-ci-local, a program that reads the files of GitLab, which is more than the schema alone. No real GitLab ran them yet.
