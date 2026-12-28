@@ -116,7 +116,7 @@ pub fn waiting(repo: &Path, config: &Config) -> Result<Waiting, String> {
         if let Some(commit) = read.filter(|_| !state.said_yes) {
             let cards = cards(repo, unit, state, commit)?;
             let mut group = of_approval(unit, state, cards, is_statements_merged, stopped_by(id));
-            group.questions[0]["protected"] = changed_since_the_last_approval(repo, &config.gates, &plan.commit)?;
+            group.questions[0]["protected"] = changed_since_the_last_approval(repo, config, &plan.commit)?;
             groups.push(group);
         } else if matches!(next_work(&state.at.core()?).work, Work::AskAfterLastRound) {
             groups.push(of_last_round(unit, state, stopped_by(id)));

@@ -3,10 +3,10 @@
 //!
 //! This is I/O outside the verified core (SAMPLED ON CODE). A changed gate or control can let wrong work pass, and no other check
 //! sees that. So the page of an approval lists each one. The files are `pdd.toml`, `trusted.toml`, all of `.pdd/`, the workflows of
-//! GitHub, each script that a gate command names, and a statement that was there before. A script that such a script starts is not
-//! found.
+//! GitHub, each script that a gate command names, a statement that was there before, and the paths of `[protected]` in `pdd.toml`. A
+//! script that such a script starts is not found.
 
-use crate::config::GateFile;
+use crate::config::{lists, Config, GateFile};
 use crate::gates::BASE;
 use crate::git::{git_bytes, git_line};
 use crate::operation::log_path;
@@ -60,14 +60,24 @@ fn is_protected(repo: &Path, scripts: &[&str], path: &str, old: &str, new: &str)
         || scripts.contains(&path))
 }
 
+/// The paths that the project protects itself, in its `pdd.toml` at this commit. A file with an error in it lists none.
+fn own_paths(repo: &Path, commit: &str) -> Result<Vec<String>, String> {
+    let text = file_text(repo, commit, "pdd.toml")?.unwrap_or_default();
+    let file = text.parse::<toml::Table>().unwrap_or_default();
+    let paths = file.get("protected").and_then(|p| p.get("paths")).and_then(|p| p.as_array());
+    Ok(paths.into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect())
+}
+
 /// Each of these files that differs between two commits.
-pub(crate) fn changed_between(repo: &Path, gates: &[GateFile], old: &str, new: &str) -> Result<Vec<String>, String> {
+pub(crate) fn changed_between(repo: &Path, config: &Config, old: &str, new: &str) -> Result<Vec<String>, String> {
     // Without renames, the old place of a moved file counts too.
     let out = git_bytes(repo, &["diff", "--name-only", "--no-renames", "-z", old, new])?;
-    let scripts = scripts(gates);
+    let scripts = scripts(&config.gates);
+    // A change that takes a path off the list still shows what it did to that path.
+    let own = [own_paths(repo, old)?, own_paths(repo, new)?, config.project.protected.paths.clone()].concat();
     let mut files = Vec::new();
     for path in String::from_utf8_lossy(&out).split('\0').filter(|p| !p.is_empty()) {
-        if is_protected(repo, &scripts, path, old, new)? {
+        if lists(&own, path) || is_protected(repo, &scripts, path, old, new)? {
             files.push(path.to_string());
         }
     }
@@ -75,14 +85,14 @@ pub(crate) fn changed_between(repo: &Path, gates: &[GateFile], old: &str, new: &
 }
 
 /// What the page says about these files, up to the commit `head` of the base branch.
-pub(crate) fn changed_since_the_last_approval(repo: &Path, gates: &[GateFile], head: &str) -> Result<Value, String> {
+pub(crate) fn changed_since_the_last_approval(repo: &Path, config: &Config, head: &str) -> Result<Value, String> {
     let Some(old) = last_approval(repo)? else {
         let note = "This is the first approval that pdd knows, so there is nothing to compare with.";
         return Ok(json!({ "note": note, "files": [] }));
     };
     let day = git_line(repo, &["log", "-1", "--format=%cs", &old])?;
     let since = format!("since your last approval (commit {} of {day})", old.get(..10).unwrap_or(&old));
-    let files = changed_between(repo, gates, &old, head)?;
+    let files = changed_between(repo, config, &old, head)?;
     let note = match files.len() {
         0 => format!("Nothing changed {since}."),
         1 => format!("One file changed {since}. After the name comes its last change."),

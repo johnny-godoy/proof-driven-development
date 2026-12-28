@@ -22,6 +22,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | CI that runs only what a change can affect, with one table that says why | `pdd ci`, and the workflow in the project template |
 | A visible change says how it is shown, and the evidence is in the pull request | The gate `shown`, the field `shown_by` in the result of a session, and the workflow `evidence.yml`, with the project template |
 | A pull request for each finished work, in this format and ready for review | `pdd pull-request`, and `/pdd:run` offers to open it |
+| A list of the files that decide what counts as checked, shown at each approval and in each pull request, with the project's own ones | `pdd.toml`, `[protected]` |
 | Files that a project can update later, with the user's own changes kept | `copier update` |
 | The subscription of Claude Code instead of the API | `pdd.toml`, `[worker]` |
 

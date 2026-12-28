@@ -29,8 +29,22 @@ pub struct Project {
     pub pool: Pool,
     #[serde(default)]
     pub plugin: PluginSource,
+    #[serde(default)]
+    pub protected: Protected,
     #[serde(default, rename = "loop")]
     pub unit_loop: UnitLoop,
+}
+
+/// The table `[protected]`: the files that the project protects itself (proposal 0021, section 6).
+#[derive(Debug, Default, Clone, Deserialize)]
+pub struct Protected {
+    /// A name that ends in `/` is a directory.
+    pub paths: Vec<String>,
+}
+
+/// Whether a list of paths, as in `[protected]` or in `harmless` of a gate file, names this file.
+pub(crate) fn lists(paths: &[String], file: &str) -> bool {
+    paths.iter().any(|p| if p.ends_with('/') { file.starts_with(p.as_str()) } else { file == p })
 }
 
 /// The table `[loop]`: the loop of a unit (proposal 0014).

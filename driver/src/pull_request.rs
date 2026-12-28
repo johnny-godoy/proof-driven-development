@@ -222,7 +222,7 @@ fn see_it(repo: &Path, from: &str, commit: &str) -> Result<String, String> {
 
 fn write(repo: &Path, config: &Config, parts: &Parts) -> Result<String, String> {
     let files: Vec<String> =
-        changed_between(repo, &config.gates, parts.from, parts.commit)?.iter().map(|f| format!("`{f}`")).collect();
+        changed_between(repo, config, parts.from, parts.commit)?.iter().map(|f| format!("`{f}`")).collect();
     let protected = if files.is_empty() { "None".into() } else { format!("Read them with care: {}", files.join(", ")) };
     let list = |lines: &[String]| {
         // A line that ends in a colon introduces the points after it.
