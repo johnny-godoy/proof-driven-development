@@ -258,6 +258,12 @@ impl Index<'_> {
     }
 }
 
+/// A commit on top of `commit` with the same files, which only says something.
+pub(crate) fn same_files_with_message(repo: &Path, commit: &str, message: &str) -> Result<String, String> {
+    let who = ["-c", "user.name=pdd", "-c", "user.email=pdd@invalid"];
+    git_line(repo, &[&who[..], &["commit-tree", &format!("{commit}^{{tree}}"), "-p", commit, "-m", message]].concat())
+}
+
 /// Every file of `commit`: `<mode> <type> <hash>` and the path. A path that is not UTF-8 is an error, because the
 /// driver could not say whether a position may see it.
 fn files_of(repo: &Path, commit: &str) -> Result<Vec<(String, String)>, String> {

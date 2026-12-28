@@ -56,7 +56,7 @@ with gates that a session cannot change, and leaves each change for the user to 
 9. **The template.** It brings the files that make a project ready for proofs and for pull requests, and it can update them
    later. Say which files it adds, and ask whether the user wants it. pdd also works without it. It needs the program
    Copier 9.19.3 or newer, and `uvx copier` runs it without an installation. The user types this command themselves,
-   because it asks two questions:
+   because it asks three questions:
 
    ```bash
    uvx copier copy gh:johnny-godoy/proof-driven-development .
@@ -79,6 +79,10 @@ with gates that a session cannot change, and leaves each change for the user to 
    files leaves the gate out. Propose the directories that no unit reads. The first pull request, which brings the gates,
    checks nothing, and the table says so. Tell the user to protect the main branch on GitHub and to require the check
    `gates`, because without that a red pull request can still be merged.
+   The third question asks for the directories where a change can be visible to a person. Read the project and propose them
+   before the user types the command. A change there must then say how it is shown, and the workflow `evidence.yml` runs the
+   script that it names and puts the result into the pull request. Propose the steps that such a script needs in that
+   workflow, and a rule such as `Bash(bash evidence/:*)` in `pdd.toml`, so a session can try its script.
 10. **Say what comes next.** The user reads the new files and commits them. A session can run code with the user's
     rights, and `pdd.toml` lists the tools that it gets, so they should read that list. When the file has the comment
     "Add a rule for your test command", sessions cannot run the tests. Propose a rule such as `Bash(npm test:*)`, and add

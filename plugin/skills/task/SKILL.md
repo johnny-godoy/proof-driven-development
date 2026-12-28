@@ -42,6 +42,9 @@ One task is one file, `plan/operations/<id>.toml`. Every field is required, exce
 - **Apart from each other.** Two tasks run at the same time only when neither changes what the other one reads or
   changes. Use `after` when one needs the result of the other. Never write a circle. A task keeps its files until it is
   merged, so another one for the same file waits for the merge, also without `after`.
+- **Evidence for what a person sees.** `trusted.toml` can have a table `[shown]` with paths. When the task changes one of
+  them, add a new script to `outputs`, such as `evidence/empty-names.sh`, and say in `task` what it must show. The pull
+  request then shows what the script makes.
 - **No gate in `outputs`.** Leave out `.pdd/`, `pdd.toml`, `plan/` and the CI configuration, unless the task is about
   them and the user knows it, because a session could then weaken what checks the next one.
 </good_tasks>

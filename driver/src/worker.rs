@@ -86,6 +86,9 @@ pub struct ResultFile {
     pub deviations: Vec<String>,
     pub findings: Vec<String>,
     pub open_questions: Vec<String>,
+    /// How a visible change is shown: a script in `evidence/`, or "nothing to see, REASON". The driver writes it into the commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_by: Option<String>,
 }
 
 impl ResultFile {

@@ -17,5 +17,9 @@ case $1 in
         [ $found = 0 ] && echo "rejects: statements/holders/one.rs $m"
         exit $found ;;
     # The base branch can bring a rule that the code must keep.
-    code) ! grep -q bad core/src/holders/decide.rs && { [ ! -f rule ] || grep -qf rule core/src/holders/decide.rs; } ;;
+    # A project can ask how a visible change is shown.
+    code) if [ -f wants-shown ] && ! git diff --quiet "$PDD_STEP_BASE" HEAD; then
+            git log --format='%(trailers:key=Shown-By,valueonly)' "$PDD_STEP_BASE..HEAD" | grep . || exit 1
+        fi
+        ! grep -q bad core/src/holders/decide.rs && { [ ! -f rule ] || grep -qf rule core/src/holders/decide.rs; } ;;
 esac

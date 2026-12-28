@@ -18,6 +18,8 @@
 "job mutants" = "template/.github/workflows/pdd.yml"
 "job stage0" = "template/.github/workflows/pdd.yml"
 "job unit" = "template/.github/workflows/pdd.yml"
+"job evidence" = "template/.github/workflows/evidence.yml"
+"job show-evidence" = "template/.github/workflows/evidence.yml"
 "scripts/render_questionnaire.py" = "driver/src/questions.rs"
 
 # What brings it to a user. The release waits until this table is empty.
@@ -25,12 +27,7 @@
 "stage0/gate_diff.py" = "a gate of the template for the approved statements, after part 3 of proposal 0021"
 "stage0/gate_frozen.py" = "a gate of the template for the approved statements, after part 3 of proposal 0021"
 "stage0/gate_mutant_count.py" = "a gate of the template for the approved statements, after part 3 of proposal 0021"
-"stage0/evidence.py" = "part 4 of proposal 0021"
-"stage0/gate_shown.py" = "part 4 of proposal 0021"
-"job evidence" = "part 4 of proposal 0021"
-"job show-evidence" = "part 4 of proposal 0021"
 "scripts/page_check/check.mjs" = "part 6 of proposal 0021"
-"scripts/page_check/picture.mjs" = "part 6 of proposal 0021"
 
 # Why a user does not need it.
 [only_here]

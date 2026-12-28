@@ -339,6 +339,18 @@ fn a_failed_gate_gives_the_session_its_work_back_and_the_log() {
 }
 
 #[test]
+fn a_second_try_can_add_only_how_the_code_is_shown() {
+    let f = Fixture::new("shown", json!({ "red-team": [KILLED], "implementer": ["work", "show"], "reviewer": [[]] }));
+    write(&f.repo, "wants-shown", "x");
+    git(&f.repo, &["add", "-A"]);
+    git(&f.repo, &["commit", "-qm", "ask how a change is shown"]);
+    waits_for_approval(f.run());
+    assert!(f.session("5-code", 2)["brief"]["failure_log"].as_str().unwrap().contains("unit-code: fail"));
+    let lines = git(&f.repo, &["log", "--format=%(trailers:key=Shown-By,valueonly)", "main..pdd/unit/holders"]);
+    assert_eq!(lines.trim(), "nothing to see, no person calls it yet");
+}
+
+#[test]
 fn work_outside_the_position_does_not_count() {
     let f = Fixture::new("forbidden", json!({ "statement-writer": ["forbidden"] }));
     blocked_at(f.run(), "2-statements");

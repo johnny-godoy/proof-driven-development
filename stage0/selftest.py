@@ -44,30 +44,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import evidence  # noqa: E402
 from changed import JOBS, affected, changed_files, needed, tree, unit_jobs, verdict  # noqa: E402
-from lib import part_of  # noqa: E402
+from lib import commit_tree, part_of  # noqa: E402
 from run import GATES, run_gate  # noqa: E402
 
 CONTROLS = Path(__file__).resolve().parent / "controls"
 WORKFLOW = Path(__file__).resolve().parent.parent / ".github/workflows/stage0.yml"
 PARTS = [(k, 3) for k in (1, 2, 3)]
-
-
-def commit_tree(repo, src, subs, message):
-    for p in repo.iterdir():
-        if p.name != ".git":
-            shutil.rmtree(p) if p.is_dir() else p.unlink()
-    for f in src.rglob("*"):
-        if f.is_file():
-            dest = repo / f.relative_to(src)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            text = f.read_text()
-            for k, v in subs.items():
-                text = text.replace(k, v)
-            dest.write_text(text)
-    git = ["git", "-C", str(repo), "-c", "user.name=stage0", "-c", "user.email=stage0@invalid"]
-    subprocess.run([*git, "add", "-A"], check=True, capture_output=True)
-    subprocess.run([*git, "commit", "--allow-empty", "-qm", message], check=True, capture_output=True)
-    return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
 
 def run_case(gate, case):

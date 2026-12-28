@@ -8,6 +8,7 @@ change is compared with (the pull request base), or None.
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -192,3 +193,22 @@ def check_verus_version():
     if f"Version: {want}" not in r.stdout + r.stderr:
         return [f"verus: installed version is not the pinned {want}"]
     return []
+
+
+def commit_tree(repo, src, subs, message):
+    """Commit the files below `src` as the whole content of `repo`, with each text of `subs` replaced. Returns the commit."""
+    for p in repo.iterdir():
+        if p.name != ".git":
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+    for f in src.rglob("*"):
+        if f.is_file():
+            dest = repo / f.relative_to(src)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            text = f.read_text()
+            for k, v in subs.items():
+                text = text.replace(k, v)
+            dest.write_text(text)
+    git = ["git", "-C", str(repo), "-c", "user.name=stage0", "-c", "user.email=stage0@invalid"]
+    subprocess.run([*git, "add", "-A"], check=True, capture_output=True)
+    subprocess.run([*git, "commit", "--allow-empty", "-qm", message], check=True, capture_output=True)
+    return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()

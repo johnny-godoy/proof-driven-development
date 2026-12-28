@@ -53,7 +53,9 @@ def about(script):
 
 
 def picture_of_page(repo, page, target):
-    subprocess.run(["node", str(repo / "scripts/page_check/picture.mjs"), str(page), str(target)], check=True)
+    here = Path(__file__).resolve().parent
+    tools = here / "page_check" if (here / "page_check").is_dir() else repo / "scripts/page_check"
+    subprocess.run(["node", str(tools / "picture.mjs"), str(page), str(target)], check=True)
 
 
 def moving_picture(video, target):
@@ -210,9 +212,11 @@ def main():
     if args.step == "post":
         post(args.out, os.environ)
         return 0
+    # Not at the top: `post` runs a copy of this file alone.
+    from lib import project_of
     here = Path(__file__).resolve().parent
     named = subprocess.run([sys.executable, str(here / "gate_shown.py"), "--base", args.base], capture_output=True, text=True, check=True)
-    return make(here.parent, named.stdout.split(), args.out)
+    return make(project_of(__file__), named.stdout.split(), args.out)
 
 
 if __name__ == "__main__":

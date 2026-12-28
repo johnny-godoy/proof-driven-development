@@ -947,3 +947,57 @@ fn the_log_keeps_the_owners_decisions() {
     assert_eq!(answers.len(), 1);
     assert_eq!((&answers[0]["text"], &answers[0]["decisions"][0]["number"]), (&"Give the reason.".into(), &1.into()));
 }
+
+// ---------------------------------------------------------------- How a visible change is shown (proposal 0021, part 4)
+
+/// A project whose gate wants a line `Shown-By`. The first session does `first`, and each later one does `later`.
+fn run_shown(name: &str, first: &str, later: &str) -> (PathBuf, RunEnd) {
+    let dir = repo(name, 1);
+    let gate = "test -e IS_CONTROL && exit 1; git log --format='%(trailers:key=Shown-By,valueonly)' $PDD_STEP_BASE..HEAD | grep .";
+    fs::write(dir.join(".pdd/gates/has-answer.toml"), format!(
+        "name = \"has-answer\"\nkinds = [\"code\"]\nwhen = \"every-commit\"\ncost_rank = 1\ncommand = [\"sh\", \"-c\", \"{gate}\"]\n\
+         inputs = []\nnegative_controls = [\"no-answer\"]\n")).unwrap();
+    fs::write(dir.join(".pdd/controls/has-answer/no-answer/IS_CONTROL"), "x").unwrap();
+    let operation = fs::read_to_string(dir.join("plan/operations/op1.toml")).unwrap();
+    fs::write(dir.join("plan/operations/op1.toml"), operation.replace("\"docs/\"", "\"evidence/\"")).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "the gate"]);
+    let mut s = settings("pass", Duration::from_secs(10));
+    let stub = s.worker_command[1].clone();
+    let script = format!(
+        "sh {stub} pass \"$0\"\nbrief=$(printf %s \"$0\" | sed 's/^Read \\(.*\\) and do exactly.*/\\1/')\n\
+         grep -q '\"position\": \"reviewer\"' \"$brief\" && exit 0\n\
+         says() {{ sed -i.bak \"s|}}$|,\\\"shown_by\\\":\\\"$1\\\"}}|\" .pdd/result-*.json; rm .pdd/*.bak; }}\n\
+         if grep -q failure_log \"$brief\"; then {later}\nelse {first}\nfi");
+    s.worker_command = vec!["sh".into(), "-c".into(), script];
+    let end = run_operation(&dir, &load(&dir).unwrap(), "op1", &s).unwrap();
+    (dir, end)
+}
+
+fn shown(dir: &Path) -> String {
+    let commit = record(dir).last_commit.unwrap();
+    let out = Command::new("git").args(["log", "--format=%(trailers:key=Shown-By,valueonly)", &format!("HEAD..{commit}")]).current_dir(dir).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_driver_writes_into_the_commit_how_the_change_is_shown() {
+    let (dir, end) = run_shown("shown", "mkdir evidence; echo x > evidence/show.sh; says evidence/show.sh", "false");
+    assert!(matches!(end, RunEnd::Done { .. }), "{end:?}");
+    assert_eq!(shown(&dir), "evidence/show.sh");
+}
+
+#[test]
+fn a_retry_can_add_only_how_the_change_is_shown() {
+    let (dir, end) = run_shown("shown-later", "true", "says 'nothing to see, only a comment'");
+    assert!(matches!(end, RunEnd::Done { .. }), "{end:?}");
+    assert_eq!(shown(&dir), "nothing to see, only a comment");
+}
+
+#[test]
+fn a_script_that_is_not_there_makes_the_result_invalid_and_leaves_no_line_in_the_history() {
+    let (dir, end) = run_shown("shown-nowhere", "says evidence/none.sh", "true");
+    assert!(matches!(end, RunEnd::Blocked { .. }), "{end:?}");
+    assert!(why(&dir).contains("evidence/none.sh, and the work has no such file"), "{}", why(&dir));
+    assert_eq!(shown(&dir), "");
+}
