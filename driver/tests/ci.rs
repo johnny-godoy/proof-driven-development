@@ -155,6 +155,24 @@ fn a_change_cannot_loosen_its_own_checks() {
     assert!(!checked.passed && result(&checked, "tests", None) == "fail");
     assert!(checked.notes.iter().any(|n| n.contains("the new ones count after the merge")), "{:?}", checked.notes);
     assert!(as_markdown(&checked).contains("the file bad is here"));
+    let careful = "Read these files with care, because they decide what counts as checked: .pdd/gates/tests.toml, gate.sh";
+    assert!(checked.notes.iter().any(|n| n == careful), "{:?}", checked.notes);
+}
+
+#[test]
+fn a_change_cannot_take_a_file_off_the_list_of_protected_files_unseen() {
+    let p = Project::new("protected");
+    git(&p.repo, &["checkout", "-q", "main"]);
+    p.write("pdd.toml", "[budgets.retries]\ncode = 1\n[protected]\npaths = [\"docs/law/\", \"law.md\"]\n");
+    p.commit("two protected paths");
+    git(&p.repo, &["checkout", "-q", "-B", "change"]);
+    p.write("docs/lawyers.md", "x");
+    assert!(p.check().1.notes.iter().all(|n| !n.contains("with care")));
+    p.write("docs/law/loans.md", "x");
+    p.write("law.md", "x");
+    p.write("pdd.toml", "[budgets.retries]\ncode = 1\n");
+    let notes = p.check().1.notes;
+    assert!(notes.iter().any(|n| n.ends_with("checked: docs/law/loans.md, law.md, pdd.toml")), "{notes:?}");
 }
 
 #[test]

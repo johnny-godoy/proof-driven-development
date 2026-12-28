@@ -75,6 +75,20 @@
         }
       }
     },
+    "protected": {
+      "description": "Files that decide what counts as checked in this project, for example the text that a spec follows (proposal 0021, section 6). pdd protects its own files, the gates and the workflows by itself, and nothing here takes them off.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paths"],
+      "properties": {
+        "paths": {
+          "description": "The page of an approval and the text of a pull request list each change there. A name that ends in / is a directory, and any other name is one file. There is no wildcard. Example: docs/law/.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[^/*\\\\]+(/[^/*\\\\]+)*/?$" }
+        }
+      }
+    },
     "review": {
       "type": "object",
       "additionalProperties": false,

@@ -818,13 +818,19 @@ fn the_page_lists_what_changed_in_the_protected_files_since_the_last_approval() 
     assert_eq!(said["files"], json!([]), "{said}");
     assert!(said["note"].as_str().unwrap().starts_with("Nothing changed since your last approval"), "{said}");
 
+    let project = fs::read_to_string(f.repo.join("pdd.toml")).unwrap();
+    f.commit("pdd.toml", &format!("{project}[protected]\npaths = [\"law.md\", \"docs/law/\"]\n"));
     f.commit("notes.md", "Nothing depends on it.\n");
+    f.commit("docs/law/loans.md", "One book.\n");
+    f.commit("docs/lawyers.md", "Nobody.\n");
     f.commit("gate.sh", "exit 0\n");
     f.commit(".pdd/controls/unit-code/refused/IS_CONTROL", "y\n");
     f.commit("statements/holders/one.rs", "// pdd-claim: Something else.\n");
     let said = shown(f.questions("some").1);
-    let lines = |paths: [&str; 3]| json!(paths.map(|p| format!("{p}: {p}")));
-    assert_eq!(said["files"], lines([".pdd/controls/unit-code/refused/IS_CONTROL", "gate.sh", "statements/holders/one.rs"]));
+    let lines = |paths: [&str; 5]| json!(paths.map(|p| format!("{p}: {p}")));
+    assert_eq!(said["files"], lines([
+        ".pdd/controls/unit-code/refused/IS_CONTROL", "docs/law/loans.md", "gate.sh", "pdd.toml", "statements/holders/one.rs",
+    ]));
 }
 
 // ---------------------------------------------------------------- The text of a pull request (proposal 0021, part 5)

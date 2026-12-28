@@ -11,10 +11,11 @@
 //! unit. Every other gate runs once. A change can affect a unit when a file or a line of the unit changed, when it uses such a
 //! unit, or when a file changed that belongs to no unit and is not harmless.
 
-use crate::config::{load, read_unit, Config, GateFile, Unit};
+use crate::config::{lists, load, read_unit, Config, GateFile, Unit};
 use crate::gates::{checkout, clone_at, result_name, run_kind, Places, TempDir};
 use crate::git::{git_bytes, git_line};
 use crate::operation::{STEP_BASE, WHOLE_BRANCH};
+use crate::protected_files::changed_between;
 use crate::unit_branch::{directories, has_code};
 use crate::unit_state::KINDS;
 use crate::worker::UNIT;
@@ -97,6 +98,10 @@ pub fn check_change(repo: &Path, rev: &str) -> Result<Checked, String> {
     if paths.iter().any(|p| p == "pdd.toml" || p.starts_with(".pdd/")) {
         notes.push(format!("This change touches the files of pdd. The gates here are the ones of {rev}; the new ones count after the merge."));
     }
+    let protected = changed_between(repo, &config, &fork, &head)?;
+    if !protected.is_empty() {
+        notes.push(format!("Read these files with care, because they decide what counts as checked: {}", protected.join(", ")));
+    }
     let old_units = units_in(approved.path()).map_err(|bad| format!("a unit file in {rev} has a problem: {bad:?}"))?;
     let new_units = units_in(candidate.path()).unwrap_or_else(|bad| {
         rows.extend(bad.into_iter().map(|(file, why)| row(&file, None, "fail", "pdd cannot read this unit file", why)));
@@ -126,8 +131,7 @@ fn is_for_units(gate: &GateFile) -> bool {
 
 /// The first file that is not on the gate's list of harmless paths. A name that ends in `/` is a directory.
 fn first_that_counts<'a>(gate: &GateFile, paths: &'a [String]) -> Option<&'a String> {
-    let harmless = |path: &str| gate.harmless.iter().any(|h| if h.ends_with('/') { path.starts_with(h.as_str()) } else { path == h });
-    paths.iter().find(|p| !harmless(p))
+    paths.iter().find(|p| !lists(&gate.harmless, p))
 }
 
 struct Run<'a> {

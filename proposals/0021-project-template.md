@@ -205,3 +205,4 @@ Read on 2026-12-27, from the repository of Copier: its
 - 2026-12-28: Part 3 is built: `pdd ci` and the workflow. A check of approved statements in CI is still missing, and is on the list.
 - 2026-12-28: Part 4 is built: the gate, the field `shown_by`, and the workflow that shows the evidence.
 - 2026-12-28: Part 5 is built: `pdd pull-request`, and `/pdd:run` offers to open the pull request.
+- 2026-12-28: Section 6 is built: `[protected]` in `pdd.toml`. `pdd ci` lists each change of a protected file too.

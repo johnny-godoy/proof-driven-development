@@ -83,6 +83,14 @@ with gates that a session cannot change, and leaves each change for the user to 
    before the user types the command. A change there must then say how it is shown, and the workflow `evidence.yml` runs the
    script that it names and puts the result into the pull request. Propose the steps that such a script needs in that
    workflow, and a rule such as `Bash(bash evidence/:*)` in `pdd.toml`, so a session can try its script.
+   Then ask which files decide what is right in this project, such as the text of a law or a standard that the code follows.
+   Propose those that you found, and add them to `pdd.toml` when the user agrees. Each approval and each pull request then
+   lists every change there. pdd protects its own files, the gates and the workflows by itself.
+
+   ```toml
+   [protected]
+   paths = ["docs/law/"]
+   ```
 10. **Say what comes next.** The user reads the new files and commits them. A session can run code with the user's
     rights, and `pdd.toml` lists the tools that it gets, so they should read that list. When the file has the comment
     "Add a rule for your test command", sessions cannot run the tests. Propose a rule such as `Bash(npm test:*)`, and add
