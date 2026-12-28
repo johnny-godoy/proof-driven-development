@@ -26,7 +26,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | A list of the files that decide what counts as checked, shown at each approval and in each pull request, with the project's own ones | `pdd.toml`, `[protected]` |
 | Checks that need the user's own computer or eyes, written down for another Claude session | `/pdd:handoff` |
 | One command that sets up any repository, with one script for what its tests need in CI | `/pdd:setup`, `pdd init` |
-| Files that a project can update later, with the user's own changes kept | `copier update` |
+| Files that a project can update later, with the user's own changes kept | `pdd update` |
 | The subscription of Claude Code instead of the API | `pdd.toml`, `[worker]` |
 
 ## A user does not have it yet
@@ -36,4 +36,4 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | A check in CI that an approved statement did not change | The gates `frozen`, `diff` and `mutant-count` in stage 0 | A gate in the template. pdd itself refuses such a change in a session, but not in a pull request that a person makes |
 | A check that a page works for everyone | `scripts/page_check/` | Nothing for the pages of pdd, which are checked here. A project with pages of its own could use the check |
 
-The way to a user is the project template of [proposal 0021](../proposals/0021-project-template.md).
+`pdd init` writes the files of `template/`, so a file there reaches every project ([proposal 0022](../proposals/0022-setup-without-copier.md)).

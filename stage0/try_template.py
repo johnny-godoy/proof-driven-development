@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
 """Set up projects with `pdd init`, and check what a user gets (proposals 0021 and 0022).
 
-    PDD=path/to/pdd COPIER=path/to/copier python3 stage0/try_template.py
+    PDD=path/to/pdd python3 stage0/try_template.py
 
-Without PDD, it builds the program. It checks:
+Without PDD, it builds the program. It also builds a later version from the last commit. It checks:
 
 - for each combination of the parts, the project has exactly the files that FILES names, and no link;
 - a project with proofs verifies with the Verus that its own files install. VERUS can name an installed one, to save time;
 - the gates are the ones of this repository. In a project without a unit they refuse each example of bad work, and they
   accept a good unit;
-- a file that the user has already is not touched, when the template says that it is the user's;
-- an update with Copier, which goes away with part 2 of proposal 0022, brings the new version, keeps the changes of the user, and never touches the user's own files;
-- Copier needs no --trust for any of this, so the template runs no code. A template with a task is refused, and the task does not run.
+- `pdd update` of a later version brings the new texts, keeps the changes of the user, and never touches the user's own files.
 
 Exit code 0 is pass and 1 is fail.
 """
@@ -29,7 +27,6 @@ from itertools import product
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-COPIER = os.environ.get("COPIER", "copier")
 STEPS = ("spec", "statements", "attack", "kill", "code")
 TOOLS = ("check_statements.py", "claims.py", "gate_axioms.py", "install_verus.sh", "judge_mutant.py", "lib.py", "mutate_code.py",
          "mutate_spec.py", "pins.toml", "run_mutants.py", "rust_shapes.py", "unit_gate.py")
@@ -44,7 +41,7 @@ def below(place, pattern, to=None):
 
 # Which answer brings which files.
 FILES = {
-    None: [".gitignore", "pdd.toml", "test.sh", ".pdd/run_tests.sh", ".pdd/gates/tests.toml",
+    None: [".gitignore", "pdd.toml", "test.sh", ".pdd/run_tests.sh", ".pdd/files.toml", ".pdd/gates/tests.toml",
            *(f".pdd/controls/tests/broken-file/{name}" for name in ("content", "expect", "path"))],
     "proofs": ["Cargo.toml", "core/Cargo.toml", "core/src/lib.rs", "core/src/statements.rs", "rust-toolchain.toml", "trusted.toml",
                *(f".pdd/gates/unit-{step}.toml" for step in STEPS), ".pdd/gates/claims.toml", *below(".pdd/controls", "unit-*/**/*"),
@@ -58,13 +55,14 @@ FILES = {
     "github and visible": [".github/workflows/evidence.yml"],
 }
 QUESTIONS = ("proofs", "github", "visible")
+NEW = "<!-- of the new version -->\n"
 VISIBLE = "src/pages/ public/"
 
 
-def run(*command, at, ok=True):
-    """The output of a command. It must succeed, unless `ok` is false: then it must fail."""
+def run(*command, at):
+    """The output of a command, which must succeed."""
     r = subprocess.run([str(c) for c in command], cwd=at, stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    if (r.returncode == 0) != ok:
+    if r.returncode != 0:
         raise SystemExit(f"FAIL  {' '.join(map(str, command))} ended with {r.returncode}:\n{(r.stdout + r.stderr)[-3000:]}")
     return r.stdout + r.stderr
 
@@ -103,10 +101,6 @@ def new_project(place, files=None):
         (place / name).write_text(text)
     commit(place, "the project before pdd")
     return place
-
-
-def copy(source, project, ok=True):
-    return run(COPIER, "copy", "--defaults", "--vcs-ref", "HEAD", f"git+file://{source}", ".", at=project, ok=ok)
 
 
 def files_of(project):
@@ -209,42 +203,39 @@ def add(path, text):
     path.write_text(path.read_text() + text)
 
 
-def check_update(source, tmp):
-    """What is wrong after a user changed the project, the template changed too, and the user updates."""
-    own = '# mine\n[workspace]\nmembers = ["app"]\n'
-    project = new_project(tmp / "updated", {"Cargo.toml": own})
-    copy(source, project)
-    problems = [] if (project / "Cargo.toml").read_text() == own else ["the first copy changed the user's Cargo.toml"]
-    commit(project, "the template")
-    ours, theirs = "\n<!-- of the user -->\n", "<!-- of the new version -->\n"
-    add(project / ".github/pull_request_template.md", ours)
+def newer_program(tmp):
+    """The program pdd of a later version, where three files of the template are different."""
+    source = tmp / "source"
+    run("git", "clone", "-q", HERE, source, at=HERE)
+    text = source / ".github/pull_request_template.md"  # The template links to this file.
+    text.write_text(NEW + text.read_text())
+    add(source / "stage0/pins.toml", f"# {NEW}")
+    add(source / "template/.pdd/ci_setup.sh", f"# {NEW}")
+    for name in ("driver/Cargo.toml", "Cargo.lock"):
+        path = source / name
+        path.write_text(re.sub(r'(name = "pdd-driver"\nversion = )"[^"]+"', r'\1"99.0.0"', path.read_text()))
+    target = tmp / "target"
+    subprocess.run(["cargo", "build", "-q", "--locked", "-p", "pdd-driver"], cwd=source, env={**os.environ, "CARGO_TARGET_DIR": str(target)}, check=True)
+    return target / "debug/pdd"
+
+
+def check_update(newer, project):
+    """What is wrong after a user changed the project, a new version of pdd came, and the user updates."""
+    commit(project, "the files of pdd")
+    own = "\n<!-- of the user -->\n"
+    add(project / ".github/pull_request_template.md", own)
     add(project / "trusted.toml", "# of the user\n")
     commit(project, "changes of the user")
-    # The template links to these files, so the change is in the file that this repository uses.
-    text = source / ".github/pull_request_template.md"
-    text.write_text(theirs + text.read_text())
-    add(source / "template/trusted.toml.jinja", "# of the new version\n")
-    add(source / "stage0/pins.toml", "# of the new version\n")
-    commit(source, "a new version")
-    run(COPIER, "update", "--defaults", "--vcs-ref", "HEAD", at=project)
+    said = json.loads(run(newer, "update", at=project))
     after = (project / ".github/pull_request_template.md").read_text()
-    if not (after.startswith(theirs) and after.endswith(ours)):
-        problems.append("the update lost a change of the user or of the new version")
-    if "# of the new version" not in (project / ".pdd/tools/pins.toml").read_text():
+    problems = [] if after.startswith(NEW) and after.endswith(own) else ["the update lost a change of the user or of the new version"]
+    if NEW not in (project / ".pdd/tools/pins.toml").read_text():
         problems.append("the update did not bring the new version of a linked file")
-    if not (project / "trusted.toml").read_text().endswith("# of the user\n"):
+    if NEW in (project / ".pdd/ci_setup.sh").read_text() or not (project / "trusted.toml").read_text().endswith("# of the user\n"):
         problems.append("the update changed a file of the user")
+    if said["joined"] != [".github/pull_request_template.md"] or said["written"] != [".pdd/tools/pins.toml"] or said["left"]:
+        problems.append(f"the report is wrong: {said}")
     return problems
-
-
-def check_no_code(source, tmp):
-    """What is wrong when the template wants to run a command: Copier must refuse it."""
-    add(source / "copier.yml", '\n_tasks: ["touch it-ran"]\n')
-    commit(source, "a template with a task")
-    project = new_project(tmp / "task")
-    out = copy(source, project, ok=False)
-    refused = "--trust" in out and not (project / "it-ran").exists()
-    return [] if refused else [f"Copier did not refuse a template that runs a command:\n{out[-1000:]}"]
 
 
 def main():
@@ -257,11 +248,9 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="pdd-template-") as name:
         tmp = Path(name)
-        source = tmp / "source"
-        run("git", "clone", "-q", HERE, source, at=HERE)
-        # CI checks out no branch, and Copier finds a later version only on one.
-        run("git", "checkout", "-q", "-B", "main", at=source)
         pdd = program()
+        builder = ThreadPoolExecutor(1)
+        newer = builder.submit(newer_program, tmp)
         for values in product((True, False), repeat=len(QUESTIONS)):
             answers = dict(zip(QUESTIONS, values))
             what = ", ".join(f"{q}: {'yes' if yes else 'no'}" for q, yes in answers.items())
@@ -271,6 +260,7 @@ def main():
                 say("its gate refuses each example of bad work", check_gates(project))
                 say("the evidence of a visible change", check_shown(project))
             if all(answers.values()):
+                updated = shutil.copytree(project, tmp / "updated")
                 say("its core verifies", verify(project, tmp))
                 say("the gates refuse each example of bad work", check_gates(project))
                 say("the gates accept a good unit and its claim", check_unit(project))
@@ -278,8 +268,7 @@ def main():
         (project / "extra.txt").write_text("x")
         (project / "pdd.toml").unlink()
         say("a wrong list of files is found", [] if len(check_files(project, answers)) == 2 else ["it is not"])
-        say("an update keeps the changes of the user", check_update(source, tmp))
-        say("a template that runs a command is refused", check_no_code(source, tmp))
+        say("an update keeps the changes of the user", check_update(newer.result(), updated))
     return 1 if failed else 0
 
 

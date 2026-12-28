@@ -9,9 +9,11 @@ use std::path::{Component, Path};
 include!(concat!(env!("OUT_DIR"), "/template.rs"));
 
 /// The system that runs the checks of a pull request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Ci {
     GitHub,
+    #[default]
     None,
 }
 
@@ -63,7 +65,7 @@ fn trusted(parts: &Parts) -> Option<String> {
 }
 
 /// Each file that these parts need, with its content.
-pub(crate) fn files(parts: &Parts, ci: Ci) -> Vec<(String, Vec<u8>)> {
+pub fn files(parts: &Parts, ci: Ci) -> Vec<(String, Vec<u8>)> {
     let from_template = FILES.iter().filter(|(path, _)| is_wanted(path, parts, ci));
     let mut all: Vec<_> = from_template.map(|(path, content)| (path.to_string(), content.to_vec())).collect();
     all.extend(trusted(parts).map(|text| ("trusted.toml".to_string(), text.into_bytes())));
@@ -73,6 +75,11 @@ pub(crate) fn files(parts: &Parts, ci: Ci) -> Vec<(String, Vec<u8>)> {
 /// Whether the file is only a beginning, which the owner changes. When there is one, it is theirs.
 pub(crate) fn is_a_beginning(path: &str) -> bool {
     path == CI_SETUP || path == "evidence/.gitignore" || path.starts_with("core/")
+}
+
+/// Whether the owner decides about the file from the first commit on, so an update never changes it.
+pub(crate) fn is_of_the_owner(path: &str) -> bool {
+    is_a_beginning(path) || ["Cargo.toml", "trusted.toml"].contains(&path)
 }
 
 /// A path of the project: no way out of it, and not in the directories of git and pdd.

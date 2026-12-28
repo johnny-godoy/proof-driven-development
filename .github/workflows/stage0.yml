@@ -277,9 +277,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install the pinned Copier
-        run: echo "COPIER=$(bash stage0/install_copier.sh "$RUNNER_TEMP/copier")" >> "$GITHUB_ENV"
-
       - name: Build pdd
         run: cargo build --locked -p pdd-driver
 

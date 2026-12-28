@@ -3,6 +3,7 @@
 use pdd_driver::config::{load, read_operation, read_unit, Problem};
 use pdd_driver::interview::{read_glossary, read_requirements};
 use pdd_driver::gates::{control_results, result_name, Record};
+use pdd_driver::update::read_record;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,6 +31,11 @@ fn every_requirements_file_control_behaves_as_expected() {
 #[test]
 fn every_glossary_control_behaves_as_expected() {
     every_control_behaves_as_expected("glossary", "glossary.toml", |path, text| read_glossary(path, text).map(drop));
+}
+
+#[test]
+fn every_control_of_the_list_of_files_behaves_as_expected() {
+    every_control_behaves_as_expected("files", "files.toml", |path, text| read_record(path, text).map(drop));
 }
 
 fn every_control_behaves_as_expected(kind: &str, file: &str, read: impl Fn(&Path, &str) -> Result<(), Vec<Problem>>) {

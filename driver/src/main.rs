@@ -4,6 +4,8 @@
 //!   [--visible PATH]...`: prepare the project in this directory (proposals 0012 and 0022). COMMAND runs its tests. With FILE at
 //!   PATH they must fail and print TEXT. It tries both, writes only files that do not exist, and prints what it did as JSON. It
 //!   also writes the files for CI, for proofs, and for the evidence of a change under a visible PATH.
+//! - `pdd update`: bring the files of this version of pdd into the project in this directory, and keep the changes of the owner
+//!   (proposal 0022). It starts only when every change is in a commit. Print what it did as JSON.
 //! - `pdd --version`: print the version, for example "pdd 0.1.0". The plugin and this program must fit.
 //! - `pdd check [REPO]`: read and check the configuration, and print the plan and the retry budget of every kind as
 //!   JSON.
@@ -39,9 +41,9 @@
 //!   is made. For the whole plan: no operation has a problem. Some may wait, for example for your merge.
 //!   For `questions`: the page is written, there is no question, or each answer was taken.
 //!   For `claims`: the table is right. For `pull-request`: the text is written. For `ci`: each gate that ran passed.
-//!   For `init`: the project is ready, though a file that exists may need the lines that it prints.
+//!   For `init` and `update`: the project is ready, though a file that exists may need the lines that it prints.
 //! - 1: the driver must stop, or an operation is Blocked. For one operation also: it is Cancelled or has to wait. For the
-//!   whole plan also: operations wait for each other in a circle. For `init`: the project is not ready. For `claims`: the table names something that
+//!   whole plan also: operations wait for each other in a circle. For `init` and `update`: the project is not ready. For `claims`: the table names something that
 //!   is not there, or there is no table. For `ci`: a gate did not pass. For `pull-request`: there is nothing to open. For `cancel` and `reopen`: nothing changed, for example
 //!   because the command must name more operations.
 //! - 2: a usage error.
@@ -58,13 +60,14 @@ use pdd_driver::questions::{read_answers, waiting};
 use pdd_driver::run::{run_operation, run_plan, run_unit, OpenApproval, PlanEnd, UnitEnd};
 use pdd_driver::template::{Ci, Parts};
 use pdd_driver::unit_decision::{leave_decision, UnitDecision, Wish};
+use pdd_driver::update::update;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] \
-                     [--ci github|none] [--proofs] [--visible PATH]... | \
+                     [--ci github|none] [--proofs] [--visible PATH]... | pdd update | \
                      pdd check [REPO] | pdd run | pdd run OPERATION-OR-UNIT [REPO] | pdd answer FILE [REPO] | \
                      pdd decide UNIT --text N approve|more-rounds | \
                      pdd decide UNIT --text N change-statements|change-spec|redo-code --why TEXT | \
@@ -492,6 +495,15 @@ fn prepare(mut wanted: Wanted, broken: &Path) -> ExitCode {
     ExitCode::from(if ready { 0 } else { 1 })
 }
 
+fn update_files() -> ExitCode {
+    let (json, ready) = match update(Path::new(".")) {
+        Ok(updated) => updated.report(),
+        Err(reason) => (json!({ "update": "not done", "reason": reason }), false),
+    };
+    println!("{json}");
+    ExitCode::from(if ready { 0 } else { 1 })
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -503,6 +515,7 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        ["update"] => update_files(),
         ["--version"] => {
             println!("pdd {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

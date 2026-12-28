@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "files.schema.json",
+  "title": "The files that pdd wrote into a project, .pdd/files.toml",
+  "description": "`pdd init` and `pdd update` write it, and `pdd update` reads it, so it can keep the changes of the owner (proposal 0022).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "parts", "files"],
+  "properties": {
+    "version": { "description": "The version of pdd that wrote the files.", "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+" },
+    "parts": {
+      "description": "What the project has beside the gate for its tests. The paths of what a person can see are in trusted.toml.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ci", "proofs", "visible"],
+      "properties": {
+        "ci": { "enum": ["github", "none"] },
+        "proofs": { "type": "boolean" },
+        "visible": { "type": "boolean" }
+      }
+    },
+    "files": {
+      "description": "Each file, with the git hash of the text that pdd wrote. An update can remove such a file, so no path leads out of the project.",
+      "type": "object",
+      "propertyNames": { "pattern": "^(?!/)(?!(.*/)?\\.\\.?(/|$))(?!\\.git(/|$))[^\\\\\\n]+$" },
+      "additionalProperties": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" }
+    }
+  }
+}

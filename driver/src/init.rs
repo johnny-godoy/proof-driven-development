@@ -14,10 +14,12 @@ use crate::git::{git, git_bytes, git_line};
 use crate::receipts::{hex, sha256};
 use crate::start::{check, KindPlan};
 use crate::template::{self, ci_of, is_a_beginning, valid_visible, Ci, Parts};
+use crate::update::{hashes, record_of, write_record, Has, Record, RECORD};
 use crate::worker::stop_marked;
 use jiff::tz::TimeZone;
 use pdd_core::gate_plan::spec::GateResult;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path};
@@ -25,8 +27,9 @@ use std::time::{Duration, Instant};
 
 const GATE: &str = "tests";
 const CONTROL: &str = "broken-file";
-const SCRIPT: &str = ".pdd/run_tests.sh";
-const SCRIPT_TEXT: &str = include_str!("run_tests.sh");
+pub(crate) const PULL_REQUEST_FORMAT: &str = ".github/pull_request_template.md";
+pub(crate) const SCRIPT: &str = ".pdd/run_tests.sh";
+pub(crate) const SCRIPT_TEXT: &str = include_str!("run_tests.sh");
 /// What the driver writes in a project and nobody commits.
 const IGNORED: [&str; 4] = [".pdd/work/", "plan/*", "!plan/operations/", "!plan/units/"];
 
@@ -84,12 +87,12 @@ impl From<String> for Refused {
     }
 }
 
-struct NewFile {
-    path: String,
-    content: Vec<u8>,
+pub(crate) struct NewFile {
+    pub(crate) path: String,
+    pub(crate) content: Vec<u8>,
 }
 
-fn new_file(path: impl Into<String>, content: impl Into<Vec<u8>>) -> NewFile {
+pub(crate) fn new_file(path: impl Into<String>, content: impl Into<Vec<u8>>) -> NewFile {
     NewFile { path: path.into(), content: content.into() }
 }
 
@@ -167,7 +170,7 @@ fn gate_files(wanted: &Wanted, says: &str) -> Vec<NewFile> {
 }
 
 /// Write one file of the project, and never over something that exists.
-fn write_new(root: &Path, file: &NewFile) -> Result<(), String> {
+pub(crate) fn write_new(root: &Path, file: &NewFile) -> Result<(), String> {
     let path = root.join(&file.path);
     let fail = |e: std::io::Error| format!("{}: {e}", file.path);
     fs::create_dir_all(path.parent().unwrap_or(root)).map_err(fail)?;
@@ -182,7 +185,7 @@ fn write_new(root: &Path, file: &NewFile) -> Result<(), String> {
 /// Whether something is at the path of this file already, and if so, whether it is this file. A link is something else, also
 /// when it is one of the directories above, because a write through it can end outside the project. So is a file in place of
 /// a directory.
-fn existing(root: &Path, file: &NewFile) -> Option<bool> {
+pub(crate) fn existing(root: &Path, file: &NewFile) -> Option<bool> {
     let mut path = root.to_path_buf();
     for part in Path::new(&file.path) {
         path.push(part);
@@ -205,7 +208,7 @@ fn remove(path: &Path) -> Result<(), String> {
 }
 
 /// Whether a file can be put at `path` below `root`: no link on the way, only directories above it, and no directory there.
-fn has_place(root: &Path, path: &str) -> bool {
+pub(crate) fn has_place(root: &Path, path: &str) -> bool {
     let target = root.join(path);
     let mut now = root.to_path_buf();
     for part in Path::new(path) {
@@ -352,7 +355,7 @@ fn gate_with_this_name(repo: &Path) -> Option<String> {
 }
 
 /// The lines of `.gitignore` that are missing, and the whole file when there is none.
-fn ignore_lines(repo: &Path, proofs: bool) -> Vec<&'static str> {
+pub(crate) fn ignore_lines(repo: &Path, proofs: bool) -> Vec<&'static str> {
     let now = fs::read_to_string(repo.join(".gitignore")).unwrap_or_default();
     let has = |l: &str| now.lines().any(|have| have.trim_end() == l);
     let mut lines: Vec<_> = IGNORED.into_iter().filter(|l| !has(l)).collect();
@@ -363,7 +366,7 @@ fn ignore_lines(repo: &Path, proofs: bool) -> Vec<&'static str> {
 }
 
 /// Whether the project has a format for its pull requests, in one of the places and spellings that GitHub knows.
-fn has_pull_request_format(repo: &Path) -> bool {
+pub(crate) fn has_pull_request_format(repo: &Path) -> bool {
     ["", ".github", "docs"].iter().filter_map(|d| fs::read_dir(repo.join(d)).ok()).flatten().flatten().any(|e| {
         let name = e.file_name().to_string_lossy().to_ascii_lowercase();
         name.starts_with("pull_request_template")
@@ -371,9 +374,15 @@ fn has_pull_request_format(repo: &Path) -> bool {
 }
 
 /// Whether the directory core/ is free, or holds the crate that pdd put there.
-fn core_is_ours(repo: &Path) -> bool {
+pub(crate) fn core_is_ours(repo: &Path) -> bool {
     let has = |text: String| text.lines().any(|l| l.trim() == "name = \"pdd_core\"");
     fs::symlink_metadata(repo.join("core")).is_err() || fs::read_to_string(repo.join("core/Cargo.toml")).is_ok_and(has)
+}
+
+/// Whether the file is a part of the checks. The gates call the tools, and their controls show that they work. So a mix of old and
+/// new ones is something that nobody tried.
+pub(crate) fn is_tool(path: &str) -> bool {
+    [".pdd/tools/", ".pdd/controls/", ".pdd/schemas/"].iter().any(|d| path.starts_with(d))
 }
 
 /// Prepare the project at `repo`. `timeout` is for one run of its tests.
@@ -408,12 +417,20 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
     let zone = time_zone(wanted.time_zone.as_deref())?;
     let ci = wanted.parts.ci.unwrap_or_else(|| ci_of(repo));
 
+    let before = record_of(repo)?;
+    if let Some(old) = before.as_ref().filter(|r| r.version != env!("CARGO_PKG_VERSION")) {
+        return Err(format!("this project has the files of pdd {}: type pdd update first, and commit", old.version).into());
+    }
+
     // Without --says, any text will do, because the trial then ends with the question for it.
     let gate = gate_files(wanted, wanted.says.as_deref().unwrap_or(""));
     let others: Vec<NewFile> = template::files(&wanted.parts, ci).into_iter().map(|(path, content)| NewFile { path, content }).collect();
     if let Some((file, rule)) = gate.iter().chain(&others).find_map(|f| Some((&f.path, ignored_by(repo, &f.path)?))) {
         return Err(format!("the files of pdd must be in a commit, but git ignores {file} because of this rule: {rule}").into());
     }
+    // `pdd update` reads these hashes. It decides itself about the other files, such as pdd.toml.
+    let recorded: Vec<&NewFile> = gate.iter().filter(|f| f.path == SCRIPT).chain(&others).collect();
+    let recorded: Vec<(String, String)> = recorded.iter().map(|f| f.path.clone()).zip(hashes(repo, &recorded)?).collect();
     stop_marked(&mark(repo))?;
     try_gate(repo, &gate, &others, wanted, timeout)?;
 
@@ -437,14 +454,12 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
     }
 
     let mut held_back = Vec::new();
-    // The gates call the tools, and their controls show that they work. So a mix of old and new ones is something that nobody tried.
-    let is_tool = |f: &NewFile| [".pdd/tools/", ".pdd/controls/", ".pdd/schemas/"].iter().any(|d| f.path.starts_with(d));
-    let tools_fit = !others.iter().any(|f| is_tool(f) && existing(repo, f) == Some(false));
+    let tools_fit = !others.iter().any(|f| is_tool(&f.path) && existing(repo, f) == Some(false));
     let (core_fits, has_format) = (core_is_ours(repo), has_pull_request_format(repo));
     for file in others {
         let fits = if file.path.starts_with("core/") { core_fits } else { tools_fit || !file.path.starts_with(".pdd/") || is_a_beginning(&file.path) };
         let there = match existing(repo, &file) {
-            None if has_format && file.path == ".github/pull_request_template.md" => Some(false),
+            None if has_format && file.path == PULL_REQUEST_FORMAT => Some(false),
             there => there,
         };
         match there {
@@ -454,14 +469,28 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
                 write_new(repo, &file).map_err(|e| format!("{e}. These files were written before: {written:?}"))?;
                 written.push(file.path);
             }
-            Some(false) if fits || is_tool(&file) => {
+            Some(false) if fits || is_tool(&file.path) => {
                 not_written.push(NotWritten { file: file.path, content: String::from_utf8_lossy(&file.content).into_owned() })
             }
             _ => held_back.push(file.path),
         }
     }
 
+    let mut record = before.unwrap_or(Record { version: env!("CARGO_PKG_VERSION").into(), parts: Has::default(), files: BTreeMap::new() });
+    let old = record.clone();
+    record.files.extend(recorded.into_iter().filter(|(path, _)| written.contains(path) || already_there.contains(path)));
+    record.parts = Has {
+        ci: if ci == Ci::None { old.parts.ci } else { ci },
+        proofs: old.parts.proofs || wanted.parts.proofs,
+        visible: old.parts.visible || !wanted.parts.visible.is_empty(),
+    };
     let mut warnings = Vec::new();
+    if !has_place(repo, RECORD) {
+        warnings.push(format!("{RECORD} is behind a link or a file, so pdd update will not work"));
+    } else if record != old && !record.files.is_empty() {
+        written.extend((!repo.join(RECORD).exists()).then(|| RECORD.to_string()));
+        write_record(repo, &record)?;
+    }
     if ci == Ci::None && wanted.parts.ci.is_none() {
         warnings.push("the address of this repository names no system that pdd has CI files for. Let your CI run: pdd ci --base REV".into());
     }
