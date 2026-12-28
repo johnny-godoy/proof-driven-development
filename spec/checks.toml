@@ -564,3 +564,15 @@ partly = "The gate asks for each link. No control tries a link that says why its
 by = [".pdd/controls/claims/a-test-is-not-there"]
 rules = ["R-0203"]
 partly = "The table has no column for a runtime check, and none for the mutants of a statement."
+
+# The project template
+
+[[check]]
+by = ["stage0/try_template.py::a project with"]
+rules = ["R-0488"]
+partly = "Nobody can install the plugin before the marketplace file is there."
+
+[[check]]
+by = ["stage0/try_template.py::an update keeps the changes of the user"]
+rules = ["R-0494", "R-0710"]
+partly = "The template has the proofs and the format of a pull request. It has no linting, no CI and no rules for agents yet."

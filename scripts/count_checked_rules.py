@@ -11,8 +11,8 @@ spec/coverage.toml says for each rule how it is to be checked. spec/checks.toml 
     rules = ["R-0001"]
     partly = "What of these rules has no check yet."     # left out when the check covers the whole rule
 
-A check is a frozen statement, a test of the driver, a control of a gate, or a control in scripts/test_loop.py (the text after
-`::` is in the name of the control). A rule counts as proved when each of its checks is a frozen statement, and else as tested.
+A check is a frozen statement, a test of the driver, a control of a gate, or a control in scripts/test_loop.py or
+stage0/try_template.py (the text after `::` is in the name of the control). A rule counts as proved when each of its checks is a frozen statement, and else as tested.
 The proof is about the core: the driver that calls it is tested.
 
 The script fails when a check does not exist, when a rule is not in the coverage matrix or is left out there, when a rule is
@@ -44,7 +44,7 @@ def why_not_there(repo, check):
     if name.startswith(("driver/tests/", "driver/src/")) and name.endswith(".rs"):
         test = rf"#\[test\]\s*(?:#\[[^\]]*\]\s*)*fn {re.escape(part)}\("
         return None if part and path.is_file() and re.search(test, path.read_text()) else "there is no such test"
-    if name == "scripts/test_loop.py":
+    if name in ("scripts/test_loop.py", "stage0/try_template.py"):
         return None if part and path.is_file() and part in path.read_text() else "there is no such control"
     return "it is no statement, test or control"
 

@@ -4109,9 +4109,8 @@ id = "R-0488"
 section = "Packaging"
 rule = "The method ships as four parts: a plugin, a separate driver, a per-project configuration and a project template."
 sources = ["A-564", "B-600"]
-disposition = "Excluded"
-reason = "v0-scope: the project template is excluded from v0; the plugin, the driver and pdd.toml remain."
-approved = "decision 0001"
+disposition = "External validator"
+validator = "ci"
 
 [[row]]
 id = "R-0489"
@@ -4159,9 +4158,8 @@ id = "R-0494"
 section = "Packaging"
 rule = "The template holds the engineering standard (lint rules, guards, CI, the rules for agents), and projects pull its updates."
 sources = ["A-572", "A-573", "B-608"]
-disposition = "Excluded"
-reason = "v0-scope: the project template is excluded from v0."
-approved = "decision 0001"
+disposition = "External validator"
+validator = "ci"
 
 [[row]]
 id = "R-0495"
@@ -5953,9 +5951,8 @@ id = "R-0710"
 section = "The engineering standard"
 rule = "Projects take the standard from a template and pull its updates."
 sources = ["A-799", "B-857"]
-disposition = "Excluded"
-reason = "v0-scope: the project template is not in v0."
-approved = "decision 0001"
+disposition = "External validator"
+validator = "ci"
 
 [[row]]
 id = "R-0711"

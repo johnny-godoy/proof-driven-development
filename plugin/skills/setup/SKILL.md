@@ -53,10 +53,23 @@ with gates that a session cannot change, and leaves each change for the user to 
      that it is about.
 
    Tell the user the `time_zone` that pdd took, because due dates count in it. On a server it is often not theirs.
-9. **Say what comes next.** The user reads the new files and commits them. A session can run code with the user's
-   rights, and `pdd.toml` lists the tools that it gets, so they should read that list. When the file has the comment
-   "Add a rule for your test command", sessions cannot run the tests. Propose a rule such as `Bash(npm test:*)`, and add
-   it when they agree. Then `/pdd:task` writes the first task.
+9. **The template.** It brings the files that make a project ready for proofs and for pull requests, and it can update them
+   later. Say which files it adds, and ask whether the user wants it. pdd also works without it. It needs the program
+   Copier 9.19.3 or newer, and `uvx copier` runs it without an installation. The user types this command themselves,
+   because it asks two questions:
+
+   ```bash
+   uvx copier copy gh:johnny-godoy/proof-driven-development .
+   ```
+
+   Never add the option `--trust`: this template runs no code, so a request for it means that something is wrong. When
+   Copier says that a file exists, let the user decide about it. Then do what its last message says, for example add
+   "core" to the members in `Cargo.toml`. Tell the user that `uvx copier update` brings newer versions and keeps their
+   changes.
+10. **Say what comes next.** The user reads the new files and commits them. A session can run code with the user's
+    rights, and `pdd.toml` lists the tools that it gets, so they should read that list. When the file has the comment
+    "Add a rule for your test command", sessions cannot run the tests. Propose a rule such as `Bash(npm test:*)`, and add
+    it when they agree. Then `/pdd:task` writes the first task.
 </steps>
 
 <example>

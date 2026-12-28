@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Make projects from the template, and check what a user gets (proposal 0021).
+
+    COPIER=path/to/copier python3 stage0/try_template.py
+
+It works on a clone of the commit HEAD, and checks:
+
+- for each combination of the answers, the project has exactly the files that FILES names, and no link and no line of the template
+  language is left in them;
+- a project with proofs verifies with the Verus that its own files install. VERUS can name an installed one, to save time;
+- a file that the user has already is not touched, when the template says that it is the user's;
+- an update brings the new version, keeps the changes of the user, and never touches the user's own files;
+- Copier needs no --trust for any of this, so the template runs no code. A template with a task is refused, and the task does not run.
+
+Exit code 0 is pass and 1 is fail.
+"""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from itertools import product
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+COPIER = os.environ.get("COPIER", "copier")
+ANSWERS = ".copier-answers.yml"
+# Which answer brings which files.
+FILES = {
+    None: [ANSWERS],
+    "proofs": [".pdd/tools/install_verus.sh", ".pdd/tools/pins.toml", "Cargo.toml", "core/Cargo.toml", "core/src/lib.rs",
+               "core/src/statements.rs", "rust-toolchain.toml", "trusted.toml"],
+    "github": [".github/pull_request_template.md"],
+}
+QUESTIONS = [name for name in FILES if name]
+
+
+def run(*command, at, ok=True):
+    """The output of a command. It must succeed, unless `ok` is false: then it must fail."""
+    r = subprocess.run([str(c) for c in command], cwd=at, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if (r.returncode == 0) != ok:
+        raise SystemExit(f"FAIL  {' '.join(map(str, command))} ended with {r.returncode}:\n{(r.stdout + r.stderr)[-3000:]}")
+    return r.stdout + r.stderr
+
+
+def commit(repo, message):
+    run("git", "add", "-A", at=repo)
+    run("git", "-c", "user.name=stage0", "-c", "user.email=stage0@invalid", "commit", "-q", "--allow-empty", "-m", message, at=repo)
+
+
+def new_project(place, files=None):
+    """A git repository of a user, with these files."""
+    place.mkdir()
+    run("git", "init", "-q", at=place)
+    for name, text in (files or {}).items():
+        (place / name).write_text(text)
+    commit(place, "the project before pdd")
+    return place
+
+
+def copy(source, project, ok=True, **answers):
+    data = [part for name, value in answers.items() for part in ("--data", f"{name}={str(value).lower()}")]
+    return run(COPIER, "copy", "--defaults", "--vcs-ref", "HEAD", *data, f"git+file://{source}", ".", at=project, ok=ok)
+
+
+def files_of(project):
+    return sorted(str(p.relative_to(project)) for p in project.rglob("*")
+                  if (p.is_symlink() or not p.is_dir()) and ".git" not in p.relative_to(project).parts)
+
+
+def check_files(project, answers):
+    """What is wrong with the files of a new project."""
+    want = sorted([*FILES[None], *(f for name in QUESTIONS if answers[name] for f in FILES[name])])
+    found = files_of(project)
+    problems = [f"{f} is missing" for f in want if f not in found] + [f"{f} is not on the list" for f in found if f not in want]
+    for name in found:
+        if (project / name).is_symlink():
+            problems.append(f"{name} is a link")
+        elif re.search(r"\{%|\{\{ *_", (project / name).read_text()):
+            problems.append(f"{name} holds a line of the template language")
+    return problems
+
+
+def verify(project, tmp):
+    """What is wrong with the core of a new project. The project installs its own verifier."""
+    verus = os.environ.get("VERUS") or run("bash", ".pdd/tools/install_verus.sh", tmp / "verus", at=project).splitlines()[-1]
+    out = run(verus, "--crate-type=lib", "--crate-name=pdd_core", "--no-cheating", "core/src/lib.rs", at=project)
+    run("cargo", "metadata", "--no-deps", "--format-version", "1", at=project)
+    return [] if re.search(r"verification results:: \d+ verified, 0 errors", out) else [f"the core does not verify:\n{out[-1000:]}"]
+
+
+def add(path, text):
+    path.write_text(path.read_text() + text)
+
+
+def check_update(source, tmp):
+    """What is wrong after a user changed the project, the template changed too, and the user updates."""
+    own = '# mine\n[workspace]\nmembers = ["app"]\n'
+    project = new_project(tmp / "updated", {"Cargo.toml": own})
+    copy(source, project)
+    problems = [] if (project / "Cargo.toml").read_text() == own else ["the first copy changed the user's Cargo.toml"]
+    commit(project, "the template")
+    ours, theirs = "\n<!-- of the user -->\n", "<!-- of the new version -->\n"
+    add(project / ".github/pull_request_template.md", ours)
+    add(project / "trusted.toml", "# of the user\n")
+    commit(project, "changes of the user")
+    # The template links to these files, so the change is in the file that this repository uses.
+    text = source / ".github/pull_request_template.md"
+    text.write_text(theirs + text.read_text())
+    add(source / "template/trusted.toml", "# of the new version\n")
+    add(source / "stage0/pins.toml", "# of the new version\n")
+    commit(source, "a new version")
+    run(COPIER, "update", "--defaults", "--vcs-ref", "HEAD", at=project)
+    after = (project / ".github/pull_request_template.md").read_text()
+    if not (after.startswith(theirs) and after.endswith(ours)):
+        problems.append("the update lost a change of the user or of the new version")
+    if "# of the new version" not in (project / ".pdd/tools/pins.toml").read_text():
+        problems.append("the update did not bring the new version of a linked file")
+    if not (project / "trusted.toml").read_text().endswith("# of the user\n"):
+        problems.append("the update changed a file of the user")
+    return problems
+
+
+def check_no_code(source, tmp):
+    """What is wrong when the template wants to run a command: Copier must refuse it."""
+    add(source / "copier.yml", '\n_tasks: ["touch it-ran"]\n')
+    commit(source, "a template with a task")
+    project = new_project(tmp / "task")
+    out = copy(source, project, ok=False)
+    refused = "--trust" in out and not (project / "it-ran").exists()
+    return [] if refused else [f"Copier did not refuse a template that runs a command:\n{out[-1000:]}"]
+
+
+def main():
+    failed = False
+
+    def say(name, problems):
+        nonlocal failed
+        failed = failed or bool(problems)
+        print(f"{'FAIL' if problems else 'pass'}  {name}", *(f"      {p}" for p in problems), sep="\n", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="pdd-template-") as name:
+        tmp = Path(name)
+        source = tmp / "source"
+        run("git", "clone", "-q", HERE, source, at=HERE)
+        for values in product((True, False), repeat=len(QUESTIONS)):
+            answers = dict(zip(QUESTIONS, values))
+            what = ", ".join(f"{q}: {'yes' if yes else 'no'}" for q, yes in answers.items())
+            project = new_project(tmp / f"project-{'-'.join(q for q in QUESTIONS if answers[q]) or 'nothing'}")
+            copy(source, project, **answers)
+            say(f"a project with {what}", check_files(project, answers))
+            if answers["proofs"] and answers["github"]:
+                say("its core verifies", verify(project, tmp))
+        # A list that names one file too many or too few must be found.
+        (project / "extra.txt").write_text("x")
+        (project / ANSWERS).unlink()
+        say("a wrong list of files is found", [] if len(check_files(project, answers)) == 2 else ["it is not"])
+        say("an update keeps the changes of the user", check_update(source, tmp))
+        say("a template that runs a command is refused", check_no_code(source, tmp))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
