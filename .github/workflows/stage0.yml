@@ -5,6 +5,7 @@
 # - unit: judges the spec mutants of a unit, or makes its code mutants. trusted.toml says how many jobs share that.
 # - driver: verifies the core, and builds and tests the driver against it (proposal 0009).
 # - plugin: checks the plugin with a pinned Claude Code, which needs no sign-in (proposal 0012).
+# - template: makes projects from the template with a pinned Copier, and checks them (proposal 0021).
 # - mutants: six jobs share the code mutants of every unit, and judge them (proposal 0016).
 # - stage0: the last job. It runs the other gates on the change, and says whether the whole run passed.
 # A change to this file goes through a proposal or a direct approval of the owner (CLAUDE.md).
@@ -263,6 +264,25 @@ jobs:
 
   # Judging the code mutants takes the longest, so six jobs share them
   # (proposal 0016). stage0/selftest.py checks these numbers.
+  # Makes a project for each combination of the answers, and updates one. The
+  # project installs its own verifier, as the one of a user does.
+  template:
+    needs: [changes]
+    if: needs.changes.outputs.rest == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Copier
+        run: echo "COPIER=$(bash stage0/install_copier.sh "$RUNNER_TEMP/copier")" >> "$GITHUB_ENV"
+
+      - name: Projects from the template are complete, verify, and keep the user's changes in an update
+        run: python3 stage0/try_template.py
+
   mutants:
     name: "mutants ${{ matrix.part }}"
     needs: [changes, unit]
@@ -305,7 +325,7 @@ jobs:
   # the whole run. It runs always, because GitHub skips a job when one that it
   # needs failed, and a skipped job can count as a pass.
   stage0:
-    needs: [changes, selftest, evidence, unit, driver, plugin, mutants]
+    needs: [changes, selftest, evidence, unit, driver, plugin, template, mutants]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 120

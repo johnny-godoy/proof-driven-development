@@ -35,7 +35,8 @@ OWN = ("core/src/", "statements/", "mutants/")
 LIB, WIRING, TRUSTED = SHARED = ("core/src/lib.rs", "core/src/statements.rs", "trusted.toml")
 # Ways to name another unit that a search for `crate::<unit>` would miss.
 HIDES_A_NAME = re.compile(r"\bsuper\b|\bextern\b|\binclude\w*\s*!|\bmacro_rules\b|#\s*!?\s*\[[^\]]*\bpath\b")
-JOBS = {"unit": "mutants", "mutants": "mutants", "selftest": "rest", "evidence": "rest", "driver": "rest", "plugin": "rest"}
+JOBS = {"unit": "mutants", "mutants": "mutants", "selftest": "rest", "evidence": "rest", "driver": "rest", "plugin": "rest",
+        "template": "rest"}
 
 
 def changed_files(repo, base):
