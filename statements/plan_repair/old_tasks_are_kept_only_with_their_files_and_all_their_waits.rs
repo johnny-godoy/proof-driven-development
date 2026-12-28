@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 7a7ba3240105d9d630e80a86149bc65c5255c0f749adf6be940daa8b31c03ee3
 // pdd-method-commit: a9ae6bc9dbb9cfc225624bb01aecf85972ae4d34
 // pdd-stale: false
 // pdd-source: proposals/0023-plan-that-repairs-itself.md, section 3: "each old task is still there, with the same files, the same kind and all its waits"

@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 4c1708230039e9e58825ac6adc6eb3f1e60cbb55c6fb35f71622bd6d9b35c816
 // pdd-method-commit: a9ae6bc9dbb9cfc225624bb01aecf85972ae4d34
 // pdd-stale: false
 // pdd-source: proposals/0023-plan-that-repairs-itself.md, section 3: "each new task has a kind that exists"

@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 6ea9c27562566366df60582a92be15daa51ca2579b61be07671de07dd169ee68
 // pdd-method-commit: a9ae6bc9dbb9cfc225624bb01aecf85972ae4d34
 // pdd-stale: false
 // pdd-source: proposals/0023-plan-that-repairs-itself.md, section 3: "each old task is still there, with the same files, the same kind and all its waits"; section 2: "Makes the blocked task wait for a task or a unit that exists"

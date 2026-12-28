@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 31db6f23bedac21913b2baa12e2cd64a531f9460e29c7f42851f17e4515617c1
 // pdd-method-commit: a9ae6bc9dbb9cfc225624bb01aecf85972ae4d34
 // pdd-stale: false
 // pdd-source: proposals/0023-plan-that-repairs-itself.md, section 3: "each new task has a kind that exists"; section 2: "Adds one task that the blocked one waits for"

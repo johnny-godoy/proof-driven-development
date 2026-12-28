@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: b259071046c36df8b83ab1ead8be3f1131a1ed39ee732dd875bb0312df4f8f26
 // pdd-method-commit: a9ae6bc9dbb9cfc225624bb01aecf85972ae4d34
 // pdd-stale: false
 // pdd-source: proposals/0023-plan-that-repairs-itself.md, section 3: "each old task is still there" and "there is no circle of waits"

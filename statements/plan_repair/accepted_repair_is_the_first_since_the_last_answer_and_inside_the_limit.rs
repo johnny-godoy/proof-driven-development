@@ -1,4 +1,5 @@
-// pdd-status: red
+// pdd-status: frozen
+// pdd-sha256: 44b38e8c68dfe28a0391a73c1e2135adcfc4f74dd3813c8e49cbcbd53d325d06
 // pdd-method-commit: a9ae6bc9dbb9cfc225624bb01aecf85972ae4d34
 // pdd-stale: false
 // pdd-source: proposals/0023-plan-that-repairs-itself.md, section 3: "the block is the first one since your last answer, and the number of new tasks is inside the limit"; decisions/0015-plan-that-repairs-itself.md: "Yes. Four, and then it asks me."
