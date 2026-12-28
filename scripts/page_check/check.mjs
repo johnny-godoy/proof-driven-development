@@ -1,8 +1,11 @@
-// Checks in a real browser that a page for the owner works for everyone.
+// Checks in a real browser that a page works for everyone.
 //
 //     npm ci --prefix scripts/page_check
-//     node scripts/page_check/check.mjs PAGE.html...     check pages
+//     node scripts/page_check/check.mjs PAGE...          check pages: a file, or an address such as http://localhost:3000/
 //     node scripts/page_check/check.mjs --controls       check that this script finds each planted fault
+//
+// In a project that uses pdd it is in .pdd/tools/page_check/, and the planted faults stay in the repository of pdd. It loads
+// nothing from other addresses than the one of the page.
 //
 // CHROME names the browser. axe-core finds what a machine can find: names, roles, contrast. The rest is tested here:
 // every answer can be given with the keyboard alone, the focus is visible, nothing needs a sideways scroll at 320
@@ -19,18 +22,31 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-prac
 
 /** Go through the page with Tab, and give one answer to each question with the arrow keys. */
 async function keyboard(page, found) {
-  const groups = await page.locator('[role=radiogroup]').count();
+  const groups = await page.evaluate(() => new Set([...document.querySelectorAll('input[type=radio]')]
+    .filter(e => e.checkVisibility() && !e.disabled).map(e => e.name)).size);
   const seen = new Set();
-  const controls = await page.locator('a[href], button, input, textarea, summary, video[controls]').count();
+  const controls = await page.locator('a[href], button, input, select, textarea, summary, video[controls], [tabindex]').count();
   for (let i = 0; i < 3 * controls + 10; i++) {
     await page.keyboard.press('Tab');
     const at = await page.evaluate(() => {
       const e = document.activeElement;
       if (!e || e === document.body) return null;
-      const s = getComputedStyle(e), b = e.getBoundingClientRect();
+      const b = e.getBoundingClientRect();
+      // An outline of 2 pixels is enough. Else the look must differ from the one without the focus.
+      const look = () => { const s = getComputedStyle(e); return [s.boxShadow, s.borderColor, s.borderWidth, s.backgroundColor, s.textDecorationLine].join(); };
+      const outlined = () => { const s = getComputedStyle(e); return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2; };
+      let visible = outlined();
+      if (!visible) {
+        const still = document.head.appendChild(Object.assign(document.createElement('style'), { textContent: '*{transition:none!important}' }));
+        const focused = look();
+        e.blur();
+        visible = look() !== focused;
+        e.focus();
+        still.remove();
+      }
       return {
         what: e.id || e.textContent.trim().slice(0, 40) || e.tagName.toLowerCase(), radio: e.type === 'radio' && e.name,
-        visible: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2,
+        visible,
         onScreen: b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth,
       };
     });
@@ -55,15 +71,16 @@ async function check(browser, url, change) {
   await Promise.all([['light', 1280], ['dark', 1280], ['light', 320], ['dark', 320]].map(async ([colorScheme, width]) => {
     const page = await browser.newPage({ colorScheme, viewport: { width, height: 800 }, reducedMotion: 'reduce' });
     page.on('pageerror', e => found.add(`script: ${e.message}`));
-    await page.route(/^https?:/, r => r.abort());
-    await page.goto(url);
+    const own = new URL(url).origin;
+    await page.route(/^https?:/, r => (new URL(r.request().url()).origin === own ? r.continue() : r.abort()));
+    await page.goto(url, { waitUntil: own === 'null' ? 'load' : 'networkidle' });
     if (change) await page.evaluate(change);
     await page.evaluate(axe);
     const result = await page.evaluate(tags => axe.run(document, { runOnly: tags }), TAGS);
     for (const v of result.violations) for (const n of v.nodes) found.add(`${v.id}: ${v.help}: ${n.target.join(' ')} (${colorScheme})`);
     // axe-core takes a placeholder for a name, and says nothing about a group without one.
     const unnamed = await page.evaluate(() => [...document.querySelectorAll('textarea, input, video, [role=radiogroup]')]
-      .filter(e => !e.labels?.length && !e.getAttribute('aria-label')?.trim() && !(e.getAttribute('aria-labelledby') || '').split(' ').some(i => document.getElementById(i)?.textContent.trim()))
+      .filter(e => e.checkVisibility() && !['submit', 'button', 'reset', 'image'].includes(e.type) && !e.labels?.length && !e.getAttribute('aria-label')?.trim() && !(e.getAttribute('aria-labelledby') || '').split(' ').some(i => document.getElementById(i)?.textContent.trim()))
       .map(e => e.id || e.className || e.tagName));
     for (const u of unnamed) found.add(`name: "${u}" has no name for a screen reader`);
     // axe-core also gives up on some colours; those count here, because nobody else looks at them.
@@ -82,10 +99,13 @@ async function check(browser, url, change) {
 }
 
 /** Each control: what is broken, how, what the check must say, and the page when it is not control.html. */
-const PDD = 'control-pdd.html';
+const PDD = 'control-pdd.html', OWN = 'own-page.html';
 const CONTROLS = [
   ['the good page', null, null],
   ['the good page of `pdd questions`', null, null, PDD],
+  ['a good page of a project, with plain radio buttons, a hidden field and a shadow as the focus', null, null, OWN],
+  ['no shadow for the focus', () => document.head.append(Object.assign(document.createElement('style'), { textContent: ':focus-visible{box-shadow:none!important}' })), 'is not visible', OWN],
+  ['plain radio buttons that Tab skips', () => document.querySelectorAll('input[type=radio]').forEach(i => { i.tabIndex = -1; }), 'Tab reaches 0 of 1', OWN],
   ['a date field without a name', () => { const d = document.querySelector('input[type=date]'); d.closest('label').replaceWith(d); }, 'has no name', PDD],
   ['a text box without a name', () => document.querySelector('textarea.own').removeAttribute('aria-label'), 'has no name'],
   ['pale text', () => { document.querySelector('.q').style.color = '#bbb'; document.querySelector('.q').style.background = '#fff'; }, 'color-contrast'],
@@ -100,7 +120,7 @@ const CONTROLS = [
 ];
 
 const args = process.argv.slice(2);
-if (!args.length) { console.error('usage: check.mjs PAGE.html... | --controls'); process.exit(2); }
+if (!args.length) { console.error('usage: check.mjs PAGE... | --controls'); process.exit(2); }
 const browser = await chromium.launch({ executablePath: process.env.CHROME || '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
 let bad = 0;
 if (args[0] === '--controls') {
@@ -119,8 +139,9 @@ if (args[0] === '--controls') {
   }
 } else {
   for (const p of args) {
-    const found = await check(browser, pathToFileURL(path.resolve(p)).href);
-    console.log(`${found.length ? 'FAIL' : 'pass'}  ${path.basename(p)}`);
+    const address = /^https?:/.test(p);
+    const found = await check(browser, address ? p : pathToFileURL(path.resolve(p)).href);
+    console.log(`${found.length ? 'FAIL' : 'pass'}  ${address ? p : path.basename(p)}`);
     for (const f of found) console.log('      ' + f);
     bad += found.length ? 1 : 0;
   }

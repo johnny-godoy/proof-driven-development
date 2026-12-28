@@ -33,6 +33,14 @@ and then what the gates said about earlier attempts. A brief with `answer` holds
   fails when the change does not work. What it prints becomes a video: a line that starts with `# ` is a caption in plain
   words, a command starts with `$ `, and few lines are read better than many. It writes files only into `evidence/`. Run it once. When a person can see no
   difference, write `nothing to see, <reason>`.
+- When you change a web page and `.pdd/tools/page_check/check.mjs` is there, the script also checks that the page works for people
+  who use only the keyboard, see little or read on a narrow screen. It has these two lines, with the file or the address of the page,
+  and it ends with an error when the check does:
+
+  ```bash
+  [ -d .pdd/tools/page_check/node_modules ] || npm ci --ignore-scripts --prefix .pdd/tools/page_check > /dev/null
+  node .pdd/tools/page_check/check.mjs PAGE
+  ```
 - Follow `CLAUDE.md` for names, comments and writing.
 </rules>
 
