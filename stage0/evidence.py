@@ -14,6 +14,8 @@ A page becomes a picture, unless the script made one with the same name. When a 
 terminal: a line that starts with "# " is its caption, and one with "$ " is typed. A video becomes a moving picture with a link to the
 video, because GitHub does not play a video from a link. A script that fails is shown too, and `make` then ends with 1.
 
+A pull request can build on another one that is still open. Then the comment shows only what this one adds, and names the other branch.
+
 The comment starts with what the newest commit names. The rest, and each text, is folded, so a person sees the pictures first.
 """
 
@@ -135,8 +137,10 @@ def run_script(repo, name, out):
             "files": sorted(files), "words": "\n\n".join(words)[:LONGEST]}
 
 
-def make(repo, scripts, out):
+def make(repo, scripts, out, below=()):
+    """`below` names the branches that this change builds on."""
     out.mkdir(parents=True, exist_ok=True)
+    (out / "below.json").write_text(json.dumps(sorted(below)))
     found = [run_script(repo, name, out) for name in scripts]
     (out / "index.json").write_text(json.dumps(found, indent=2))
     return 0 if all(entry["passed"] for entry in found) else 1
@@ -182,9 +186,12 @@ def shown(entry, raw, blob):
     return parts
 
 
-def comment(found, head, raw, blob, run):
+def comment(found, head, raw, blob, run, below=()):
     """The text of the comment. `raw` and `blob` are the addresses of the files: as they are, and on a page of GitHub."""
     parts = [MARK, "## Evidence"]
+    if below:
+        names = ", ".join(f"`{name}`" for name in below)
+        parts.append(f"This shows only what this pull request adds. It also contains {names}, and the evidence of that is in its own pull request.")
     for n, entry in enumerate(found):
         title = title_of(entry["script"])
         # A failure is never folded.
@@ -195,7 +202,7 @@ def comment(found, head, raw, blob, run):
     parts.append(f"CI made this at commit {head[:10]}. [Everything that it printed]({run}).")
     text = "\n\n".join(parts) + "\n"
     if len(text) > LONGEST_COMMENT and any(entry["printed"] or entry["words"] for entry in found[1:]):
-        return comment([found[0], *({**entry, "printed": "", "words": ""} for entry in found[1:])], head, raw, blob, run)
+        return comment([found[0], *({**entry, "printed": "", "words": ""} for entry in found[1:])], head, raw, blob, run, below)
     return text
 
 
@@ -209,6 +216,13 @@ def checked(out):
             if not NAME.fullmatch(file) or not file.endswith(KEPT) or not (out / file).is_file() or (out / file).is_symlink():
                 raise SystemExit(f"index.json names a wrong file: {file!r}")
     return found
+
+
+def branches(out):
+    """The branches that the change builds on. The change wrote this file, so a name with an odd character is left out."""
+    file = out / "below.json"
+    names = json.loads(file.read_text()) if file.is_file() and not file.is_symlink() else []
+    return [name for name in names if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}", name)][:20]
 
 
 def api(method, path, data=None):
@@ -246,7 +260,7 @@ def post(out, env):
     files = sorted({file for entry in found for file in entry["files"]})
     commit = store(repo, number, out, files) if files else ""
     text = comment(found, head, f"https://raw.githubusercontent.com/{name}/{commit}", f"{server}/{name}/blob/{commit}",
-                   f"{server}/{name}/actions/runs/{env['GITHUB_RUN_ID']}")
+                   f"{server}/{name}/actions/runs/{env['GITHUB_RUN_ID']}", branches(out))
     page, old = 1, None
     while old is None and (comments := api("GET", f"{repo}/issues/{number}/comments?per_page=100&page={page}")):
         old = next((c for c in comments if c["user"]["login"] == BOT and c["body"].startswith(MARK)), None)
@@ -312,10 +326,13 @@ def main():
         post(args.out, os.environ)
         return 0
     # Not at the top: `post` runs a copy of this file alone.
+    sys.dont_write_bytecode = True  # git would see the files in a project
+    from gate_shown import branches_below
     from lib import project_of
     here = Path(__file__).resolve().parent
     named = subprocess.run([sys.executable, str(here / "gate_shown.py"), "--base", args.base], capture_output=True, text=True, check=True)
-    return make(project_of(__file__), named.stdout.split(), args.out)
+    repo = project_of(__file__)
+    return make(repo, named.stdout.split(), args.out, branches_below(repo, args.base))
 
 
 if __name__ == "__main__":

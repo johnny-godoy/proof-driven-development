@@ -214,7 +214,7 @@ def check_shown(project):
     problems += [] if gate() == 0 else ["a visible change with evidence did not pass"]
     out = project.parent / f"{project.name}-evidence"
     run(sys.executable, ".pdd/tools/evidence.py", "make", "--base", base, out, at=project)
-    if sorted(p.name for p in out.iterdir()) != ["home.png", "index.json"] or "Welcome" not in (out / "index.json").read_text():
+    if sorted(p.name for p in out.iterdir()) != ["below.json", "home.png", "index.json"] or "Welcome" not in (out / "index.json").read_text():
         problems.append("the script left no evidence")
     if run("git", "status", "--porcelain", at=project):
         problems.append("git sees a file that the script made")
