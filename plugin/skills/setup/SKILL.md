@@ -67,7 +67,8 @@ with gates that a session cannot change, and leaves each change for the user to 
    "core" to the members in `Cargo.toml`. Tell the user that `uvx copier update` brings newer versions and keeps their
    changes.
 
-   With proofs, the template also brings the gates that check each step of a unit. They need Verus: `bash
+   With proofs, the template also brings the gates that check each step of a unit, and the one for the claims of the whole
+   program in `claims/`, which `pdd claims` shows. They need Verus: `bash
    .pdd/tools/install_verus.sh` installs the right version and prints its path, and the variable `VERUS` must hold that path
    when pdd runs. Propose the rule `Bash(python3 .pdd/tools/unit_gate.py:*)` for the list of tools in `pdd.toml`, so a session
    can check its own work. When their `pdd.toml` has no retries for the kinds `unit-spec`, `unit-statements`, `unit-attack`,

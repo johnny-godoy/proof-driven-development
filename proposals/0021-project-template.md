@@ -201,3 +201,4 @@ Read on 2026-12-27, from the repository of Copier: its
 - 2026-12-28: Part 1 is built: the template, the CI job that tries it, and the check that nothing stays here only.
 - 2026-12-28: The gates of a unit from part 2 are built. The gate for claims follows on its own, because it must learn where the tests of
   a project are.
+- 2026-12-28: Part 2 is complete: the gate for claims finds the tests of any Rust package.
