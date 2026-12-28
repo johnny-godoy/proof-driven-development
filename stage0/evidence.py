@@ -174,8 +174,10 @@ def shown(entry, raw, blob):
         if file.endswith(PICTURES):
             video = str(Path(file).with_suffix(".mp4"))
             parts.append(f"![What {entry['script']} made. The text above says what it shows.]({raw}/{file})")
-            if video in entry["files"]:
-                parts.append(f"[Play the video]({blob}/{video})")
+            link = f"[Play the video]({blob}/{video})"
+            # A script can make x.gif, x.jpg and x.mp4. One link is enough.
+            if video in entry["files"] and link not in parts:
+                parts.append(link)
     if entry["words"].strip():
         parts.append(folded("The video as text", block(entry["words"])))
     if entry["printed"].strip():
