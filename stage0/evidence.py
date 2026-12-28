@@ -9,8 +9,11 @@ it from the base branch, and it reads OUT as data.
 The files go into a commit below refs/evidence/, which is on no branch. So nobody commits them, a clone does not fetch them, and the
 pull request still shows them after its merge.
 
-A page becomes a picture, unless the script made one with the same name. A video becomes a moving picture with a link to the video,
-because GitHub does not play a video from a link. A script that fails is shown too, and `make` then ends with 1.
+A page becomes a picture, unless the script made one with the same name. When a script only prints, the text becomes a video of a
+terminal: a line that starts with "# " is its caption, and one with "$ " is typed. A video becomes a moving picture with a link to the
+video, because GitHub does not play a video from a link. A script that fails is shown too, and `make` then ends with 1.
+
+The comment starts with what the newest commit names. The rest, and each text, is folded, so a person sees the pictures first.
 """
 
 import argparse
@@ -21,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # Where the scripts put what they make.
@@ -29,6 +33,8 @@ PICTURES = (".jpg", ".png", ".gif")
 KEPT = (*PICTURES, ".mp4")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 LONGEST = 6000
+# GitHub takes no comment of 65536 characters or more.
+LONGEST_COMMENT = 60000
 MARK = "<!-- the evidence of this pull request, written by stage0/evidence.py -->"
 BOT = "github-actions[bot]"
 
@@ -52,10 +58,31 @@ def about(script):
     return " ".join(lines)
 
 
-def picture_of_page(repo, page, target):
+def tool(repo, name):
     here = Path(__file__).resolve().parent
-    tools = here / "page_check" if (here / "page_check").is_dir() else repo / "scripts/page_check"
-    subprocess.run(["node", str(tools / "picture.mjs"), str(page), str(target)], check=True)
+    return str((here / "page_check" if (here / "page_check").is_dir() else repo / "scripts/page_check") / name)
+
+
+def picture_of_page(repo, page, target):
+    subprocess.run(["node", tool(repo, "picture.mjs"), str(page), str(target)], check=True)
+
+
+def video_of_text(repo, title, text, target):
+    """A video of what a script printed. Returns whether there is one: without it, the comment shows the text."""
+    with tempfile.TemporaryDirectory() as tmp:
+        source, video = Path(tmp) / "printed", Path(tmp) / "video.mp4"
+        source.write_text(text)
+        try:
+            ran = subprocess.run(["node", tool(repo, "record_output.mjs"), title, str(source), str(video)], stdin=subprocess.DEVNULL)
+        except FileNotFoundError:
+            return False
+        if ran.returncode == 0:
+            shutil.copy(video, target)
+        return ran.returncode == 0
+
+
+def title_of(name):
+    return re.sub(r"\bCi\b|\bci\b", "CI", Path(name).stem.replace("-", " ").capitalize())
 
 
 def moving_picture(video, target):
@@ -91,6 +118,13 @@ def run_script(repo, name, out):
             files.append(target.with_suffix(".jpg").name)
         elif path.suffix == ".txt":
             words.append(path.read_text())
+    if ran.stdout.strip() and not files:
+        video = out / f"{short}.mp4"
+        if video_of_text(repo, title_of(name), ran.stdout, video):
+            moving_picture(video, video.with_suffix(".gif"))
+            files += [video.name, video.with_suffix(".gif").name]
+        else:
+            print(f"there is no video of what {name} printed: the lines above say why", flush=True)
     return {"script": name, "about": about(repo / name), "passed": ran.returncode == 0, "printed": ran.stdout[-LONGEST:],
             "files": sorted(files), "words": "\n\n".join(words)[:LONGEST]}
 
@@ -120,27 +154,43 @@ def folded(title, body):
     return f"<details><summary>{title}</summary>\n\n{body}\n\n</details>"
 
 
+def shown(entry, raw, blob):
+    """What one script made: the pictures, and below them the texts, folded."""
+    # The top of a script says what it shows, then when it fails, and then what it needs. A reader wants the first part.
+    said, *rest = re.split(r"(?=\bIt fails (?:when|if)\b|\bNeeds )", entry["about"], maxsplit=1)
+    parts = ["**This script failed, so what you see here may be incomplete.**"] if not entry["passed"] else []
+    parts.append(plain(said.strip()))
+    for file in entry["files"]:
+        if file.endswith(PICTURES):
+            video = str(Path(file).with_suffix(".mp4"))
+            parts.append(f"![What {entry['script']} made. The text above says what it shows.]({raw}/{file})")
+            if video in entry["files"]:
+                parts.append(f"[Play the video]({blob}/{video})")
+    if entry["words"].strip():
+        parts.append(folded("The video as text", block(entry["words"])))
+    if entry["printed"].strip():
+        printed = block(entry["printed"])
+        parts.append(folded("What the script printed", printed) if entry["files"] and entry["passed"] else printed)
+    if rest:
+        parts.append(folded("How this can fail, and how to run it", plain(rest[0].strip())))
+    return parts
+
+
 def comment(found, head, raw, blob, run):
     """The text of the comment. `raw` and `blob` are the addresses of the files: as they are, and on a page of GitHub."""
-    parts = [MARK, "## Evidence", f"CI made this at commit {head[:10]}. [Everything that it printed]({run})."]
-    for entry in found:
-        name = Path(entry["script"]).stem
-        parts.append(f"### {name.replace('-', ' ').capitalize()}")
-        if not entry["passed"]:
-            parts.append("**This script failed, so what you see here may be incomplete.**")
-        parts.append(plain(entry["about"]))
-        for file in entry["files"]:
-            if file.endswith(PICTURES):
-                video = str(Path(file).with_suffix(".mp4"))
-                parts.append(f"![What {entry['script']} made. The text above says what it shows.]({raw}/{file})")
-                if video in entry["files"]:
-                    parts.append(f"[Play the video]({blob}/{video})")
-        if entry["words"].strip():
-            parts.append(folded("The video as text", block(entry["words"])))
-        if entry["printed"].strip():
-            printed = block(entry["printed"])
-            parts.append(printed if not entry["files"] else folded("What the script printed", printed))
-    return "\n\n".join(parts) + "\n"
+    parts = [MARK, "## Evidence"]
+    for n, entry in enumerate(found):
+        title = title_of(entry["script"])
+        # A failure is never folded.
+        if n == 0 or not entry["passed"]:
+            parts += [f"### {title}", *shown(entry, raw, blob)]
+        else:
+            parts.append(folded(f"<b>{title}</b>", "\n\n".join(shown(entry, raw, blob))))
+    parts.append(f"CI made this at commit {head[:10]}. [Everything that it printed]({run}).")
+    text = "\n\n".join(parts) + "\n"
+    if len(text) > LONGEST_COMMENT and any(entry["printed"] or entry["words"] for entry in found[1:]):
+        return comment([found[0], *({**entry, "printed": "", "words": ""} for entry in found[1:])], head, raw, blob, run)
+    return text
 
 
 def checked(out):

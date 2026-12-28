@@ -30,7 +30,8 @@ and then what the gates said about earlier attempts. A brief with `answer` holds
   put into `shown_by` how the change is shown, because the owner reads evidence faster than code. Name a script
   `evidence/<name>.sh` when it is in `outputs`. Its first comment says in one or two sentences what it shows, in words for a
   person who does not read code. It shows the real thing, such as a picture of the page or what the program prints, and it
-  fails when the change does not work. It writes files only into `evidence/`. Run it once. When a person can see no
+  fails when the change does not work. What it prints becomes a video: a line that starts with `# ` is a caption in plain
+  words, a command starts with `$ `, and few lines are read better than many. It writes files only into `evidence/`. Run it once. When a person can see no
   difference, write `nothing to see, <reason>`.
 - Follow `CLAUDE.md` for names, comments and writing.
 </rules>

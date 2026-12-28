@@ -5,7 +5,7 @@
 // Nothing is drawn that is not in the record: a caption belongs to an event, and the script stops when that event is
 // missing or when the record does not show what the caption says.
 import { readFile } from 'node:fs/promises';
-import { must, video } from './video.mjs';
+import { must, video } from '../scripts/page_check/video.mjs';
 
 const [source, target] = process.argv.slice(2);
 const D = JSON.parse(await readFile(source, 'utf8'));

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Show how a visible change gets its evidence in a new project from the template. A stand-in session changes a page and first says
 # nothing about it, so the gate sends it back. Then it names a script, pdd writes that into the commit, and CI's script makes the
-# text of the comment. It fails when the first try passes, or when the comment lacks the evidence. Needs cargo, python3 and a
+# text of the comment. It fails when the first try passes, or when the comment lacks the evidence. Needs cargo, npm, ffmpeg, a browser (CHROME), python3 and a
 # network for the pinned Copier, or COPIER.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -57,10 +57,10 @@ open("pdd.toml", "w").write(text)
 EOF
 commit "a task"
 base=$(git rev-parse HEAD)
-printf 'The project says that a change in src/pages/ is visible:\n%s\n\n' "$(grep ^paths trusted.toml)"
+printf '# The project says that a change in src/pages/ is visible:\n%s\n\n' "$(grep ^paths trusted.toml)"
 
 "$pdd" run say-the-hours > "$work/end" || { cat "$work/end" >&2; exit 1; }
-printf 'The first session changed the page and said nothing about evidence. The gates of both sessions:\n'
+printf '# The first session changed the page and said nothing about evidence. The gates of both sessions:\n'
 python3 - <<'EOF'
 import json
 lines = [json.loads(line) for line in open("plan/events.jsonl")]
@@ -71,12 +71,13 @@ for gate, result in gates:
 assert any(g == "shown" and r == "fail" for g, r in gates) and gates[-1][1] == "pass", gates
 EOF
 change=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$work/end")
-printf '\nThe second session named a script. pdd wrote the commit:\n'
+printf '\n# The second session named a script. pdd wrote the commit:\n'
 git log -1 --format=%B "$change" | sed 's/^/    /'
 git -c user.name=x -c user.email=x@invalid merge -q "$change"
 
+npm ci --silent --ignore-scripts --no-audit --no-fund --prefix .pdd/tools/page_check
 python3 .pdd/tools/evidence.py make --base "$base" "$work/out" > /dev/null
-printf 'What the comment on the pull request then says:\n\n'
+printf '# What the comment on the pull request then says:\n\n'
 python3 -I - "$work/out" "$PWD/.pdd/tools" <<'EOF' | tee "$work/comment" | sed 's/^/    /'
 import sys
 from pathlib import Path
