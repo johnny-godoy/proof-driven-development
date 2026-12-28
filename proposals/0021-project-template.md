@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-27), as orchestrator |
 | Method | `docs/method.md` at `3b2667cac305cf2dc1ac3c3b2d0af5a861fcb7f9`, sections "Packaging" and "The engineering standard" |
@@ -197,3 +197,4 @@ Read on 2026-12-27, from the repository of Copier: its
 ## Change History
 
 - 2026-12-27: Draft. The owner asked for it in chat ("write the project template proposal").
+- 2026-12-28: Accepted. The owner merged this text, after the question whether they accept it with its three recommendations.
