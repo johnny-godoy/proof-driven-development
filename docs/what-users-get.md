@@ -19,6 +19,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | One format for each pull request | `pdd init`, for a project on GitHub or GitLab |
 | The same checks and evidence on GitLab, with links in the merge request | `pdd init --ci gitlab` |
 | The gates that check each step of a unit, with their examples of bad work | `pdd init --proofs` |
+| A check in CI that the approved text of a unit did not change: its statements, its spec and the wrong versions that they refuse | The gate `approved`, after `pdd init --proofs` |
 | The table of claims, with the strength of the evidence for each one, and a gate that refuses a wrong table | `pdd claims`, after `pdd init --proofs` |
 | CI that runs only what a change can affect, with one table that says why | `pdd ci`, and the workflow that `pdd init` writes |
 | A visible change says how it is shown, and the evidence is in the pull request | The gate `shown`, the field `shown_by` in the result of a session, and the workflow `evidence.yml`, after `pdd init --visible PATH` |
@@ -35,7 +36,6 @@ There is no release yet, so "has it" means that it is in the program or in the p
 
 | Improvement | What this repository has | What is missing for a user |
 | --- | --- | --- |
-| A check in CI that an approved statement did not change | The gates `frozen`, `diff` and `mutant-count` in stage 0 | A gate in the template. pdd itself refuses such a change in a session, but not in a pull request that a person makes |
 | A check that a page works for everyone | `scripts/page_check/` | Nothing for the pages of pdd, which are checked here. A project with pages of its own could use the check |
 
 `pdd init` writes the files of `template/`, so a file there reaches every project ([proposal 0022](../proposals/0022-setup-without-copier.md)).

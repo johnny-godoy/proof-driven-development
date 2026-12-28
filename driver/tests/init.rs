@@ -420,7 +420,7 @@ fn a_project_gets_the_files_of_the_parts_that_it_wants() {
         assert!(done.written.iter().any(|f| f == file), "{file}: {:?}", done.written);
     }
     let kinds = done.check.as_ref().unwrap();
-    assert_eq!(kinds[0].gates, ["shown", "tests", "claims"]);
+    assert_eq!(kinds[0].gates, ["shown", "approved", "tests", "claims"]);
     assert!(kinds.iter().all(|k| k.kind == "code" || !k.gates.is_empty()), "each step of a unit has its gate: {kinds:?}");
     let now = content(&dir);
     let text = |file: &str| String::from_utf8(now[file].clone()).unwrap();

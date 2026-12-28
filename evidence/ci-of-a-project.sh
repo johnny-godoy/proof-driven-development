@@ -32,7 +32,7 @@ mkdir -p docs && echo "Bring your card." > docs/guide.md && commit "a guide"
 ! grep -q '^| pass | unit-' "$work/said" || { echo "a gate of a unit ran for a guide" >&2; exit 1; }
 
 change "2. Somebody changes the unit:"
-sed -i 's|^/// R1: a debt comes first|/// R1: the debt comes first|' core/src/library/spec.rs && commit "a comment in the spec"
+printf '// The desk calls this.\n' >> core/src/library/ask.rs && commit "a comment in the code"
 "$pdd" ci --base main
 
 change "3. Somebody allows one book too many in a statement, and tells the gate that statements are harmless:"
