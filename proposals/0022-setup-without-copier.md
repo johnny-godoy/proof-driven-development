@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-28), as orchestrator |
 | Method | `docs/method.md` at `3b2667cac305cf2dc1ac3c3b2d0af5a861fcb7f9`, section "Packaging" |
@@ -157,3 +157,5 @@ The template of proposal 0021 stays the source of the files, so none of its work
 
 - 2026-12-28: First version, after the owner said that a user should need only the plugin, that init should set up the files and the
   CI, and that it should work on GitLab too, with the focus on GitHub.
+- 2026-12-28: Accepted. The owner merged this text, after the question whether they accept it.
+- 2026-12-28: Part 1 is built: `pdd init` writes the files, with CI for GitHub and `.pdd/ci_setup.sh`.

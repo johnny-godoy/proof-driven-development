@@ -1,6 +1,7 @@
 //! `pdd init`: prepare a project (proposal 0012, part 2).
 //!
-//! It writes `pdd.toml`, the lines for `.gitignore`, and one gate that runs the project's tests, with one negative control.
+//! It writes `pdd.toml`, the lines for `.gitignore`, and one gate that runs the project's tests, with one negative control. It also
+//! writes the files for CI, for proofs and for the evidence of visible changes, as the owner wants them (proposal 0022).
 //! It changes no file that exists: it prints what it would have written there.
 //!
 //! The gate is tried before it is written, in a clone of the commit HEAD, because the driver runs gates in such a clone.
@@ -12,6 +13,7 @@ use crate::gates::{checkout, clone_at, control_dir, run_gate, BASE};
 use crate::git::{git, git_bytes, git_line};
 use crate::receipts::{hex, sha256};
 use crate::start::{check, KindPlan};
+use crate::template::{self, ci_of, is_a_beginning, valid_visible, Ci, Parts};
 use crate::worker::stop_marked;
 use jiff::tz::TimeZone;
 use pdd_core::gate_plan::spec::GateResult;
@@ -40,6 +42,8 @@ pub struct Wanted {
     pub says: Option<String>,
     /// The owner's time zone. Without it, the one of this computer.
     pub time_zone: Option<String>,
+    /// What the project gets beside the gate for its tests.
+    pub parts: Parts,
 }
 
 /// A file that exists with another content, and what `pdd init` would have written.
@@ -59,6 +63,8 @@ pub struct Prepared {
     /// Whether the gate is in the project. It is not when one of its files exists with another content, because a mix of
     /// old and new files is a gate that nobody tried.
     pub has_gate: bool,
+    /// Files that were not written because another file of pdd, on which they depend, exists with another content.
+    pub held_back: Vec<String>,
     pub time_zone: String,
     pub warnings: Vec<String>,
     /// The result of `pdd check` afterwards.
@@ -116,14 +122,16 @@ fn toml_text(text: &str) -> String {
     toml::Value::from(text).to_string()
 }
 
-fn project_file(test: &str, zone: &str) -> String {
+fn project_file(test: &str, zone: &str, parts: &Parts) -> String {
     let tool = test_tool(test);
     let note = if tool.is_some() { "" } else { "# Add a rule for your test command, so a session can run it before the gate does.\n" };
-    let tools = format!("Read,Grep,Glob,Edit,Write{}", tool.unwrap_or_default());
+    let own_check = if parts.proofs { ",Bash(python3 .pdd/tools/unit_gate.py:*)" } else { "" };
+    let own_evidence = if parts.visible.is_empty() { "" } else { ",Bash(bash evidence/*)" };
+    let tools = format!("Read,Grep,Glob,Edit,Write{}{own_check}{own_evidence}", tool.unwrap_or_default());
     format!(
         "# The configuration of pdd for this project.\n\n\
-         # How often a session may try again when a gate fails, for each kind of operation. The steps of a unit get their gates\n\
-         # from the project template of pdd.\n\
+         # How often a session may try again when a gate fails, for each kind of operation. The steps of a unit have\n\
+         # gates in a project with proofs.\n\
          [budgets.retries]\ncode = 2\nunit-spec = 2\nunit-statements = 2\nunit-attack = 2\nunit-kill = 2\nunit-code = 2\n\n\
          # A due date in an answer counts in these days.\n\
          [humans.owner]\ntime_zone = {}\n\n\
@@ -217,7 +225,7 @@ fn reason_in(output: &str) -> Option<&str> {
 
 /// Try the gate in a clone of the commit HEAD. The tests must pass there. In the copy of the project that a control uses,
 /// they must pass without the broken file and fail with it, so the file is the only reason.
-fn try_gate(repo: &Path, files: &[NewFile], wanted: &Wanted, timeout: Duration) -> Result<(), Refused> {
+fn try_gate(repo: &Path, files: &[NewFile], others: &[NewFile], wanted: &Wanted, timeout: Duration) -> Result<(), Refused> {
     let clone = clone_at(repo, "HEAD")?;
     let dir = clone.path();
     let path = &wanted.broken_path;
@@ -226,7 +234,10 @@ fn try_gate(repo: &Path, files: &[NewFile], wanted: &Wanted, timeout: Duration) 
     }
     // The gate must be the one that `pdd init` writes, also when the project has one with this name.
     remove(&dir.join(".pdd"))?;
-    for file in files {
+    // The other files are there too, because the tests must also pass beside them.
+    let new = others.iter().filter(|f| existing(dir, f).is_none());
+    let files: Vec<&NewFile> = files.iter().chain(new).collect();
+    for file in &files {
         write_new(dir, file)?;
     }
     let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
@@ -236,7 +247,7 @@ fn try_gate(repo: &Path, files: &[NewFile], wanted: &Wanted, timeout: Duration) 
     git_bytes(dir, &[&who[..], &["commit", "-q", "--no-verify", "--allow-empty", "-m", "try the gate"]].concat())?;
     let commit = git_line(dir, &["rev-parse", "HEAD"])?;
     let base = checkout(dir, &commit)?;
-    if let Some(file) = files.iter().find(|f| fs::read(base.path().join(&f.path)).ok().as_ref() != Some(&f.content)) {
+    if let Some(file) = files.iter().find(|f| f.path.starts_with(".pdd/") && fs::read(base.path().join(&f.path)).ok().as_ref() != Some(&f.content)) {
         let why = "git changes this file when it checks it out, for example its line ends: add the line '.pdd/** -text' to \
                    .gitattributes and commit it";
         return Err(format!("{}: {why}", file.path).into());
@@ -273,7 +284,8 @@ fn try_gate(repo: &Path, files: &[NewFile], wanted: &Wanted, timeout: Duration) 
     if !matches!(result, GateResult::Pass) {
         let plain = clone_at(repo, "HEAD")?;
         if matches!(run(plain.path(), base.path()).0, GateResult::Pass) {
-            let why = "your tests pass, but not when the files of pdd are there: they also read .pdd/, so exclude that directory";
+            let why = "your tests pass, but not when the files of pdd are there: they also read .pdd/ or another new file, so \
+                       exclude that directory or file";
             return refuse(why.into(), output);
         }
         return refuse(
@@ -340,9 +352,28 @@ fn gate_with_this_name(repo: &Path) -> Option<String> {
 }
 
 /// The lines of `.gitignore` that are missing, and the whole file when there is none.
-fn ignore_lines(repo: &Path) -> Vec<&'static str> {
+fn ignore_lines(repo: &Path, proofs: bool) -> Vec<&'static str> {
     let now = fs::read_to_string(repo.join(".gitignore")).unwrap_or_default();
-    IGNORED.into_iter().filter(|l| !now.lines().any(|have| have.trim_end() == *l)).collect()
+    let has = |l: &str| now.lines().any(|have| have.trim_end() == l);
+    let mut lines: Vec<_> = IGNORED.into_iter().filter(|l| !has(l)).collect();
+    if proofs && !["target", "target/", "/target", "/target/"].into_iter().any(has) {
+        lines.push("target/");
+    }
+    lines
+}
+
+/// Whether the project has a format for its pull requests, in one of the places and spellings that GitHub knows.
+fn has_pull_request_format(repo: &Path) -> bool {
+    ["", ".github", "docs"].iter().filter_map(|d| fs::read_dir(repo.join(d)).ok()).flatten().flatten().any(|e| {
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        name.starts_with("pull_request_template")
+    })
+}
+
+/// Whether the directory core/ is free, or holds the crate that pdd put there.
+fn core_is_ours(repo: &Path) -> bool {
+    let has = |text: String| text.lines().any(|l| l.trim() == "name = \"pdd_core\"");
+    fs::symlink_metadata(repo.join("core")).is_err() || fs::read_to_string(repo.join("core/Cargo.toml")).is_ok_and(has)
 }
 
 /// Prepare the project at `repo`. `timeout` is for one run of its tests.
@@ -371,20 +402,25 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
     if wanted.says.as_ref().is_some_and(|s| s.trim().is_empty() || s.contains(['\n', '\r'])) {
         return Err("--says must be one line of text".to_string().into());
     }
+    if let Some(path) = wanted.parts.visible.iter().find(|p| !valid_visible(p)) {
+        return Err(format!("--visible '{path}' must be a directory of the project with a / at its end, or a file, and no pattern").into());
+    }
     let zone = time_zone(wanted.time_zone.as_deref())?;
+    let ci = wanted.parts.ci.unwrap_or_else(|| ci_of(repo));
 
     // Without --says, any text will do, because the trial then ends with the question for it.
     let gate = gate_files(wanted, wanted.says.as_deref().unwrap_or(""));
-    if let Some((file, rule)) = gate.iter().find_map(|f| Some((&f.path, ignored_by(repo, &f.path)?))) {
-        return Err(format!("the gate must be in a commit, but git ignores {file} because of this rule: {rule}").into());
+    let others: Vec<NewFile> = template::files(&wanted.parts, ci).into_iter().map(|(path, content)| NewFile { path, content }).collect();
+    if let Some((file, rule)) = gate.iter().chain(&others).find_map(|f| Some((&f.path, ignored_by(repo, &f.path)?))) {
+        return Err(format!("the files of pdd must be in a commit, but git ignores {file} because of this rule: {rule}").into());
     }
     stop_marked(&mark(repo))?;
-    try_gate(repo, &gate, wanted, timeout)?;
+    try_gate(repo, &gate, &others, wanted, timeout)?;
 
     let (mut written, mut already_there, mut not_written) = (Vec::new(), Vec::new(), Vec::new());
     let has_gate = !gate.iter().any(|f| existing(repo, f) == Some(false));
-    let mut files = vec![(true, new_file("pdd.toml", project_file(&wanted.test, &zone)))];
-    let lines = ignore_lines(repo);
+    let mut files = vec![(true, new_file("pdd.toml", project_file(&wanted.test, &zone, &wanted.parts)))];
+    let lines = ignore_lines(repo, wanted.parts.proofs);
     if !lines.is_empty() {
         files.push((true, new_file(".gitignore", format!("# Files of pdd that nobody commits\n{}\n", lines.join("\n")))));
     }
@@ -400,7 +436,43 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
         }
     }
 
+    let mut held_back = Vec::new();
+    // The gates call the tools, and their controls show that they work. So a mix of old and new ones is something that nobody tried.
+    let is_tool = |f: &NewFile| [".pdd/tools/", ".pdd/controls/", ".pdd/schemas/"].iter().any(|d| f.path.starts_with(d));
+    let tools_fit = !others.iter().any(|f| is_tool(f) && existing(repo, f) == Some(false));
+    let (core_fits, has_format) = (core_is_ours(repo), has_pull_request_format(repo));
+    for file in others {
+        let fits = if file.path.starts_with("core/") { core_fits } else { tools_fit || !file.path.starts_with(".pdd/") || is_a_beginning(&file.path) };
+        let there = match existing(repo, &file) {
+            None if has_format && file.path == ".github/pull_request_template.md" => Some(false),
+            there => there,
+        };
+        match there {
+            Some(true) => already_there.push(file.path),
+            Some(false) if is_a_beginning(&file.path) && fits => already_there.push(file.path),
+            None if fits => {
+                write_new(repo, &file).map_err(|e| format!("{e}. These files were written before: {written:?}"))?;
+                written.push(file.path);
+            }
+            Some(false) if fits || is_tool(&file) => {
+                not_written.push(NotWritten { file: file.path, content: String::from_utf8_lossy(&file.content).into_owned() })
+            }
+            _ => held_back.push(file.path),
+        }
+    }
+
     let mut warnings = Vec::new();
+    if ci == Ci::None && wanted.parts.ci.is_none() {
+        warnings.push("the address of this repository names no system that pdd has CI files for. Let your CI run: pdd ci --base REV".into());
+    }
+    if wanted.parts.proofs {
+        if !core_fits {
+            warnings.push("the directory core/ holds something else, and pdd needs that place for its verified crate".into());
+        }
+        if !fs::read_to_string(repo.join("Cargo.toml")).unwrap_or_default().contains("\"core\"") {
+            warnings.push("your Cargo.toml is unchanged: add \"core\" to the members of its [workspace]".into());
+        }
+    }
     let plan = git_bytes(repo, &["ls-files", "-z", "--", "plan"])?;
     if String::from_utf8_lossy(&plan).split('\0').any(|p| !p.is_empty() && !["plan/operations/", "plan/units/"].iter().any(|own| p.starts_with(own))) {
         warnings.push("your project has files in plan/, where the driver also writes its own".into());
@@ -411,13 +483,13 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
         warnings.push(format!("{why}: {rule}. Remove it: the line 'plan/*' does the same and lets the tasks through"));
     }
     let check = load(repo).and_then(|c| check(&c));
-    Ok(Prepared { written, already_there, not_written, has_gate, time_zone: zone, warnings, check })
+    Ok(Prepared { written, already_there, not_written, has_gate, held_back, time_zone: zone, warnings, check })
 }
 
 impl Prepared {
     /// The report as JSON, and whether the project is ready.
     pub fn report(&self) -> (serde_json::Value, bool) {
-        let ready = self.has_gate && self.check.is_ok();
+        let ready = self.has_gate && self.held_back.is_empty() && self.check.is_ok();
         let next = if self.check.is_err() {
             "the configuration has the problems listed in check: solve them, and type: pdd check"
         } else if !ready {
@@ -435,6 +507,7 @@ impl Prepared {
         let json = json!({
             "init": if ready { "done" } else { "not complete" },
             "written": self.written, "already_there": self.already_there, "not_written": self.not_written,
+            "held_back": self.held_back,
             "time_zone": self.time_zone, "warnings": self.warnings, "check": check, "next": next,
         });
         (json, ready)

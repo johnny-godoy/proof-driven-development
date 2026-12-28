@@ -1,30 +1,26 @@
 #!/bin/bash
-# Show how a visible change gets its evidence in a new project from the template. A stand-in session changes a page and first says
-# nothing about it, so the gate sends it back. Then it names a script, pdd writes that into the commit, and CI's script makes the
-# text of the comment. It fails when the first try passes, or when the comment lacks the evidence. Needs cargo, npm, ffmpeg, a browser (CHROME), python3 and a
-# network for the pinned Copier, or COPIER.
+# Show how a visible change gets its evidence in a new project. A stand-in session changes a page and first says nothing about it,
+# so the gate sends it back. Then it names a script, pdd writes that into the commit, and CI's script makes the text of the
+# comment. It fails when the first try passes, or when the comment lacks the evidence. Needs cargo, npm,
+# ffmpeg, a browser (CHROME) and python3.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cargo build -q --locked -p pdd-driver
 pdd="$(realpath "${CARGO_TARGET_DIR:-target}")/debug/pdd"
-copier="${COPIER:-$(bash stage0/install_copier.sh "$work/copier")}"
-git clone -q . "$work/pdd" 2>/dev/null
-git -C "$work/pdd" checkout -q -B main
 git init -q -b main "$work/project"
 cd "$work/project"
 commit() { git add -A && git -c user.name=x -c user.email=x@invalid commit -q -m "$1"; }
 export PYTHONDONTWRITEBYTECODE=1
 
-"$copier" copy --quiet --defaults --data proofs=false --data "visible=src/pages/" --vcs-ref HEAD "git+file://$work/pdd" .
 mkdir -p src/pages tests .claude/agents plan/operations
 echo "<h1>Library</h1>" > src/pages/home.html
 echo 'for t in tests/*.sh; do sh "$t" || exit 1; done' > test.sh
 echo 'grep -q "<h1>" src/pages/home.html' > tests/home.sh
 commit "the project"
 echo 'echo "pdd_control fails"; exit 1' > "$work/control.sh"
-"$pdd" init --test "sh {base}/test.sh" --broken "$work/control.sh" --as tests/pdd_control.sh --says "pdd_control fails" --time-zone UTC > "$work/init" || { cat "$work/init"; exit 1; }
+"$pdd" init --test "sh {base}/test.sh" --broken "$work/control.sh" --as tests/pdd_control.sh --says "pdd_control fails" --time-zone UTC --visible src/pages/ --ci none > "$work/init" || { cat "$work/init"; exit 1; }
 echo "You write the code." > .claude/agents/implementer.md
 echo "You review." > .claude/agents/reviewer.md
 cat > plan/operations/say-the-hours.toml <<'EOF'

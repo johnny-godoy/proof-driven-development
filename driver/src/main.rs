@@ -1,8 +1,9 @@
 //! The `pdd` command.
 //!
-//! - `pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME]`: prepare the project in this
-//!   directory (proposal 0012, part 2). COMMAND runs its tests. With FILE at PATH they must fail and print TEXT. It tries
-//!   both, writes only files that do not exist, and prints what it did as JSON.
+//! - `pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] [--ci github|none] [--proofs]
+//!   [--visible PATH]...`: prepare the project in this directory (proposals 0012 and 0022). COMMAND runs its tests. With FILE at
+//!   PATH they must fail and print TEXT. It tries both, writes only files that do not exist, and prints what it did as JSON. It
+//!   also writes the files for CI, for proofs, and for the evidence of a change under a visible PATH.
 //! - `pdd --version`: print the version, for example "pdd 0.1.0". The plugin and this program must fit.
 //! - `pdd check [REPO]`: read and check the configuration, and print the plan and the retry budget of every kind as
 //!   JSON.
@@ -55,13 +56,15 @@ use pdd_driver::interview::{check_files, make_round, Round};
 use pdd_driver::operation::{answer_operation, AnswerEnd, RunEnd, Settings};
 use pdd_driver::questions::{read_answers, waiting};
 use pdd_driver::run::{run_operation, run_plan, run_unit, OpenApproval, PlanEnd, UnitEnd};
+use pdd_driver::template::{Ci, Parts};
 use pdd_driver::unit_decision::{leave_decision, UnitDecision, Wish};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] | \
+const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --says TEXT [--time-zone NAME] \
+                     [--ci github|none] [--proofs] [--visible PATH]... | \
                      pdd check [REPO] | pdd run | pdd run OPERATION-OR-UNIT [REPO] | pdd answer FILE [REPO] | \
                      pdd decide UNIT --text N approve|more-rounds | \
                      pdd decide UNIT --text N change-statements|change-spec|redo-code --why TEXT | \
@@ -437,25 +440,43 @@ fn change(verb: &str, end: &str, target: &str, made: Result<Change, String>) -> 
     ExitCode::from(code)
 }
 
-/// Read the options of `pdd init`. Each one has a value and comes at most once. `None` is a usage error.
+/// Read the options of `pdd init`. Each one comes at most once, but `--visible` can come again. `None` is a usage error.
 fn init_options(args: &[&str]) -> Option<(Wanted, PathBuf)> {
-    let (mut test, mut broken, mut path, mut says, mut time_zone) = (None, None, None, None, None);
-    let (pairs, rest) = args.as_chunks::<2>();
-    for [name, value] in pairs {
+    let (mut test, mut broken, mut path, mut says, mut time_zone, mut ci) = (None, None, None, None, None, None);
+    let mut parts = Parts::default();
+    let mut args = args.iter();
+    while let Some(name) = args.next() {
+        if *name == "--proofs" {
+            if std::mem::replace(&mut parts.proofs, true) {
+                return None;
+            }
+            continue;
+        }
+        let value = args.next()?.to_string();
         let place = match *name {
+            "--visible" => {
+                parts.visible.push(value);
+                continue;
+            }
             "--test" => &mut test,
             "--broken" => &mut broken,
             "--as" => &mut path,
             "--says" => &mut says,
             "--time-zone" => &mut time_zone,
+            "--ci" => &mut ci,
             _ => return None,
         };
-        if place.replace(value.to_string()).is_some() {
+        if place.replace(value).is_some() {
             return None;
         }
     }
-    let wanted = Wanted { test: test?, broken: Vec::new(), broken_path: path?, says, time_zone };
-    rest.is_empty().then_some((wanted, broken?.into()))
+    parts.ci = match ci.as_deref() {
+        None => None,
+        Some("github") => Some(Ci::GitHub),
+        Some("none") => Some(Ci::None),
+        Some(_) => return None,
+    };
+    Some((Wanted { test: test?, broken: Vec::new(), broken_path: path?, says, time_zone, parts }, broken?.into()))
 }
 
 fn prepare(mut wanted: Wanted, broken: &Path) -> ExitCode {

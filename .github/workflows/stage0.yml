@@ -5,7 +5,7 @@
 # - unit: judges the spec mutants of a unit, or makes its code mutants. trusted.toml says how many jobs share that.
 # - driver: verifies the core, and builds and tests the driver against it (proposal 0009).
 # - plugin: checks the plugin with a pinned Claude Code, which needs no sign-in (proposal 0012).
-# - template: makes projects from the template with a pinned Copier, and checks them (proposal 0021).
+# - template: sets up projects with `pdd init`, and checks them (proposals 0021 and 0022).
 # - mutants: six jobs share the code mutants of every unit, and judge them (proposal 0016).
 # - stage0: the last job. It runs the other gates on the change, and says whether the whole run passed.
 # A change to this file goes through a proposal or a direct approval of the owner (CLAUDE.md).
@@ -280,7 +280,10 @@ jobs:
       - name: Install the pinned Copier
         run: echo "COPIER=$(bash stage0/install_copier.sh "$RUNNER_TEMP/copier")" >> "$GITHUB_ENV"
 
-      - name: Projects from the template are complete, verify, and keep the user's changes in an update
+      - name: Build pdd
+        run: cargo build --locked -p pdd-driver
+
+      - name: New projects are complete, verify, and keep the user's changes in an update
         run: python3 stage0/try_template.py
 
   mutants:

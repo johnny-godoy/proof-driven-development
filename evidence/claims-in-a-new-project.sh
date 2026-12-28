@@ -1,21 +1,22 @@
 #!/bin/bash
-# Show `pdd claims` in a new project from the template: first with a small finished unit and a claim about it, and then after somebody
-# broke what the claim's test looks at. It fails when the first table is refused, or when the second one is not. Needs cargo, VERUS,
-# python3 and a network for the pinned Copier, or COPIER.
+# Show `pdd claims` in a new project: first with a small finished unit and a claim about it, and then after somebody broke what
+# the claim's test looks at. It fails when the first table is refused, or when the second one is not. Needs cargo, VERUS and
+# python3.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cargo build -q --locked -p pdd-driver
 pdd="$(realpath "${CARGO_TARGET_DIR:-target}")/debug/pdd"
-copier="${COPIER:-$(bash stage0/install_copier.sh "$work/copier")}"
-git clone -q . "$work/pdd" 2>/dev/null
-git -C "$work/pdd" checkout -q -B main
+unset CARGO_TARGET_DIR
+here=$PWD
 git init -q "$work/project"
 cd "$work/project"
-"$copier" copy --quiet --defaults --vcs-ref HEAD "git+file://$work/pdd" .
-cp -r .pdd/tools/example_unit/. .
-printf '[budgets.retries]\ncode = 2\n[humans.owner]\ntime_zone = "UTC"\n[pool]\nsessions = 1\n[worker]\ncommand = ["claude"]\ntimeout_seconds = 60\n' > pdd.toml
+mkdir core && cp "$here/template/core/Cargo.toml" core/ && cp -r "$here/scripts/example_unit/." .
+echo target/ > .gitignore && git add -A && git -c user.name=x -c user.email=x@invalid commit -q -m "the project"
+printf '#[test]\nfn pdd_control() { panic!("this control must fail") }\n' > "$work/control.rs"
+"$pdd" init --test "cargo test -q --offline" --broken "$work/control.rs" --as desk/tests/pdd_control.rs \
+    --says "pdd_control" --time-zone UTC --proofs --ci none > "$work/init" || { cat "$work/init" >&2; exit 1; }
 export PYTHONDONTWRITEBYTECODE=1
 
 echo "# A new project with one small unit, and one claim about the whole program."

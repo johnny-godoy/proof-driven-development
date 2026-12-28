@@ -1,18 +1,19 @@
 #!/bin/bash
-# Show the gates of a unit in a new project that has no unit yet. Each gate refuses its examples of bad work, for the reason that the
-# example names, and accepts a good unit. It fails when a gate gives another answer. Needs VERUS, python3 and a network for the
-# pinned Copier, or COPIER.
+# Show the gates of a unit in a new project that has no unit yet. Each gate refuses its examples of bad work, for the reason that
+# the example names, and accepts a good unit. It fails when a gate gives another answer. Needs cargo, VERUS and python3.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-copier="${COPIER:-$(bash stage0/install_copier.sh "$work/copier")}"
-git clone -q . "$work/pdd" 2>/dev/null
-git -C "$work/pdd" checkout -q -B main
+cargo build -q --locked -p pdd-driver
+pdd="$(realpath "${CARGO_TARGET_DIR:-target}")/debug/pdd"
 git init -q "$work/project"
 cd "$work/project"
-"$copier" copy --quiet --defaults --vcs-ref HEAD "git+file://$work/pdd" .
-echo "# A new project from the template. Its core has no unit:"
+echo '[ ! -e broken ] || { echo it is broken; exit 1; }' > test.sh && echo x > "$work/broken"
+git add -A && git -c user.name=x -c user.email=x@invalid commit -q -m "the project"
+"$pdd" init --test "sh {base}/test.sh" --broken "$work/broken" --as broken --says "it is broken" --time-zone UTC --proofs --ci none \
+    > "$work/init" || { cat "$work/init" >&2; exit 1; }
+echo "# A new project. Its core has no unit:"
 ls core/src | sed 's/^/    /'
 
 export PYTHONDONTWRITEBYTECODE=1

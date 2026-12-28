@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Make projects from the template, and check what a user gets (proposal 0021).
+"""Set up projects with `pdd init`, and check what a user gets (proposals 0021 and 0022).
 
-    COPIER=path/to/copier python3 stage0/try_template.py
+    PDD=path/to/pdd COPIER=path/to/copier python3 stage0/try_template.py
 
-It works on a clone of the commit HEAD, and checks:
+Without PDD, it builds the program. It checks:
 
-- for each combination of the answers, the project has exactly the files that FILES names, and no link and no line of the template
-  language is left in them;
+- for each combination of the parts, the project has exactly the files that FILES names, and no link;
 - a project with proofs verifies with the Verus that its own files install. VERUS can name an installed one, to save time;
 - the gates are the ones of this repository. In a project without a unit they refuse each example of bad work, and they
   accept a good unit;
 - a file that the user has already is not touched, when the template says that it is the user's;
-- an update brings the new version, keeps the changes of the user, and never touches the user's own files;
+- an update with Copier, which goes away with part 2 of proposal 0022, brings the new version, keeps the changes of the user, and never touches the user's own files;
 - Copier needs no --trust for any of this, so the template runs no code. A template with a task is refused, and the task does not run.
 
 Exit code 0 is pass and 1 is fail.
 """
 
+import json
 import os
 import re
 import shutil
@@ -30,7 +30,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 COPIER = os.environ.get("COPIER", "copier")
-ANSWERS = ".copier-answers.yml"
 STEPS = ("spec", "statements", "attack", "kill", "code")
 TOOLS = ("check_statements.py", "claims.py", "gate_axioms.py", "install_verus.sh", "judge_mutant.py", "lib.py", "mutate_code.py",
          "mutate_spec.py", "pins.toml", "run_mutants.py", "rust_shapes.py", "unit_gate.py")
@@ -45,12 +44,13 @@ def below(place, pattern, to=None):
 
 # Which answer brings which files.
 FILES = {
-    None: [ANSWERS],
+    None: [".gitignore", "pdd.toml", "test.sh", ".pdd/run_tests.sh", ".pdd/gates/tests.toml",
+           *(f".pdd/controls/tests/broken-file/{name}" for name in ("content", "expect", "path"))],
     "proofs": ["Cargo.toml", "core/Cargo.toml", "core/src/lib.rs", "core/src/statements.rs", "rust-toolchain.toml", "trusted.toml",
                *(f".pdd/gates/unit-{step}.toml" for step in STEPS), ".pdd/gates/claims.toml", *below(".pdd/controls", "unit-*/**/*"),
                *below(".pdd/controls", "claims/**/*"), ".pdd/schemas/claims.schema.json",
                *(f".pdd/tools/{name}" for name in TOOLS), *below("scripts/example_unit", "**/*", ".pdd/tools/example_unit")],
-    "github": [".github/pull_request_template.md", ".github/workflows/pdd.yml"],
+    "github": [".pdd/ci_setup.sh", ".github/pull_request_template.md", ".github/workflows/pdd.yml"],
     "visible": ["trusted.toml", "evidence/.gitignore", ".pdd/gates/shown.toml", *below("stage0/controls/shown", "**/*", ".pdd/controls/shown"),
                 *(f".pdd/tools/{name}" for name in ("lib.py", "pins.toml", "gate_shown.py", "evidence.py", "page_check/package.json",
                                                     "page_check/package-lock.json", "page_check/picture.mjs", "page_check/record_output.mjs",
@@ -74,6 +74,27 @@ def commit(repo, message):
     run("git", "-c", "user.name=stage0", "-c", "user.email=stage0@invalid", "commit", "-q", "--allow-empty", "-m", message, at=repo)
 
 
+def program():
+    """The program pdd, built from this checkout when nobody names one."""
+    if "PDD" in os.environ:
+        return os.environ["PDD"]
+    run("cargo", "build", "-q", "--locked", "-p", "pdd-driver", at=HERE)
+    return str(HERE / os.environ.get("CARGO_TARGET_DIR", "target") / "debug/pdd")
+
+
+def set_up(pdd, place, answers):
+    """A new project with a small test, after `pdd init` with these parts."""
+    project = new_project(place, {"test.sh": "[ ! -e broken ] || { echo the file broken is here; exit 1; }\n"})
+    (project.parent / "broken").write_text("x\n")
+    parts = ["--ci", "github" if answers["github"] else "none", *(["--proofs"] if answers["proofs"] else []),
+             *(part for path in VISIBLE.split() if answers["visible"] for part in ("--visible", path))]
+    said = run(pdd, "init", "--test", "sh {base}/test.sh", "--broken", project.parent / "broken", "--as", "broken",
+               "--says", "the file broken is here", "--time-zone", "UTC", *parts, at=project)
+    if json.loads(said)["not_written"] or json.loads(said)["warnings"]:
+        raise SystemExit(f"FAIL  pdd init is not content with a new project:\n{said}")
+    return project
+
+
 def new_project(place, files=None):
     """A git repository of a user, with these files."""
     place.mkdir()
@@ -84,9 +105,8 @@ def new_project(place, files=None):
     return place
 
 
-def copy(source, project, ok=True, **answers):
-    data = [part for name, value in answers.items() for part in ("--data", f"{name}={(VISIBLE if value else '') if name == 'visible' else str(value).lower()}")]
-    return run(COPIER, "copy", "--defaults", "--vcs-ref", "HEAD", *data, f"git+file://{source}", ".", at=project, ok=ok)
+def copy(source, project, ok=True):
+    return run(COPIER, "copy", "--defaults", "--vcs-ref", "HEAD", f"git+file://{source}", ".", at=project, ok=ok)
 
 
 def files_of(project):
@@ -102,8 +122,6 @@ def check_files(project, answers):
     for name in found:
         if (project / name).is_symlink():
             problems.append(f"{name} is a link")
-        elif not name.startswith(".github/workflows/") and re.search(r"\{%|\{\{ *_", (project / name).read_text()):
-            problems.append(f"{name} holds a line of the template language")
     trusted = tomllib.loads((project / "trusted.toml").read_text()) if (project / "trusted.toml").exists() else {}
     if trusted != ({"allow": []} if answers["proofs"] else {}) | ({"shown": {"paths": VISIBLE.split()}} if answers["visible"] else {}):
         problems.append(f"trusted.toml holds {trusted}")
@@ -120,15 +138,17 @@ def verify(project, tmp):
     return [] if re.search(r"verification results:: \d+ verified, 0 errors", out) else [f"the core does not verify:\n{out[-1000:]}"]
 
 
-def check_gates(source, project):
+def check_gates(project):
     """What is wrong with the gates in a new project, which has no unit: they must refuse all their examples."""
     problems, controls = [], []
     for path in sorted((project / ".pdd/gates").glob("*.toml")):
         gate = tomllib.loads(path.read_text())
+        if path.stem == "tests":  # `pdd init` tried it.
+            continue
         controls += [(path.stem, gate["command"], c) for c in gate["negative_controls"]]
         if path.stem == "shown":  # Here it is a gate of stage 0.
             continue
-        ours = tomllib.loads((source / ".pdd/gates" / path.name).read_text().replace("{base}/scripts/", "{base}/.pdd/tools/"))
+        ours = tomllib.loads((HERE / ".pdd/gates" / path.name).read_text().replace("{base}/scripts/", "{base}/.pdd/tools/"))
         ours["harmless"] = gate.get("harmless")  # What no unit reads differs in each project.
         if path.stem == "claims":  # A project has other kinds of tasks, and other files.
             ours |= {"kinds": gate["kinds"], "inputs": gate["inputs"]}
@@ -162,7 +182,7 @@ def check_unit(project):
 
 def check_shown(project):
     """What is wrong with the evidence of a visible change, from the commit to the text of the comment."""
-    commit(project, "the template")
+    commit(project, "the files of pdd")
     base = run("git", "rev-parse", "HEAD", at=project).strip()
     env = {**os.environ, "PDD_STEP_BASE": base}
 
@@ -241,22 +261,22 @@ def main():
         run("git", "clone", "-q", HERE, source, at=HERE)
         # CI checks out no branch, and Copier finds a later version only on one.
         run("git", "checkout", "-q", "-B", "main", at=source)
+        pdd = program()
         for values in product((True, False), repeat=len(QUESTIONS)):
             answers = dict(zip(QUESTIONS, values))
             what = ", ".join(f"{q}: {'yes' if yes else 'no'}" for q, yes in answers.items())
-            project = new_project(tmp / f"project-{'-'.join(q for q in QUESTIONS if answers[q]) or 'nothing'}")
-            copy(source, project, **answers)
+            project = set_up(pdd, tmp / f"project-{'-'.join(q for q in QUESTIONS if answers[q]) or 'nothing'}", answers)
             say(f"a project with {what}", check_files(project, answers))
             if answers["visible"] and not answers["proofs"]:
-                say("its gate refuses each example of bad work", check_gates(source, project))
+                say("its gate refuses each example of bad work", check_gates(project))
                 say("the evidence of a visible change", check_shown(project))
             if all(answers.values()):
                 say("its core verifies", verify(project, tmp))
-                say("the gates refuse each example of bad work", check_gates(source, project))
+                say("the gates refuse each example of bad work", check_gates(project))
                 say("the gates accept a good unit and its claim", check_unit(project))
         # A list that names one file too many or too few must be found.
         (project / "extra.txt").write_text("x")
-        (project / ANSWERS).unlink()
+        (project / "pdd.toml").unlink()
         say("a wrong list of files is found", [] if len(check_files(project, answers)) == 2 else ["it is not"])
         say("an update keeps the changes of the user", check_update(source, tmp))
         say("a template that runs a command is refused", check_no_code(source, tmp))
