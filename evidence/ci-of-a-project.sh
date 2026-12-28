@@ -27,7 +27,7 @@ printf '#[test]\nfn pdd_control() { panic!("this control must fail") }\n' > "$wo
     --says "pdd_control" --time-zone UTC > /dev/null
 commit "pdd"
 
-change() { git checkout -q -B change main; printf '\n%s\n$ pdd ci --base main\n\n' "$1"; }
+change() { git checkout -q -B change main; printf '\n# %s\n$ pdd ci --base main\n\n' "$1"; }
 
 change "1. Somebody writes a guide:"
 mkdir -p docs && echo "Bring your card." > docs/guide.md && commit "a guide"

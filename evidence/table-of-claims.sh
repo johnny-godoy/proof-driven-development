@@ -9,6 +9,7 @@ pdd="$(realpath "${CARGO_TARGET_DIR:-target}")/debug/pdd"
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 
+echo '# How strong is each claim about pdd? A program works it out.'
 echo '$ pdd claims'
 "$pdd" claims > "$copy/table"
 sed -n '/^NOT COMBINED/,$p' "$copy/table"
@@ -19,7 +20,8 @@ claim="$copy/repo/claims/two-tasks-never-change-the-same-file-at-once.toml"
 sed -i '0,/^test = ".*::.*"/s//test = "driver\/tests\/plan.rs::a_test_that_nobody_wrote"/' "$claim"
 grep -q a_test_that_nobody_wrote "$claim"
 echo
-echo '$ pdd claims    # the claim names a test that nobody wrote'
+echo '# Now a claim names a test that nobody wrote.'
+echo '$ pdd claims'
 if "$pdd" claims "$copy/repo"; then
     echo "pdd accepted a test that is not there" >&2
     exit 1

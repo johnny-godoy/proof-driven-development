@@ -1,6 +1,6 @@
 // A video of pdd in a terminal beside the pages that it makes. The videos of the interview and of the questions use it.
 import { execFileSync } from 'node:child_process';
-import { video } from './video.mjs';
+import { video } from '../scripts/page_check/video.mjs';
 
 /** Draw the moment t. It runs in the page. */
 async function draw([D, captions, t]) {

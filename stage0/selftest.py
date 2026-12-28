@@ -243,6 +243,13 @@ def check_evidence():
         yield "evidence/the-pictures-are-in-the-comment", all(f"](https://raw/{f})" in text for f in ("good.jpg", "bad-part.png"))
         yield "evidence/the-comment-says-which-one-failed", text.count("This script failed") == 1 and text.index("This script failed") > text.index("### Bad")
         yield "evidence/words-of-the-change-stay-words", "@someone" not in text and "<b>" not in text and "````text" in text
+        yield "evidence/a-failure-is-not-folded", "<details><summary><b>" not in text
+        both = [found[0], found[0] | {"script": "evidence/older.sh", "about": "It shows. It fails when it breaks. Needs git."}]
+        text = evidence.comment(both, "0" * 40, "https://raw", "https://blob", "https://run")
+        yield "evidence/an-older-one-is-folded", "### Good" in text and "### Older" not in text and "<summary><b>Older</b></summary>\n\nIt shows.\n" in text
+        long = [entry | {"printed": "x" * 6000, "words": "y" * 6000} for entry in both[:1] + both[1:] * 9]
+        text = evidence.comment(long, "0" * 40, "https://raw", "https://blob", "https://run")
+        yield "evidence/a-long-comment-keeps-the-pictures", len(text) < 65536 and text.count("](https://raw/good.jpg)") == 10 and "xxx" in text
         for name, entry in (("a-file-outside", {"files": ["../x.jpg"]}), ("a-page", {"files": ["good.html"]}), ("a-missing-file", {"files": ["no.jpg"]}),
                             ("another-script", {"script": "stage0/run.sh"})):
             (out / "index.json").write_text(json.dumps([found[0] | entry]))

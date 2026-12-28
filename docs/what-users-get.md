@@ -21,6 +21,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | The table of claims, with the strength of the evidence for each one, and a gate that refuses a wrong table | `pdd claims`, with the project template |
 | CI that runs only what a change can affect, with one table that says why | `pdd ci`, and the workflow in the project template |
 | A visible change says how it is shown, and the evidence is in the pull request | The gate `shown`, the field `shown_by` in the result of a session, and the workflow `evidence.yml`, with the project template |
+| What a script prints becomes a video of a terminal, with captions, at the top of the evidence. Tools for a video of your own are there too | The workflow `evidence.yml` and `.pdd/tools/page_check/` |
 | A pull request for each finished work, in this format and ready for review | `pdd pull-request`, and `/pdd:run` offers to open it |
 | A list of the files that decide what counts as checked, shown at each approval and in each pull request, with the project's own ones | `pdd.toml`, `[protected]` |
 | Checks that need the user's own computer or eyes, written down for another Claude session | `/pdd:handoff` |
@@ -31,7 +32,6 @@ There is no release yet, so "has it" means that it is in the program or in the p
 
 | Improvement | What this repository has | What is missing for a user |
 | --- | --- | --- |
-| Tools that make a video as evidence | `evidence/video.mjs` | A file in the template. A script can already make its own video, and the pull request shows it |
 | A check in CI that an approved statement did not change | The gates `frozen`, `diff` and `mutant-count` in stage 0 | A gate in the template. pdd itself refuses such a change in a session, but not in a pull request that a person makes |
 | A check that a page works for everyone | `scripts/page_check/` | Nothing for the pages of pdd, which are checked here. A project with pages of its own could use the check |
 

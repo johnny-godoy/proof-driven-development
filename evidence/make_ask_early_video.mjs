@@ -4,7 +4,7 @@
 //
 // Every bar is from the record. The script stops when the record does not show what a caption says.
 import { readFile } from 'node:fs/promises';
-import { must, video } from './video.mjs';
+import { must, video } from '../scripts/page_check/video.mjs';
 
 const [source, target] = process.argv.slice(2);
 const D = JSON.parse(await readFile(source, 'utf8'));

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pageVideo } from './page_video.mjs';
-import { must } from './video.mjs';
+import { must } from '../scripts/page_check/video.mjs';
 
 const { chromium } = createRequire(new URL('../scripts/page_check/', import.meta.url))('playwright-core');
 const pdd = path.resolve(process.argv[2]), target = process.argv[3];

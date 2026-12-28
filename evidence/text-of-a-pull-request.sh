@@ -59,7 +59,7 @@ open("pdd.toml", "w").write(text)
 EOF
 commit "a task"
 "$pdd" run name-the-debt-first > "$work/end" || { cat "$work/end" >&2; exit 1; }
-printf '$ pdd pull-request name-the-debt-first\n'
+printf '# A session finished a task. pdd writes the text for the pull request.\n$ pdd pull-request name-the-debt-first\n'
 "$pdd" pull-request name-the-debt-first > "$work/said"
 python3 - "$work/said" "$work/text" <<'EOF'
 import json, shutil, sys

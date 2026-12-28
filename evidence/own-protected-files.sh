@@ -18,10 +18,11 @@ echo 'grep -q three docs/rules/loans.md && [ ! -e broken ] || { echo "a rule is 
 commit "the library"
 echo x > "$work/broken"
 "$pdd" init --test "sh {base}/test.sh" --broken "$work/broken" --as broken --says "a rule is lost" --time-zone UTC > /dev/null
+echo '# A library protects the text of its rules: every file in docs/rules/.'
 printf '\n[protected]\npaths = ["docs/rules/"]\n' | tee -a pdd.toml
 commit "pdd"
 
-change() { git checkout -q -B change main; printf '\n%s\n$ pdd ci --base main\n\n' "$1"; }
+change() { git checkout -q -B change main; printf '\n# %s\n$ pdd ci --base main\n\n' "$1"; }
 care="Read these files with care"
 
 change "1. Somebody writes a guide:"

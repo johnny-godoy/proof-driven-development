@@ -18,13 +18,13 @@ cp -r .pdd/tools/example_unit/. .
 printf '[budgets.retries]\ncode = 2\n[humans.owner]\ntime_zone = "UTC"\n[pool]\nsessions = 1\n[worker]\ncommand = ["claude"]\ntimeout_seconds = 60\n' > pdd.toml
 export PYTHONDONTWRITEBYTECODE=1
 
-echo "A new project with one small unit, and one claim about the whole program."
+echo "# A new project with one small unit, and one claim about the whole program."
 echo '$ pdd claims'
 "$pdd" claims
 
 sed -i 's/Please pay first/Please come back/' desk/src/lib.rs
 echo
-echo "Somebody changes the words that the claim speaks about:"
+echo "# Somebody changes the words that the claim speaks about:"
 echo '$ pdd claims'
 if "$pdd" claims > "$work/said"; then
     echo "pdd accepted a claim whose test fails" >&2

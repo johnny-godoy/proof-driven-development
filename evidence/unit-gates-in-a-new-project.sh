@@ -12,12 +12,12 @@ git -C "$work/pdd" checkout -q -B main
 git init -q "$work/project"
 cd "$work/project"
 "$copier" copy --quiet --defaults --vcs-ref HEAD "git+file://$work/pdd" .
-echo "A new project from the template. Its core has no unit:"
+echo "# A new project from the template. Its core has no unit:"
 ls core/src | sed 's/^/    /'
 
 export PYTHONDONTWRITEBYTECODE=1
 for step in spec statements attack kill code; do
-    printf '\nThe gate for the step "%s"\n' "$step"
+    printf '\n# The gate for the step "%s"\n' "$step"
     for example in .pdd/controls/unit-"$step"/*/; do
         code=0
         (cd "$example" && python3 "$work/project/.pdd/tools/unit_gate.py" "$step") > "$work/said" 2>&1 || code=$?

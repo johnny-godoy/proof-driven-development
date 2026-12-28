@@ -53,7 +53,8 @@ FILES = {
     "github": [".github/pull_request_template.md", ".github/workflows/pdd.yml"],
     "visible": ["trusted.toml", "evidence/.gitignore", ".pdd/gates/shown.toml", *below("stage0/controls/shown", "**/*", ".pdd/controls/shown"),
                 *(f".pdd/tools/{name}" for name in ("lib.py", "pins.toml", "gate_shown.py", "evidence.py", "page_check/package.json",
-                                                    "page_check/package-lock.json", "page_check/picture.mjs"))],
+                                                    "page_check/package-lock.json", "page_check/picture.mjs", "page_check/record_output.mjs",
+                                                    "page_check/video.mjs"))],
     "github and visible": [".github/workflows/evidence.yml"],
 }
 QUESTIONS = ("proofs", "github", "visible")
