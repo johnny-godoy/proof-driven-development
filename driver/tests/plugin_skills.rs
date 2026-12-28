@@ -128,11 +128,16 @@ fn project(test: &str) -> PathBuf {
     write(&dir, ".gitignore", "plan/*\n!plan/operations/\n.pdd/work/\n");
     write(&dir, "plan/operations/reject-empty-names.toml", &task);
     write(&dir, "plan/operations/later.toml", &later);
+    commit(&dir);
+    dir
+}
+
+/// Commit everything, in a new repository when there is none.
+fn commit(dir: &Path) {
     for args in [&["init", "-q"][..], &["add", "-A"], &["commit", "-qm", "x"]] {
         let who = ["-c", "user.name=t", "-c", "user.email=t@invalid"];
-        assert!(Command::new("git").args(who).args(args).current_dir(&dir).status().unwrap().success());
+        assert!(Command::new("git").args(who).args(args).current_dir(dir).status().unwrap().success());
     }
-    dir
 }
 
 fn write(dir: &Path, path: &str, text: &str) {
@@ -192,6 +197,26 @@ fn the_run_and_answer_skills_name_the_fields_that_the_program_prints() {
 
     write(&dir, "pdd.toml", "x = 1\n");
     names("run", &pdd(&dir, &["run"]), &["start", "problems"]);
+}
+
+#[test]
+fn the_setup_skill_names_the_fields_and_the_ends_of_an_update() {
+    let dir = project("update");
+    let text = skill("setup");
+    let not_done = pdd(&dir, &["update"]);
+    names("setup", &not_done, &["update", "reason"]);
+    write(&dir, ".git/broken", "x");
+    let options = ["init", "--test", "test ! -f broken || { echo no; exit 1; }", "--broken", ".git/broken", "--as", "broken", "--says", "no"];
+    pdd(&dir, &options);
+    commit(&dir);
+    let done = pdd(&dir, &["update"]);
+    let fields = ["update", "from", "to", "written", "joined", "conflicts", "removed", "left", "not_written", "held_back", "warnings", "next"];
+    names("setup", &done, &fields);
+    assert_eq!((&not_done["update"], &done["update"]), (&"not done".into(), &"done".into()));
+    let part = &text[text.find("<update>").unwrap()..];
+    for end in ["not done", "done", "not complete"] {
+        assert!(part.contains(&format!("- `{end}`: ")), "{end}");
+    }
 }
 
 #[test]

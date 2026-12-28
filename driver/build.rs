@@ -14,8 +14,7 @@ fn collect(dir: &Path, name: &str, files: &mut Vec<(String, String)>) {
     for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
         let entry = entry.unwrap();
         let own = entry.file_name().into_string().expect("a name in template/ is text");
-        // Files of Copier, which goes away with part 2 of proposal 0022.
-        if LEFT.contains(&own.as_str()) || own.ends_with(".jinja") {
+        if LEFT.contains(&own.as_str()) {
             continue;
         }
         let path = fs::canonicalize(entry.path()).unwrap_or_else(|e| panic!("{}: {e}", entry.path().display()));

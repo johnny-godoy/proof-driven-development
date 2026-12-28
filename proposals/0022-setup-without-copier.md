@@ -159,3 +159,5 @@ The template of proposal 0021 stays the source of the files, so none of its work
   CI, and that it should work on GitLab too, with the focus on GitHub.
 - 2026-12-28: Accepted. The owner merged this text, after the question whether they accept it.
 - 2026-12-28: Part 1 is built: `pdd init` writes the files, with CI for GitHub and `.pdd/ci_setup.sh`.
+- 2026-12-28: Part 2 is built: `pdd update`, and Copier is gone. One detail is new. After a join, no commit holds the text of pdd
+  alone, so pdd keeps it in `.pdd/originals/` for the next update. The texts of the method come in a change of their own.

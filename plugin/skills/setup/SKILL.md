@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Prepares a project for Proof-Driven Development (pdd). Checks the pdd program, helps choose the test command and a negative control, and runs `pdd init`. Use when the user wants to set up, install or start using pdd in a project.
+description: Prepares a project for Proof-Driven Development (pdd), or brings a newer version of pdd into it. Checks the pdd program, helps choose the test command and a negative control, and runs `pdd init` or `pdd update`. Use when the user wants to set up, install, update or start using pdd in a project.
 allowed-tools: Bash(pdd --version) Bash(pdd check)
 ---
 
@@ -15,6 +15,9 @@ with gates that a session cannot change, and leaves each change for the user to 
 </rules>
 
 <steps>
+When `.pdd/files.toml` exists, the project has pdd already. Do steps 1 and 3, and then follow `<update>` in place of the others.
+The user can still add a part, such as proofs. For that, run `pdd init` again with the same options and the new one.
+
 1. **The program.** Run `pdd --version`. This plugin works with pdd 0.1. When the program is missing or has another
    version, say so and give the user this command. Do not run it before they agree, because it installs a program:
 
@@ -85,6 +88,22 @@ with gates that a session cannot change, and leaves each change for the user to 
     "Add a rule for your test command", sessions cannot run the tests. Propose a rule such as `Bash(npm test:*)`, and add
     it when they agree. Then `/pdd:task` writes the first task.
 </steps>
+
+<update>
+`pdd update` brings the files of the installed version, and joins them with what the user changed. It never changes the files
+that are theirs, such as `pdd.toml`, `trusted.toml`, `Cargo.toml` and `.pdd/ci_setup.sh`.
+
+1. It starts only when `git status` shows nothing, because then git can take it back. Tell the user what is in no commit, and
+   let them commit or stash it.
+2. Run `pdd update`, and read the JSON. `update` says how it ended:
+   - `done`: tell the user the versions (`from`, `to`), which files are new or replaced (`written`), `joined` with their changes, or
+     `removed`, and each of the `warnings`. In `left` are files that pdd did not touch, with the reason.
+   - `not complete`: `next` says what to do. In each file of `conflicts`, git marked the place that both changed. Show the user
+     both texts, propose one with your reason, and write it when they agree. For a file in `not_written`, pdd does not know what
+     it wrote before. While one of the checks is there, no file changes, and `held_back` lists the ones that wait.
+   - `not done`: nothing changed. Explain `reason`.
+3. These files decide what counts as checked. So show the user `git diff` in groups, and let them commit.
+</update>
 
 <example>
 ```bash

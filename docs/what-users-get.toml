@@ -49,7 +49,6 @@
 "scripts/verify_on_this_computer.py" = "It is for the checks in VERIFICATION.md, which are about pdd itself."
 "stage0/gate_method_commit.py" = "It checks which version of docs/method.md a claim names. No user has that file."
 "stage0/gate_reaches_users.py" = "It checks that the template is complete."
-"stage0/install_copier.sh" = "It installs Copier for the CI of the template. A user installs Copier with their own tools."
 "stage0/selftest.py" = "It tests stage 0."
 "stage0/try_template.py" = "It tests the template."
 "job driver" = "It tests pdd itself."
