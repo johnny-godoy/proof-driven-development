@@ -1,4 +1,5 @@
 // pdd-status: frozen
+// pdd-sha256: 4073a5a6d6928b14d0e9c2bfef00929e655b8ff82bb0042ef0cf148cc71a822b
 // pdd-method-commit: none, because this is an example
 // pdd-stale: false
 // pdd-source: requirements/library.toml, R2

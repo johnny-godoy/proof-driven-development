@@ -10,6 +10,9 @@
 ".pdd/gates/unit-kill.toml" = "template/.pdd/gates/unit-kill.toml"
 ".pdd/gates/unit-spec.toml" = "template/.pdd/gates/unit-spec.toml"
 ".pdd/gates/unit-statements.toml" = "template/.pdd/gates/unit-statements.toml"
+"stage0/gate_diff.py" = "template/.pdd/gates/approved.toml"
+"stage0/gate_frozen.py" = "template/.pdd/gates/approved.toml"
+"stage0/gate_mutant_count.py" = "template/.pdd/gates/approved.toml"
 "stage0/gate_mutants.py" = "template/.pdd/gates/unit-kill.toml"
 "stage0/gate_verify.py" = "template/.pdd/gates/unit-code.toml"
 "stage0/run.py" = "driver/src/ci.rs"
@@ -24,9 +27,6 @@
 
 # What brings it to a user. The release waits until this table is empty.
 [missing]
-"stage0/gate_diff.py" = "a gate of the template for the approved statements, after part 3 of proposal 0021"
-"stage0/gate_frozen.py" = "a gate of the template for the approved statements, after part 3 of proposal 0021"
-"stage0/gate_mutant_count.py" = "a gate of the template for the approved statements, after part 3 of proposal 0021"
 "scripts/page_check/check.mjs" = "part 6 of proposal 0021"
 
 # Why a user does not need it.

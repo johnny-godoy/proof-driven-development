@@ -29,7 +29,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 STEPS = ("spec", "statements", "attack", "kill", "code")
-TOOLS = ("check_statements.py", "claims.py", "gate_axioms.py", "install_verus.sh", "judge_mutant.py", "lib.py", "mutate_code.py",
+TOOLS = ("check_statements.py", "claims.py", "gate_approved.py", "gate_axioms.py", "install_verus.sh", "judge_mutant.py", "lib.py", "mutate_code.py",
          "mutate_spec.py", "pins.toml", "run_mutants.py", "rust_shapes.py", "unit_gate.py")
 JOBS = 4
 
@@ -46,7 +46,8 @@ FILES = {
            *(f".pdd/controls/tests/broken-file/{name}" for name in ("content", "expect", "path"))],
     "proofs": ["Cargo.toml", "core/Cargo.toml", "core/src/lib.rs", "core/src/statements.rs", "rust-toolchain.toml", "trusted.toml",
                *(f".pdd/gates/unit-{step}.toml" for step in STEPS), ".pdd/gates/claims.toml", *below(".pdd/controls", "unit-*/**/*"),
-               *below(".pdd/controls", "claims/**/*"), ".pdd/schemas/claims.schema.json",
+               *below(".pdd/controls", "claims/**/*"),
+               ".pdd/gates/approved.toml", *below("template/.pdd/controls/approved", "**/*", ".pdd/controls/approved"), ".pdd/schemas/claims.schema.json",
                *(f".pdd/tools/{name}" for name in TOOLS), *below("scripts/example_unit", "**/*", ".pdd/tools/example_unit")],
     "gitlab": [".pdd/ci_setup.sh", ".pdd/tools/install_pdd.sh", ".gitlab-ci.yml", ".gitlab/pdd.yml", ".gitlab/merge_request_templates/Default.md"],
     "github": [".pdd/ci_setup.sh", ".pdd/tools/install_pdd.sh", ".github/pull_request_template.md", ".github/workflows/pdd.yml"],
@@ -142,7 +143,7 @@ def check_gates(project):
         if path.stem == "tests":  # `pdd init` tried it.
             continue
         controls += [(path.stem, gate["command"], c) for c in gate["negative_controls"]]
-        if path.stem == "shown":  # Here it is a gate of stage 0.
+        if path.stem in ("shown", "approved"):  # Here, gates of stage 0 do this.
             continue
         ours = tomllib.loads((HERE / ".pdd/gates" / path.name).read_text().replace("{base}/scripts/", "{base}/.pdd/tools/"))
         ours["harmless"] = gate.get("harmless")  # What no unit reads differs in each project.
@@ -174,6 +175,25 @@ def check_unit(project):
 
     with ThreadPoolExecutor(JOBS) as pool:
         return [p for found in pool.map(accepted, (*STEPS, "claims")) for p in found]
+
+
+def check_approved(project):
+    """What is wrong with the changes of approved text that the gate must accept: the driver finishes a unit, and a person reopens it."""
+    repo = project.parent / "approved"
+    run("git", "init", "-q", repo, at=project)
+    shutil.copytree(project / ".pdd/tools/example_unit", repo, dirs_exist_ok=True)
+    problems = []
+    for old, new in (("frozen", "provisional"), ("provisional", "frozen"), ("frozen", "reopened"), ("reopened", "red")):
+        if new != "provisional":
+            base = run("git", "rev-parse", "HEAD", at=repo).strip()
+        for path in (repo / "statements").rglob("*.rs"):
+            path.write_text(path.read_text().replace(f"// pdd-status: {old}\n", f"// pdd-status: {new}\n"))
+        commit(repo, new)
+        if new != "provisional":
+            r = subprocess.run([sys.executable, project / ".pdd/tools/gate_approved.py"], cwd=repo, env={**os.environ, "PDD_STEP_BASE": base},
+                               capture_output=True, text=True)
+            problems += [] if r.returncode == 0 else [f"from {old} to {new} ended with {r.returncode}:\n{(r.stdout + r.stderr)[-1000:]}"]
+    return problems
 
 
 def check_shown(project):
@@ -266,6 +286,7 @@ def main():
                 say("its core verifies", verify(project, tmp))
                 say("the gates refuse each example of bad work", check_gates(project))
                 say("the gates accept a good unit and its claim", check_unit(project))
+                say("a unit can be finished and reopened", check_approved(project))
         # A list that names one file too many or too few must be found.
         (project / "extra.txt").write_text("x")
         (project / "pdd.toml").unlink()
