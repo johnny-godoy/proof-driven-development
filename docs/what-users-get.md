@@ -14,6 +14,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | An interview for a new unit, with a recommended answer for each question | `/pdd:interview` |
 | Answers taken during a run, and the work that needs the user soonest goes first | `pdd run` |
 | Several tasks at once, each in its own worktree | `pdd run` |
+| A pull request that builds on another open one shows only its own evidence, and names the other branch | The workflow `evidence.yml` |
 | A card for each statement, with its level and a wrong version that it rejects | `pdd questions` |
 | A reviewer that uses the code review of Claude Code and a security pass | The agent `reviewer` |
 | One format for each pull request | The project template, `copier copy` |

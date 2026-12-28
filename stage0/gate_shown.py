@@ -15,7 +15,8 @@ A change that takes a path off the list still needs the line. The gate prints ea
 
     python3 stage0/gate_shown.py --base REV
 
-prints the scripts that the commits name, one on each line, so CI can run them again.
+prints the scripts that the commits name, one on each line, so CI can run them again. When a pull request builds on another
+one that is still open, it holds the commits of that one too. They are left out, because their evidence is in their own pull request.
 
     python3 .pdd/tools/gate_shown.py gate
 
@@ -32,14 +33,30 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from lib import commit_tree, git, project_of, show
+sys.dont_write_bytecode = True  # git would see the files in a project
+from lib import commit_tree, git, project_of, show  # noqa: E402
 
 SCRIPT = re.compile(r"evidence/[A-Za-z0-9][A-Za-z0-9._-]*\.sh")
 NOTHING = re.compile(r"nothing to see, *(\S.*)")
 
 
-def lines_since(repo, base):
-    out = git(repo, "log", "--format=%(trailers:key=Shown-By,valueonly,unfold)", f"{base}..HEAD")
+def head_of_change(repo):
+    """The last commit of the change. On a pull request, GitHub checks out a merge of it into the base branch."""
+    on_github = re.fullmatch(r"refs/pull/\d+/merge", os.environ.get("GITHUB_REF", ""))
+    merge = on_github and len(git(repo, "log", "-1", "--format=%P", "HEAD").split()) == 2
+    return git(repo, "rev-parse", "HEAD^2" if merge else "HEAD").strip()
+
+
+def branches_below(repo, base):
+    """{branch of the server: its commit}, for the branches that this change builds on and that the base does not have yet. The branch
+    of the change itself is not one of them."""
+    head = head_of_change(repo)
+    out = git(repo, "for-each-ref", "--format=%(refname:lstrip=3) %(objectname)", "--merged", head, "--no-merged", base, "refs/remotes/origin/")
+    return {name: commit for name, commit in (line.split(" ") for line in out.splitlines()) if commit != head and name != "HEAD"}
+
+
+def lines_since(repo, base, without=()):
+    out = git(repo, "log", "--format=%(trailers:key=Shown-By,valueonly,unfold)", f"{base}..HEAD", *(f"^{commit}" for commit in without))
     return list(dict.fromkeys(line.strip() for line in out.splitlines() if line.strip()))
 
 
@@ -97,7 +114,7 @@ if __name__ == "__main__":
     ap.add_argument("--base", required=True)
     base = ap.parse_args().base
     repo = project_of(__file__)
-    for line in lines_since(repo, base):
+    for line in lines_since(repo, base, branches_below(repo, base).values()):
         if is_script(repo, line):
             print(line)
     sys.exit(0)

@@ -33,6 +33,7 @@ units each change judges.
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -222,6 +223,49 @@ def check_changes():
         yield f"verdict/{name}", (not verdict(needs)) == passes
 
 
+def check_evidence_of_a_stack():
+    """(name, whether it is as expected) for pull requests that build on each other: main, then `one`, then `two`, then `three`."""
+    import gate_shown
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+
+        def git(*args):
+            return subprocess.run(["git", "-C", tmp, "-c", "user.name=x", "-c", "user.email=x@invalid", *args], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        def commit(script):
+            git("commit", "-q", "--allow-empty", "-m", f"a change\n\nShown-By: evidence/{script}.sh")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "-b", "main")
+        base = commit("zero")
+        for name in ("one", "two", "three"):
+            git("update-ref", f"refs/remotes/origin/{name}", commit(name))
+        git("update-ref", "refs/remotes/origin/HEAD", base)
+
+        def seen(head):
+            git("checkout", "-q", "--detach", head)
+            below = gate_shown.branches_below(repo, base)
+            return sorted(below), gate_shown.lines_since(repo, base, below.values())
+
+        yield "stack/only-what-the-change-adds", seen("origin/two") == (["one"], ["evidence/two.sh"])
+        yield "stack/the-first-one-is-whole", seen("origin/one") == ([], ["evidence/one.sh"])
+        # GitHub checks out a merge of the change into the base. The branch of the change is then below HEAD.
+        git("checkout", "-q", "--detach", base)
+        git("merge", "-q", "--no-ff", "-m", "merge", "origin/two")
+        merged, before = git("rev-parse", "HEAD"), os.environ.get("GITHUB_REF")
+        os.environ["GITHUB_REF"] = "refs/pull/2/merge"
+        try:
+            yield "stack/the-merge-of-github", seen(merged) == (["one"], ["evidence/two.sh"])
+        finally:
+            os.environ.pop("GITHUB_REF")
+            if before is not None:
+                os.environ["GITHUB_REF"] = before
+        base = git("rev-parse", "origin/one")
+        yield "stack/after-the-merge-of-the-first", seen("origin/two") == ([], ["evidence/two.sh"])
+
+
 def check_evidence():
     """(name, whether it is as expected) for what the evidence of a change becomes."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -244,6 +288,10 @@ def check_evidence():
         yield "evidence/the-comment-says-which-one-failed", text.count("This script failed") == 1 and text.index("This script failed") > text.index("### Bad")
         yield "evidence/words-of-the-change-stay-words", "@someone" not in text and "<b>" not in text and "````text" in text
         yield "evidence/a-failure-is-not-folded", "<details><summary><b>" not in text
+        text = evidence.comment(found, "0" * 40, "https://raw", "https://blob", "https://run", ["claude/one"])
+        yield "evidence/the-comment-names-the-branch-below", "It also contains `claude/one`" in text
+        (out / "below.json").write_text(json.dumps(["claude/one", "x`<b>", 3]))
+        yield "evidence/an-odd-branch-name-is-left-out", evidence.branches(out) == ["claude/one"]
         both = [found[0], found[0] | {"script": "evidence/older.sh", "about": "It shows. It fails when it breaks. Needs git."}]
         text = evidence.comment(both, "0" * 40, "https://raw", "https://blob", "https://run")
         yield "evidence/an-older-one-is-folded", "### Good" in text and "### Older" not in text and "<summary><b>Older</b></summary>\n\nIt shows.\n" in text
@@ -383,7 +431,7 @@ def check_units():
 
 def main():
     failed = 0
-    for name, ok in [*check_parts(), *check_changes(), *check_evidence(), *check_links(), *check_units()]:
+    for name, ok in [*check_parts(), *check_changes(), *check_evidence(), *check_evidence_of_a_stack(), *check_links(), *check_units()]:
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")
         failed += not ok
     for gate in GATES:
