@@ -1,9 +1,0 @@
-# The trusted base: every construct in verified code that a proof does not cover. Each entry needs a reason and your approval.
-#
-# [[allow]]
-# path = "core/src/io.rs"
-# kind = "verifier::external_body"
-# line = "#[verifier::external_body]"
-# reason = "Reads a file; the boundary is tested, not proved."
-
-allow = []

@@ -51,8 +51,13 @@ FILES = {
                *below(".pdd/controls", "claims/**/*"), ".pdd/schemas/claims.schema.json",
                *(f".pdd/tools/{name}" for name in TOOLS), *below("scripts/example_unit", "**/*", ".pdd/tools/example_unit")],
     "github": [".github/pull_request_template.md", ".github/workflows/pdd.yml"],
+    "visible": ["trusted.toml", "evidence/.gitignore", ".pdd/gates/shown.toml", *below("stage0/controls/shown", "**/*", ".pdd/controls/shown"),
+                *(f".pdd/tools/{name}" for name in ("lib.py", "pins.toml", "gate_shown.py", "evidence.py", "page_check/package.json",
+                                                    "page_check/package-lock.json", "page_check/picture.mjs"))],
+    "github and visible": [".github/workflows/evidence.yml"],
 }
-QUESTIONS = [name for name in FILES if name]
+QUESTIONS = ("proofs", "github", "visible")
+VISIBLE = "src/pages/ public/"
 
 
 def run(*command, at, ok=True):
@@ -79,7 +84,7 @@ def new_project(place, files=None):
 
 
 def copy(source, project, ok=True, **answers):
-    data = [part for name, value in answers.items() for part in ("--data", f"{name}={str(value).lower()}")]
+    data = [part for name, value in answers.items() for part in ("--data", f"{name}={(VISIBLE if value else '') if name == 'visible' else str(value).lower()}")]
     return run(COPIER, "copy", "--defaults", "--vcs-ref", "HEAD", *data, f"git+file://{source}", ".", at=project, ok=ok)
 
 
@@ -90,14 +95,17 @@ def files_of(project):
 
 def check_files(project, answers):
     """What is wrong with the files of a new project."""
-    want = sorted([*FILES[None], *(f for name in QUESTIONS if answers[name] for f in FILES[name])])
+    want = sorted({f for names, files in FILES.items() if all(answers[n] for n in (names or "").split(" and ") if n) for f in files})
     found = files_of(project)
     problems = [f"{f} is missing" for f in want if f not in found] + [f"{f} is not on the list" for f in found if f not in want]
     for name in found:
         if (project / name).is_symlink():
             problems.append(f"{name} is a link")
-        elif re.search(r"\{%|\{\{ *_", (project / name).read_text()):
+        elif not name.startswith(".github/workflows/") and re.search(r"\{%|\{\{ *_", (project / name).read_text()):
             problems.append(f"{name} holds a line of the template language")
+    trusted = tomllib.loads((project / "trusted.toml").read_text()) if (project / "trusted.toml").exists() else {}
+    if trusted != ({"allow": []} if answers["proofs"] else {}) | ({"shown": {"paths": VISIBLE.split()}} if answers["visible"] else {}):
+        problems.append(f"trusted.toml holds {trusted}")
     return problems
 
 
@@ -116,13 +124,15 @@ def check_gates(source, project):
     problems, controls = [], []
     for path in sorted((project / ".pdd/gates").glob("*.toml")):
         gate = tomllib.loads(path.read_text())
+        controls += [(path.stem, gate["command"], c) for c in gate["negative_controls"]]
+        if path.stem == "shown":  # Here it is a gate of stage 0.
+            continue
         ours = tomllib.loads((source / ".pdd/gates" / path.name).read_text().replace("{base}/scripts/", "{base}/.pdd/tools/"))
         ours["harmless"] = gate.get("harmless")  # What no unit reads differs in each project.
         if path.stem == "claims":  # A project has other kinds of tasks, and other files.
             ours |= {"kinds": gate["kinds"], "inputs": gate["inputs"]}
         if {"harmless": None} | gate != ours:
             problems.append(f".pdd/gates/{path.name} is not the one that this repository uses")
-        controls += [(path.stem, gate["command"], c) for c in gate["negative_controls"]]
 
     def refused(control):
         gate, command, name = control
@@ -149,6 +159,31 @@ def check_unit(project):
         return [p for found in pool.map(accepted, (*STEPS, "claims")) for p in found]
 
 
+def check_shown(project):
+    """What is wrong with the evidence of a visible change, from the commit to the text of the comment."""
+    commit(project, "the template")
+    base = run("git", "rev-parse", "HEAD", at=project).strip()
+    env = {**os.environ, "PDD_STEP_BASE": base}
+
+    def gate():
+        return subprocess.run([sys.executable, ".pdd/tools/gate_shown.py", "gate"], cwd=project, env=env, capture_output=True).returncode
+
+    (project / "src/pages").mkdir(parents=True)
+    (project / "src/pages/home.txt").write_text("Welcome")
+    commit(project, "a new page")
+    problems = [] if gate() == 1 else ["a visible change without evidence passed"]
+    (project / "evidence/home.sh").write_text("#!/bin/bash\n# Show the page.\ncat src/pages/home.txt\ncp src/pages/home.txt evidence/home.png\n")
+    commit(project, "say how it is shown\n\nShown-By: evidence/home.sh")
+    problems += [] if gate() == 0 else ["a visible change with evidence did not pass"]
+    out = project.parent / f"{project.name}-evidence"
+    run(sys.executable, ".pdd/tools/evidence.py", "make", "--base", base, out, at=project)
+    if sorted(p.name for p in out.iterdir()) != ["home.png", "index.json"] or "Welcome" not in (out / "index.json").read_text():
+        problems.append("the script left no evidence")
+    if run("git", "status", "--porcelain", at=project):
+        problems.append("git sees a file that the script made")
+    return problems
+
+
 def add(path, text):
     path.write_text(path.read_text() + text)
 
@@ -167,7 +202,7 @@ def check_update(source, tmp):
     # The template links to these files, so the change is in the file that this repository uses.
     text = source / ".github/pull_request_template.md"
     text.write_text(theirs + text.read_text())
-    add(source / "template/trusted.toml", "# of the new version\n")
+    add(source / "template/trusted.toml.jinja", "# of the new version\n")
     add(source / "stage0/pins.toml", "# of the new version\n")
     commit(source, "a new version")
     run(COPIER, "update", "--defaults", "--vcs-ref", "HEAD", at=project)
@@ -211,7 +246,10 @@ def main():
             project = new_project(tmp / f"project-{'-'.join(q for q in QUESTIONS if answers[q]) or 'nothing'}")
             copy(source, project, **answers)
             say(f"a project with {what}", check_files(project, answers))
-            if answers["proofs"] and answers["github"]:
+            if answers["visible"] and not answers["proofs"]:
+                say("its gate refuses each example of bad work", check_gates(source, project))
+                say("the evidence of a visible change", check_shown(project))
+            if all(answers.values()):
                 say("its core verifies", verify(project, tmp))
                 say("the gates refuse each example of bad work", check_gates(source, project))
                 say("the gates accept a good unit and its claim", check_unit(project))

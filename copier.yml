@@ -15,19 +15,46 @@ github:
   default: true
   help: Do you use GitHub? This adds one format for all pull requests, and a workflow that runs the gates on each one.
 
+visible:
+  type: str
+  default: ""
+  placeholder: src/pages/ public/
+  help: Which directories can change what a person sees? A change there must then come with evidence, which the pull request shows. Put a space between two of them, and end each with "/". Leave it empty when there are none.
+  validator: "{% if visible and not (visible | regex_search('^ *[A-Za-z0-9_-][A-Za-z0-9._/-]*( +[A-Za-z0-9_-][A-Za-z0-9._/-]*)* *$')) %}Write paths such as src/pages/ with a space between them.{% endif %}"
+
 _exclude:
   - __pycache__
   - "{% if not proofs %}/core{% endif %}"
-  - "{% if not proofs %}/.pdd{% endif %}"
+  - "{% if not proofs and not visible %}/.pdd{% endif %}"
+  - "{% if not proofs %}/.pdd/schemas{% endif %}"
+  - "{% if not proofs %}/.pdd/gates/**{% endif %}"
+  - "{% if not proofs %}/.pdd/controls/**{% endif %}"
+  - "{% if not proofs %}/.pdd/tools/**{% endif %}"
+  # What shows a visible change works without proofs too.
+  - "{% if visible and not proofs %}!/.pdd/gates/shown.toml{% endif %}"
+  - "{% if visible and not proofs %}!/.pdd/controls/shown{% endif %}"
+  - "{% if visible and not proofs %}!/.pdd/tools/lib.py{% endif %}"
+  - "{% if visible and not proofs %}!/.pdd/tools/pins.toml{% endif %}"
+  - "{% if visible and not proofs %}!/.pdd/tools/gate_shown.py{% endif %}"
+  - "{% if visible and not proofs %}!/.pdd/tools/evidence.py{% endif %}"
+  - "{% if visible and not proofs %}!/.pdd/tools/page_check{% endif %}"
+  - "{% if not visible %}/.pdd/gates/shown.toml{% endif %}"
+  - "{% if not visible %}/.pdd/controls/shown{% endif %}"
+  - "{% if not visible %}/.pdd/tools/gate_shown.py{% endif %}"
+  - "{% if not visible %}/.pdd/tools/evidence.py{% endif %}"
+  - "{% if not visible %}/.pdd/tools/page_check{% endif %}"
+  - "{% if not visible %}/evidence{% endif %}"
+  - "{% if not visible %}/.github/workflows/evidence.yml{% endif %}"
   - "{% if not proofs %}/Cargo.toml{% endif %}"
   - "{% if not proofs %}/rust-toolchain.toml{% endif %}"
-  - "{% if not proofs %}/trusted.toml{% endif %}"
+  - "{% if not proofs and not visible %}/trusted.toml{% endif %}"
   - "{% if not github %}/.github{% endif %}"
 
 # These belong to the user after the first copy. An update never touches them.
 _skip_if_exists:
   - /Cargo.toml
   - /trusted.toml
+  - /evidence/.gitignore
   - /core/src/lib.rs
   - /core/src/statements.rs
 
@@ -37,5 +64,8 @@ _message_after_copy: |
   {%- if proofs %}
   - Cargo.toml: when you had one already, it is unchanged. Add "core" to its members.
   - .gitignore: it must contain target/
+  {%- endif %}
+  {%- if visible %}
+  - trusted.toml: the table [shown] lists the paths whose changes need evidence. From now on, change the list there.
   {%- endif %}
   Later, `copier update` brings newer versions and keeps your changes.

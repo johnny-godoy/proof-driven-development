@@ -20,6 +20,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | The gates that check each step of a unit, with their examples of bad work | The project template, when the user wants proofs |
 | The table of claims, with the strength of the evidence for each one, and a gate that refuses a wrong table | `pdd claims`, with the project template |
 | CI that runs only what a change can affect, with one table that says why | `pdd ci`, and the workflow in the project template |
+| A visible change says how it is shown, and the evidence is in the pull request | The gate `shown`, the field `shown_by` in the result of a session, and the workflow `evidence.yml`, with the project template |
 | Files that a project can update later, with the user's own changes kept | `copier update` |
 | The subscription of Claude Code instead of the API | `pdd.toml`, `[worker]` |
 
@@ -27,8 +28,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 
 | Improvement | What this repository has | What is missing for a user |
 | --- | --- | --- |
-| A visible change says how it is shown | The gate `shown` in stage 0, for paths in `trusted.toml` | A gate that a project can switch on, and a rule for the agent that writes the code |
-| The evidence inside the pull request | A CI job | A workflow file for the project |
+| Tools that make a video as evidence | `evidence/video.mjs` | A file in the template. A script can already make its own video, and the pull request shows it |
 | A check in CI that an approved statement did not change | The gates `frozen`, `diff` and `mutant-count` in stage 0 | A gate in the template. pdd itself refuses such a change in a session, but not in a pull request that a person makes |
 | pdd opens each pull request, ready for review | `CLAUDE.md` | pdd writes its text, and `/pdd:run` offers to open it |
 | A check that a page works for everyone | `scripts/page_check/` | Nothing for the pages of pdd, which are checked here. A project with pages of its own could use the check |
