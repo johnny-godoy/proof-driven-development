@@ -16,15 +16,16 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | Several tasks at once, each in its own worktree | `pdd run` |
 | A card for each statement, with its level and a wrong version that it rejects | `pdd questions` |
 | A reviewer that uses the code review of Claude Code and a security pass | The agent `reviewer` |
-| One format for each pull request | The project template, `copier copy` |
-| The gates that check each step of a unit, with their examples of bad work | The project template, when the user wants proofs |
-| The table of claims, with the strength of the evidence for each one, and a gate that refuses a wrong table | `pdd claims`, with the project template |
-| CI that runs only what a change can affect, with one table that says why | `pdd ci`, and the workflow in the project template |
-| A visible change says how it is shown, and the evidence is in the pull request | The gate `shown`, the field `shown_by` in the result of a session, and the workflow `evidence.yml`, with the project template |
+| One format for each pull request | `pdd init`, for a project on GitHub |
+| The gates that check each step of a unit, with their examples of bad work | `pdd init --proofs` |
+| The table of claims, with the strength of the evidence for each one, and a gate that refuses a wrong table | `pdd claims`, after `pdd init --proofs` |
+| CI that runs only what a change can affect, with one table that says why | `pdd ci`, and the workflow that `pdd init` writes |
+| A visible change says how it is shown, and the evidence is in the pull request | The gate `shown`, the field `shown_by` in the result of a session, and the workflow `evidence.yml`, after `pdd init --visible PATH` |
 | What a script prints becomes a video of a terminal, with captions, at the top of the evidence. Tools for a video of your own are there too | The workflow `evidence.yml` and `.pdd/tools/page_check/` |
 | A pull request for each finished work, in this format and ready for review | `pdd pull-request`, and `/pdd:run` offers to open it |
 | A list of the files that decide what counts as checked, shown at each approval and in each pull request, with the project's own ones | `pdd.toml`, `[protected]` |
 | Checks that need the user's own computer or eyes, written down for another Claude session | `/pdd:handoff` |
+| One command that sets up any repository, with one script for what its tests need in CI | `/pdd:setup`, `pdd init` |
 | Files that a project can update later, with the user's own changes kept | `copier update` |
 | The subscription of Claude Code instead of the API | `pdd.toml`, `[worker]` |
 

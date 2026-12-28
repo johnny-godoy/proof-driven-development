@@ -1,8 +1,7 @@
 #!/bin/bash
-# Show the text that pdd writes for a pull request. A stand-in session does one task in a project from the template: the desk of a
-# library uses other words for a member who owes money, and a claim about it changes too. pdd fills in the levels from the checks,
-# and marks the words of the session. It fails when a level or a row is missing. Needs cargo, VERUS, python3 and a network for the
-# pinned Copier, or COPIER.
+# Show the text that pdd writes for a pull request. A stand-in session does one task in a project: the desk of a library uses
+# other words for a member who owes money, and a claim about it changes too. pdd fills in the levels from the checks, and marks
+# the words of the session. It fails when a level or a row is missing. Needs cargo, VERUS and python3.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -10,22 +9,19 @@ trap 'rm -rf "$work"' EXIT
 cargo build -q --locked -p pdd-driver
 pdd="$(realpath "${CARGO_TARGET_DIR:-target}")/debug/pdd"
 unset CARGO_TARGET_DIR
-copier="${COPIER:-$(bash stage0/install_copier.sh "$work/copier")}"
-git clone -q . "$work/pdd" 2>/dev/null
-git -C "$work/pdd" checkout -q -B main
+here=$PWD
 git init -q -b main "$work/project"
 cd "$work/project"
 commit() { git add -A && git -c user.name=x -c user.email=x@invalid commit -q -m "$1"; }
 export PYTHONDONTWRITEBYTECODE=1
 
-# The project: the template, a unit, a small program, and the gate that `pdd init` makes for its tests.
-"$copier" copy --quiet --defaults --vcs-ref HEAD "git+file://$work/pdd" .
-cp -r .pdd/tools/example_unit/. .
+# The project: a unit, a small program, and what `pdd init` adds.
+mkdir core && cp "$here/template/core/Cargo.toml" core/ && cp -r "$here/scripts/example_unit/." .
 printf 'target/\n' > .gitignore
 commit "the project"
 printf '#[test]\nfn pdd_control() { panic!("this control must fail") }\n' > "$work/control.rs"
 "$pdd" init --test "cargo test -q --offline" --broken "$work/control.rs" --as desk/tests/pdd_control.rs \
-    --says "pdd_control" --time-zone UTC > /dev/null
+    --says "pdd_control" --time-zone UTC --proofs --ci none > /dev/null
 commit "pdd"
 
 mkdir -p .claude/agents plan/operations

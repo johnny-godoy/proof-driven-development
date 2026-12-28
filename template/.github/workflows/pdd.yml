@@ -17,7 +17,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Add here what your own tests need, for example a step that installs Node.
+      # What your own tests need goes into .pdd/ci_setup.sh. A step that only GitHub has, such as a cache, goes here.
 
       - name: Install pdd
         run: cargo install --locked --git https://github.com/johnny-godoy/proof-driven-development --tag v0.1.0 pdd-driver
@@ -31,4 +31,5 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -o pipefail
+          . .pdd/ci_setup.sh
           pdd ci --base "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"

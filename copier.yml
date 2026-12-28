@@ -25,7 +25,7 @@ visible:
 _exclude:
   - __pycache__
   - "{% if not proofs %}/core{% endif %}"
-  - "{% if not proofs and not visible %}/.pdd{% endif %}"
+  - "{% if not proofs and not visible and not github %}/.pdd{% endif %}"
   - "{% if not proofs %}/.pdd/schemas{% endif %}"
   - "{% if not proofs %}/.pdd/gates/**{% endif %}"
   - "{% if not proofs %}/.pdd/controls/**{% endif %}"
@@ -49,12 +49,14 @@ _exclude:
   - "{% if not proofs %}/rust-toolchain.toml{% endif %}"
   - "{% if not proofs and not visible %}/trusted.toml{% endif %}"
   - "{% if not github %}/.github{% endif %}"
+  - "{% if not github %}/.pdd/ci_setup.sh{% endif %}"
 
 # These belong to the user after the first copy. An update never touches them.
 _skip_if_exists:
   - /Cargo.toml
   - /trusted.toml
   - /evidence/.gitignore
+  - /.pdd/ci_setup.sh
   - /core/src/lib.rs
   - /core/src/statements.rs
 

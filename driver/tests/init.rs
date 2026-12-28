@@ -7,6 +7,7 @@ use pdd_driver::init::{init, Prepared, Refused, Wanted};
 use pdd_driver::operation::{RunEnd, Settings};
 use pdd_driver::receipts::read_log;
 use pdd_driver::run::run_operation;
+use pdd_driver::template::{Ci, Parts};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -59,6 +60,7 @@ fn wanted() -> Wanted {
         broken_path: "data/broken.txt".into(),
         says: Some("a bad line".into()),
         time_zone: Some("America/Santiago".into()),
+        parts: Parts { ci: Some(Ci::None), ..Parts::default() },
     }
 }
 
@@ -294,7 +296,7 @@ fn tests_that_read_every_directory_do_not_find_the_broken_file_by_its_name() {
     // When they look at the content, the message says what to do.
     let dir = project("search-content");
     w.test = "! grep -rx bad . || { echo 'a bad line'; exit 1; }".into();
-    assert!(refused(&dir, &w).contains("exclude that directory"));
+    assert!(refused(&dir, &w).contains("exclude that directory or file"));
 }
 
 #[test]
@@ -403,6 +405,111 @@ fn a_project_that_ignores_the_files_of_the_gate_is_told() {
     assert!(refused(&dir, &wanted()).contains(":1:.pdd/"));
 }
 
+/// Everything that pdd can bring.
+fn everything() -> Wanted {
+    Wanted { parts: Parts { proofs: true, visible: vec!["src/pages/".into(), "a \"file\".html".into()], ci: Some(Ci::GitHub) }, ..wanted() }
+}
+
+#[test]
+fn a_project_gets_the_files_of_the_parts_that_it_wants() {
+    let dir = project("parts");
+    let done = prepare(&dir, &everything()).unwrap();
+    assert!(done.report().1 && done.not_written.is_empty() && done.held_back.is_empty() && done.warnings.is_empty(), "{done:?}");
+    for file in ["core/src/lib.rs", ".github/workflows/evidence.yml", ".pdd/ci_setup.sh", ".pdd/controls/shown/accept-reason/head/page.py"] {
+        assert!(done.written.iter().any(|f| f == file), "{file}: {:?}", done.written);
+    }
+    let kinds = done.check.as_ref().unwrap();
+    assert_eq!(kinds[0].gates, ["shown", "tests", "claims"]);
+    assert!(kinds.iter().all(|k| k.kind == "code" || !k.gates.is_empty()), "each step of a unit has its gate: {kinds:?}");
+    let now = content(&dir);
+    let text = |file: &str| String::from_utf8(now[file].clone()).unwrap();
+    let trusted: toml::Table = text("trusted.toml").parse().unwrap();
+    assert_eq!(trusted["shown"]["paths"].as_array().unwrap()[1].as_str(), Some("a \"file\".html"));
+    assert!(trusted["allow"].as_array().unwrap().is_empty());
+    assert!(text(".gitignore").ends_with("target/\n"));
+    let tools = &load(&dir).unwrap().project.worker.command;
+    assert!(tools.iter().any(|t| t.contains("unit_gate.py") && t.contains("bash evidence/")), "{tools:?}");
+
+    commit(&dir);
+    let again = prepare(&dir, &everything()).unwrap();
+    assert!(again.written.is_empty() && again.not_written.is_empty() && again.report().1, "{again:?}");
+
+    let dir = project("visible-only");
+    let mut w = everything();
+    w.parts.proofs = false;
+    w.parts.ci = Some(Ci::None);
+    let done = prepare(&dir, &w).unwrap();
+    assert!(done.report().1 && done.written.iter().any(|f| f == ".pdd/tools/lib.py"), "{done:?}");
+    for no in ["core/", ".github/", ".pdd/ci_setup.sh", ".pdd/gates/unit-", ".pdd/tools/claims.py"] {
+        assert!(!done.written.iter().any(|f| f.starts_with(no)), "{no}: {:?}", done.written);
+    }
+}
+
+#[test]
+fn pdd_takes_the_ci_that_belongs_to_the_address_of_the_repository() {
+    let mut w = wanted();
+    w.parts.ci = None;
+    for (n, url, github) in [(0, "git@github.com:a/b.git", true), (1, "https://git.example.org/github/b", false)] {
+        let dir = project(&format!("address-{n}"));
+        git(&dir, &["remote", "add", "a", "https://github.com/a/fork"]);
+        git(&dir, &["remote", "add", "origin", url]);
+        let done = prepare(&dir, &w).unwrap();
+        assert_eq!(done.written.iter().any(|f| f == ".github/workflows/pdd.yml"), github, "{done:?}");
+        assert_eq!(done.warnings.iter().any(|w| w.contains("pdd ci --base")), !github, "{done:?}");
+    }
+}
+
+#[test]
+fn files_of_the_owner_stay_beside_the_ones_of_pdd() {
+    let dir = project("own-files");
+    for (file, text) in [("Cargo.toml", "[workspace]\n"), (".github/PULL_REQUEST_TEMPLATE.md", "mine\n"), ("trusted.toml", "mine = 1\n")] {
+        write(&dir, file, text);
+    }
+    commit(&dir);
+    let before = content(&dir);
+    let done = prepare(&dir, &everything()).unwrap();
+    let after = content(&dir);
+    assert!(before.iter().all(|(file, text)| after[file] == *text));
+    let mut left: Vec<_> = done.not_written.iter().map(|n| n.file.as_str()).collect();
+    left.sort();
+    assert_eq!(left, [".github/pull_request_template.md", "Cargo.toml", "trusted.toml"]);
+    assert!(done.warnings.iter().any(|w| w.contains("add \"core\" to the members")) && done.report().1, "{done:?}");
+
+    // What the owner makes of a beginning is theirs.
+    commit(&dir);
+    write(&dir, "core/src/lib.rs", "// a unit\n");
+    write(&dir, ".pdd/ci_setup.sh", "npm ci\n");
+    let again = prepare(&dir, &everything()).unwrap();
+    assert!(again.written.is_empty() && again.not_written.len() == 3 && again.report().1, "{again:?}");
+    assert_eq!(content(&dir)[".pdd/ci_setup.sh"], b"npm ci\n");
+
+    // A tool with this name is something else, so its gates would be a mix that nobody tried.
+    let dir = project("own-tool");
+    write(&dir, ".pdd/tools/lib.py", "mine\n");
+    commit(&dir);
+    let done = prepare(&dir, &everything()).unwrap();
+    assert!(!done.report().1 && done.not_written[0].file == ".pdd/tools/lib.py", "{done:?}");
+    assert!(!dir.join(".pdd/gates/shown.toml").exists() && done.held_back.iter().any(|f| f == ".pdd/gates/shown.toml"));
+
+    // So is a directory core/ of the project.
+    let dir = project("own-core");
+    write(&dir, "core/main.py", "mine\n");
+    commit(&dir);
+    let done = prepare(&dir, &everything()).unwrap();
+    assert!(!done.report().1 && !dir.join("core/Cargo.toml").exists(), "{done:?}");
+    assert!(done.warnings.iter().any(|w| w.contains("core/ holds something else")));
+}
+
+#[test]
+fn a_visible_path_that_is_no_place_in_the_project_is_refused() {
+    let dir = project("visible");
+    for path in ["", "/etc/", "../x/", ".pdd/", "src/*"] {
+        let mut w = wanted();
+        w.parts.visible = vec![path.into()];
+        assert!(refused(&dir, &w).contains("--visible"), "{path}");
+    }
+}
+
 fn command(dir: &Path, args: &[&str]) -> (Output, Value) {
     let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("init").args(args).current_dir(dir).output().unwrap();
     let json = serde_json::from_slice(&out.stdout).unwrap_or_default();
@@ -425,7 +532,11 @@ fn the_command_takes_its_options_in_any_order() {
     let (out, json) = command(&dir, &all[2..]);
     assert_eq!(out.status.code(), Some(1));
     assert!(json["output"].as_str().unwrap().contains("a bad line"), "{json}");
-    let (out, json) = command(&dir, &all);
+    for wrong in [&["--ci", "jenkins"][..], &["--proofs", "--proofs"], &["--visible"]] {
+        assert_eq!(command(&dir, &[&all[..], wrong].concat()).0.status.code(), Some(2), "{wrong:?}");
+    }
+    let (out, json) = command(&dir, &[&["--visible", "a/", "--ci", "none", "--visible", "b/"], &all[..]].concat());
+    assert!(fs::read_to_string(dir.join("trusted.toml")).unwrap().contains("[\"a/\", \"b/\"]"));
     assert_eq!((out.status.code(), json["init"].as_str()), (Some(0), Some("done")), "{json}");
     assert!(json["time_zone"].as_str().is_some_and(|z| !z.is_empty()));
 }

@@ -29,7 +29,7 @@ jobs:
           echo "$scripts"
           if [ -n "$scripts" ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
 
-      # Add here what your own scripts need, for example a step that installs Node. Give it the same `if`.
+      # What your own scripts need goes into .pdd/ci_setup.sh. A step that only GitHub has goes here, with the same `if`.
 
       - name: Install what makes the pictures
         if: steps.named.outputs.found == 'true'
@@ -40,7 +40,9 @@ jobs:
 
       - name: Make the evidence
         if: steps.named.outputs.found == 'true'
-        run: python3 .pdd/tools/evidence.py make --base "$BASE" "$RUNNER_TEMP/evidence"
+        run: |
+          . .pdd/ci_setup.sh
+          python3 .pdd/tools/evidence.py make --base "$BASE" "$RUNNER_TEMP/evidence"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # Also when a script failed, so the pull request shows that.
