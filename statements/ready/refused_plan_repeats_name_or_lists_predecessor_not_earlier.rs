@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 6f1c2620f0584696170eaa2c4ce9fc7ac27248186036992188bf14c5e1205025
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0011-several-operations-at-once.md, "What is proved": "A plan is accepted exactly when each name is unique, each predecessor exists, and there is no cycle"
 // pdd-claim: A plan is refused only if two operations have the same name, or an operation has a predecessor that is not the name of an operation earlier in the list (decision 0010: the check only confirms the order that the driver finds, and naming the same predecessor twice is harmless).
 use vstd::prelude::*;

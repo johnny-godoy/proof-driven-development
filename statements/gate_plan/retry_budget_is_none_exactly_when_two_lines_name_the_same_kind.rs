@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 6e3d94459db2043fd150bbb6777ae1b03c37364e7393fece5222c470e062e5b7
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: docs/method.md, "Running it on Claude Code": "`pdd.toml` sets the number of retries for each kind of operation" and decisions/0007-gate-plan.md, "If the retry table names a kind twice, the first line counts: No. The core rejects such a table."
 // pdd-claim: There is no retry budget, for any kind, exactly when two lines of the retry table name the same kind (decision 0007: the core rejects a table that names a kind twice, and a kind that no line names still has a budget).
 use vstd::prelude::*;

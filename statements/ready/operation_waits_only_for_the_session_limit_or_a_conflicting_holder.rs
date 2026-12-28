@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 0dd2c0e3d7f0cc738b43c6e1a1290793a8196bcc4732773a3e69ff2e0296bcb4
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: decisions/0010-what-may-start.md, "What follows": "Two operations that only read the same file do not conflict."
 // pdd-claim: There is no free capacity only if the limit is reached, or if, for a holder with another name, an entry of the outputs of one of the two equals, starts or is started by an entry of the inputs or outputs of the other (decision 0010: a second attempt does not wait for its own files, two operations that only read the same file do not conflict, and names that differ only in upper and lower case are different files).
 use crate::facts::spec::*;

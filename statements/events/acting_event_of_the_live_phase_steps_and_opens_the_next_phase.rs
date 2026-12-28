@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: bb01fca86794be914b3da0f0dd5713799b90da38948c2391d963129c37954cd7
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0009-driver-runs-one-operation.md: "The driver drops an event from an older session or run, then calls `step` and does what the new state asks."
 // pdd-claim: An event of the live phase whose step acts, below the last phase number, reaches step, and the output is that step result with the filter at the next phase number (decision 0008: phase numbers per operation count up by one from 0 and never go back).
 use vstd::prelude::*;

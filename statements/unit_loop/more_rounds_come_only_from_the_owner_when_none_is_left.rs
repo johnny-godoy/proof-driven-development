@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 9154cea8104a13fdfdcb91654509612e9de4c74993065aedd680bd71a66ffaf8
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0014-full-loop-in-the-driver.md: "The driver stops and asks you after five rounds"; decisions/0013-next-step-of-a-unit.md: "Yes. All rounds again."
 // pdd-claim: When no round is left in the attack or in the kill, the owner can let the unit go on with the same text, and then all allowed rounds start again; nothing else changes, also not the send-backs of an agent (reading), and at any other time or for another text nothing changes at all.
 use vstd::prelude::*;

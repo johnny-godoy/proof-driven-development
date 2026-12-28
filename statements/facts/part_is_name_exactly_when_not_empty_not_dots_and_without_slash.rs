@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 0229bc0818e4df0da7134af95e28e476bb97c6b51ab2e02993612df59778635f
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: decisions/0009-review-answers-and-paths.md: "A path with .. or . or an empty part is never allowed"
 // pdd-claim: A part of a path is a name exactly when it is not empty, is not `.`, is not `..` and holds no byte `/`, because a part with `/` was split wrongly (decision 0009: a path with an empty part, `.` or `..` is never allowed).
 use vstd::prelude::*;

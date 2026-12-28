@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 31e4694cfa4259275143978c846d91f423a5fb45fedb03fec26de9c38f35ea2d
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0010-driver-runs-a-real-operation.md, "What is proved": ""Repair valid" is true exactly when the answer names the open block and gives each of its findings exactly one complete disposition"; and decisions/0009-review-answers-and-paths.md: "One decision for a repeated number settles every finding with that number."
 // pdd-claim: An answer is a valid repair when it names the phase of the open block, has a text that is not blank if the block has no findings, and has for each finding of the block exactly one disposition, which is complete; no other disposition and no other text matters (decision 0009: the text is needed only when the block has no findings; a disposition for a finding that the block does not have is ignored, complete or not; one disposition for a repeated finding id settles every finding with that id; a blank text, with only bytes up to 0x20, counts as missing; a due day from today to the limit is accepted, both included).
 use vstd::prelude::*;

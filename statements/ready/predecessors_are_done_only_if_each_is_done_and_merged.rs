@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: e8062432392fd164468aabe168551de35467150bea5b5cd3ebb2bce6a2201528
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0011-several-operations-at-once.md, section 1: "A predecessor counts as finished when it is Done **and its commit is in the base branch**."
 // pdd-claim: All predecessors count as done only if each one has a status, and every status with its name says Done with the commit in the base branch (decision 0010: a predecessor whose state is unclear counts as not finished, and a reopened predecessor is no longer finished).
 use vstd::prelude::*;

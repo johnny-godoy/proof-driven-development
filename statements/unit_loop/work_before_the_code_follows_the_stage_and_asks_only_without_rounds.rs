@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 1b460a0c1585637d38b2437586eb1936109be21e77b1fb4bdeb874b74acf81bb
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0014-full-loop-in-the-driver.md, table "The steps of a unit", steps 2 to 6, and "The driver stops and asks you after five rounds, because a unit that still has survivors then is probably too big."; decisions/0013-next-step-of-a-unit.md: "Yes. Ask at once." and "An agent may send it back, but at most twice, and then it asks me."
 // pdd-claim: Before the code, the next work is that of the stage and the page with the statements is closed; only in the attack and in the kill without rounds left, it is a question for the owner, before the survivors of the last round are killed. An agent may send the unit back only from the statement review, and only while it has a send-back and an attack round left and the text is not approved.
 use vstd::prelude::*;

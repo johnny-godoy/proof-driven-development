@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: 363a6f84b25a14e5916284c3ff0d0600551e63239dad649bc844fbbaea49b6ae
 // pdd-method-commit: f0cddff61fa0960351b840cf38e5a6e3c682df2e
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: docs/method.md, "Running it on Claude Code": "`pdd.toml` sets the number of retries for each kind of operation" and proposals/0007-gate-plan.md, "The retry budget of a kind is the number that `[budgets.retries]` gives it" and decisions/0007-gate-plan.md, "A kind that the retry table does not name has no budget, and the driver stops: No. The owner asked for a default budget, and chose in chat: 0 retries."
 // pdd-claim: When there is a retry budget, it is the number of the first line of the retry table that names the kind, or 0 when no line names the kind (decision 0007: the default budget of a kind that the table does not name is 0 retries).
 use vstd::prelude::*;
