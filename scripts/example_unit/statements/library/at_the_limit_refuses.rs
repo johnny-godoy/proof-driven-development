@@ -1,4 +1,4 @@
-// pdd-status: red
+// pdd-status: frozen
 // pdd-method-commit: none, because this is an example
 // pdd-stale: false
 // pdd-source: requirements/library.toml, R2

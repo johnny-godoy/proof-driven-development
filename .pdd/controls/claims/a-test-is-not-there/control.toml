@@ -3,9 +3,9 @@ expect = 'no such test'
 [files]
 "claims/control.toml" = '''
 claim = "A claim."
-source = "docs/method.md"
+source = "requirements/library.toml"
 [[part]]
 name = "rule"
 says = "Something."
-test = "driver/tests/plan.rs::a_test_that_nobody_wrote"
+test = "desk/tests/refusal.rs::a_test_that_nobody_wrote"
 '''
