@@ -8,6 +8,8 @@ It works on a clone of the commit HEAD, and checks:
 - for each combination of the answers, the project has exactly the files that FILES names, and no link and no line of the template
   language is left in them;
 - a project with proofs verifies with the Verus that its own files install. VERUS can name an installed one, to save time;
+- the gates of a unit are the ones of this repository. In a project without a unit they refuse each example of bad work, and they
+  accept a good unit;
 - a file that the user has already is not touched, when the template says that it is the user's;
 - an update brings the new version, keeps the changes of the user, and never touches the user's own files;
 - Copier needs no --trust for any of this, so the template runs no code. A template with a task is refused, and the task does not run.
@@ -17,20 +19,36 @@ Exit code 0 is pass and 1 is fail.
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 COPIER = os.environ.get("COPIER", "copier")
 ANSWERS = ".copier-answers.yml"
+STEPS = ("spec", "statements", "attack", "kill", "code")
+TOOLS = ("check_statements.py", "gate_axioms.py", "install_verus.sh", "judge_mutant.py", "lib.py", "mutate_code.py", "mutate_spec.py",
+         "pins.toml", "run_mutants.py", "rust_shapes.py", "unit_gate.py")
+JOBS = 4
+
+
+def below(place, pattern, to=None):
+    """The committed files here that match, with the path that they have in a project."""
+    out = subprocess.run(["git", "-C", str(HERE), "ls-files", "-z", f":(glob){place}/{pattern}"], capture_output=True, text=True, check=True)
+    return [(to or place) + f.removeprefix(place) for f in out.stdout.split("\0") if f]
+
+
 # Which answer brings which files.
 FILES = {
     None: [ANSWERS],
-    "proofs": [".pdd/tools/install_verus.sh", ".pdd/tools/pins.toml", "Cargo.toml", "core/Cargo.toml", "core/src/lib.rs",
-               "core/src/statements.rs", "rust-toolchain.toml", "trusted.toml"],
+    "proofs": ["Cargo.toml", "core/Cargo.toml", "core/src/lib.rs", "core/src/statements.rs", "rust-toolchain.toml", "trusted.toml",
+               *(f".pdd/gates/unit-{step}.toml" for step in STEPS), *below(".pdd/controls", "unit-*/**/*"),
+               *(f".pdd/tools/{name}" for name in TOOLS), *below("scripts/example_unit", "**/*", ".pdd/tools/example_unit")],
     "github": [".github/pull_request_template.md"],
 }
 QUESTIONS = [name for name in FILES if name]
@@ -83,14 +101,48 @@ def check_files(project, answers):
 
 
 def verify(project, tmp):
-    """What is wrong with the core of a new project. The project installs its own verifier."""
-    verus = os.environ.get("VERUS")
-    if not verus:
+    """What is wrong with the core of a new project. The project installs its own verifier, and later steps use it."""
+    if "VERUS" not in os.environ:
         run("bash", ".pdd/tools/install_verus.sh", tmp / "verus", at=project)
-        verus = tmp / "verus/verus-x86-linux/verus"
-    out = run(verus, "--crate-type=lib", "--crate-name=pdd_core", "--no-cheating", "core/src/lib.rs", at=project)
+        os.environ["VERUS"] = str(tmp / "verus/verus-x86-linux/verus")
+    out = run(os.environ["VERUS"], "--crate-type=lib", "--crate-name=pdd_core", "--no-cheating", "core/src/lib.rs", at=project)
     run("cargo", "metadata", "--no-deps", "--format-version", "1", at=project)
     return [] if re.search(r"verification results:: \d+ verified, 0 errors", out) else [f"the core does not verify:\n{out[-1000:]}"]
+
+
+def check_gates(source, project):
+    """What is wrong with the gates of a unit in a new project, which has no unit: they must refuse all their examples."""
+    problems, controls = [], []
+    for step in STEPS:
+        name = f".pdd/gates/unit-{step}.toml"
+        text = (project / name).read_text()
+        if text != (source / name).read_text().replace("{base}/scripts/", "{base}/.pdd/tools/"):
+            problems.append(f"{name} is not the one that this repository uses")
+        gate = tomllib.loads(text)
+        controls += [(step, gate["command"], c) for c in gate["negative_controls"]]
+
+    def refused(control):
+        step, command, name = control
+        r = subprocess.run([c.replace("{base}", str(project)) for c in command], cwd=project / f".pdd/controls/unit-{step}/{name}",
+                           capture_output=True, text=True)
+        return [] if r.returncode == 1 else [f"unit-{step}: {name} ended with {r.returncode}:\n{(r.stdout + r.stderr)[-1000:]}"]
+
+    with ThreadPoolExecutor(JOBS) as pool:
+        return problems + [p for found in pool.map(refused, controls) for p in found]
+
+
+def check_unit(project):
+    """What is wrong when the project gets a good unit of its own: each step must accept it."""
+    shutil.copytree(project / ".pdd/tools/example_unit", project, dirs_exist_ok=True)
+
+    def accepted(step):
+        own = shutil.copytree(project, project.parent / f"unit-{step}")  # each step writes the lists of the unit
+        r = subprocess.run([sys.executable, ".pdd/tools/unit_gate.py", step], cwd=own, env={**os.environ, "PDD_UNIT": "library"},
+                           capture_output=True, text=True)
+        return [] if r.returncode == 0 else [f"{step} ended with {r.returncode}:\n{(r.stdout + r.stderr)[-1000:]}"]
+
+    with ThreadPoolExecutor(JOBS) as pool:
+        return [p for found in pool.map(accepted, STEPS) for p in found]
 
 
 def add(path, text):
@@ -157,6 +209,8 @@ def main():
             say(f"a project with {what}", check_files(project, answers))
             if answers["proofs"] and answers["github"]:
                 say("its core verifies", verify(project, tmp))
+                say("the gates of a unit refuse each example of bad work", check_gates(source, project))
+                say("the gates of a unit accept a good unit", check_unit(project))
         # A list that names one file too many or too few must be found.
         (project / "extra.txt").write_text("x")
         (project / ANSWERS).unlink()

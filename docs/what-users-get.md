@@ -17,6 +17,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | A card for each statement, with its level and a wrong version that it rejects | `pdd questions` |
 | A reviewer that uses the code review of Claude Code and a security pass | The agent `reviewer` |
 | One format for each pull request | The project template, `copier copy` |
+| The gates that check each step of a unit, with their examples of bad work | The project template, when the user wants proofs |
 | Files that a project can update later, with the user's own changes kept | `copier update` |
 | The subscription of Claude Code instead of the API | `pdd.toml`, `[worker]` |
 
@@ -24,7 +25,6 @@ There is no release yet, so "has it" means that it is in the program or in the p
 
 | Improvement | What this repository has | What is missing for a user |
 | --- | --- | --- |
-| The gates of a unit | `scripts/unit_gate.py` and what it needs | `pdd init` makes only the gate for the tests |
 | The table of claims | `pdd claims`, with the gate `claims` | The gate. Without it the command only says that it is missing |
 | A visible change says how it is shown | The gate `shown` in stage 0, for paths in `trusted.toml` | A gate that a project can switch on, and a rule for the agent that writes the code |
 | The evidence inside the pull request | A CI job | A workflow file for the project |

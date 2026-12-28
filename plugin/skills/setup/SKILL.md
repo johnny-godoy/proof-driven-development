@@ -66,6 +66,12 @@ with gates that a session cannot change, and leaves each change for the user to 
    Copier says that a file exists, let the user decide about it. Then do what its last message says, for example add
    "core" to the members in `Cargo.toml`. Tell the user that `uvx copier update` brings newer versions and keeps their
    changes.
+
+   With proofs, the template also brings the gates that check each step of a unit. They need Verus: `bash
+   .pdd/tools/install_verus.sh` installs the right version and prints its path, and the variable `VERUS` must hold that path
+   when pdd runs. Propose the rule `Bash(python3 .pdd/tools/unit_gate.py:*)` for the list of tools in `pdd.toml`, so a session
+   can check its own work. When their `pdd.toml` has no retries for the kinds `unit-spec`, `unit-statements`, `unit-attack`,
+   `unit-kill` and `unit-code`, propose 2 for each. Then run `pdd check`.
 10. **Say what comes next.** The user reads the new files and commits them. A session can run code with the user's
     rights, and `pdd.toml` lists the tools that it gets, so they should read that list. When the file has the comment
     "Add a rule for your test command", sessions cannot run the tests. Propose a rule such as `Bash(npm test:*)`, and add

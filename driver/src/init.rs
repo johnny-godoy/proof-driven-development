@@ -122,8 +122,9 @@ fn project_file(test: &str, zone: &str) -> String {
     let tools = format!("Read,Grep,Glob,Edit,Write{}", tool.unwrap_or_default());
     format!(
         "# The configuration of pdd for this project.\n\n\
-         # How often a session may try again when a gate fails, for each kind of operation.\n\
-         [budgets.retries]\ncode = 2\n\n\
+         # How often a session may try again when a gate fails, for each kind of operation. The steps of a unit get their gates\n\
+         # from the project template of pdd.\n\
+         [budgets.retries]\ncode = 2\nunit-spec = 2\nunit-statements = 2\nunit-attack = 2\nunit-kill = 2\nunit-code = 2\n\n\
          # A due date in an answer counts in these days.\n\
          [humans.owner]\ntime_zone = {}\n\n\
          # Worker and reviewer sessions at the same time. Each one uses the limits of your subscription.\n\

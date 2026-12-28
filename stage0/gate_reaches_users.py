@@ -9,7 +9,7 @@ The owner's rule: an improvement that helps to build pdd must also become a feat
 
 A thing that a link in template/ points to reaches every project. Each other one is in docs/what-users-get.toml, once:
 
-    [in_pdd]       # the file of the program or of the plugin that has it
+    [in_pdd]       # the file of the program, the plugin or the template that has it
     [missing]      # what brings it to a user, for example "part 3 of proposal 0021"
     [only_here]    # the reason why a user does not need it
 
@@ -57,8 +57,8 @@ def check(repo, base):
             seen.add(name)
             if not isinstance(why, str) or not why.strip():
                 findings.append(f"{LIST}: {name} needs a text: [{table}] says how, or why not")
-            elif table == "in_pdd" and not (why.startswith(("driver/", "plugin/")) and (Path(repo) / why).is_file()):
-                findings.append(f"{LIST}: {name} is said to be in {why}, which is no file of the program or the plugin")
+            elif table == "in_pdd" and not (why.startswith(("driver/", "plugin/", "template/")) and (Path(repo) / why).is_file()):
+                findings.append(f"{LIST}: {name} is said to be in {why}, which is no file of the program, the plugin or the template")
     findings += [f"{name} stays in this repository only: link it in template/, or add it to {LIST}"
                  for name in sorted(found - linked - seen)]
     if missing := data.get("missing"):

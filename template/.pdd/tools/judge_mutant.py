@@ -1,0 +1,1 @@
+../../../scripts/judge_mutant.py
