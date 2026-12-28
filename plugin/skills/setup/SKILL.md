@@ -73,6 +73,12 @@ with gates that a session cannot change, and leaves each change for the user to 
    when pdd runs. Propose the rule `Bash(python3 .pdd/tools/unit_gate.py:*)` for the list of tools in `pdd.toml`, so a session
    can check its own work. When their `pdd.toml` has no retries for the kinds `unit-spec`, `unit-statements`, `unit-attack`,
    `unit-kill` and `unit-code`, propose 2 for each. Then run `pdd check`.
+
+   With GitHub, the template also brings the workflow `pdd.yml`, which runs `pdd ci` on each pull request. Read what the
+   tests of the project need, and propose those steps for it. Each gate file has a list `harmless`: a change of only those
+   files leaves the gate out. Propose the directories that no unit reads. The first pull request, which brings the gates,
+   checks nothing, and the table says so. Tell the user to protect the main branch on GitHub and to require the check
+   `gates`, because without that a red pull request can still be merged.
 10. **Say what comes next.** The user reads the new files and commits them. A session can run code with the user's
     rights, and `pdd.toml` lists the tools that it gets, so they should read that list. When the file has the comment
     "Add a rule for your test command", sessions cannot run the tests. Propose a rule such as `Bash(npm test:*)`, and add

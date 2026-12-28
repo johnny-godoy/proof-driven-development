@@ -19,6 +19,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | One format for each pull request | The project template, `copier copy` |
 | The gates that check each step of a unit, with their examples of bad work | The project template, when the user wants proofs |
 | The table of claims, with the strength of the evidence for each one, and a gate that refuses a wrong table | `pdd claims`, with the project template |
+| CI that runs only what a change can affect, with one table that says why | `pdd ci`, and the workflow in the project template |
 | Files that a project can update later, with the user's own changes kept | `copier update` |
 | The subscription of Claude Code instead of the API | `pdd.toml`, `[worker]` |
 
@@ -28,7 +29,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | --- | --- | --- |
 | A visible change says how it is shown | The gate `shown` in stage 0, for paths in `trusted.toml` | A gate that a project can switch on, and a rule for the agent that writes the code |
 | The evidence inside the pull request | A CI job | A workflow file for the project |
-| CI that runs only what a change can affect | `stage0/changed.py` | A workflow file, and lists that fit the project |
+| A check in CI that an approved statement did not change | The gates `frozen`, `diff` and `mutant-count` in stage 0 | A gate in the template. pdd itself refuses such a change in a session, but not in a pull request that a person makes |
 | pdd opens each pull request, ready for review | `CLAUDE.md` | pdd writes its text, and `/pdd:run` offers to open it |
 | A check that a page works for everyone | `scripts/page_check/` | Nothing for the pages of pdd, which are checked here. A project with pages of its own could use the check |
 | Tests on the user's own computer, handed to Claude | `VERIFICATION.md` | A way to write such a file for checks that only a person can do |

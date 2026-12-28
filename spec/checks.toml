@@ -575,4 +575,4 @@ partly = "Nobody can install the plugin before the marketplace file is there."
 [[check]]
 by = ["stage0/try_template.py::an update keeps the changes of the user"]
 rules = ["R-0494", "R-0710"]
-partly = "The template has the proofs and the format of a pull request. It has no linting, no CI and no rules for agents yet."
+partly = "The template has the proofs, the gates, the CI workflow and the format of a pull request. It has no linting and no rules for agents yet."

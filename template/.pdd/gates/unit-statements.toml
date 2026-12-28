@@ -5,3 +5,6 @@ cost_rank = 41
 command = ["python3", "{base}/.pdd/tools/unit_gate.py", "statements"]
 inputs = ["core", "statements", "mutants", "plan/units"]
 negative_controls = ["a-statement-calls-the-spec", "the-spec-breaks-a-statement"]
+# A change of only these files leaves the gate out in CI. Add your own directories that no unit reads. A name that ends in / is a
+# directory. The gate runs for a file on no list.
+harmless = ["docs/", "claims/", ".github/", "plan/operations/", "README.md", "CHANGELOG.md"]
