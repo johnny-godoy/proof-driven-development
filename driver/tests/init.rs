@@ -16,7 +16,7 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 const TEST: &str = "if grep -n bad data/*.txt; then echo 'a bad line'; exit 101; fi; echo 'all good'";
-const FILES: [&str; 8] = [
+const FILES: [&str; 9] = [
     ".gitignore",
     ".pdd/controls/tests/broken-file/content",
     ".pdd/controls/tests/broken-file/expect",
@@ -229,7 +229,7 @@ fn a_file_that_exists_stays_and_its_new_content_is_printed() {
         commit(&dir);
         let done = prepare(&dir, &wanted()).unwrap();
         assert_eq!((done.has_gate, done.not_written.len()), (false, 5), "{file}: {done:?}");
-        assert_eq!(done.written, ["pdd.toml", ".gitignore"]);
+        assert_eq!(done.written, ["pdd.toml", ".gitignore", ".pdd/rules.md", ".pdd/files.toml"]);
         assert_eq!(content(&dir)[file], b"name = \"mine\"\n");
         assert_eq!(done.report().0["init"], "not complete");
     }
