@@ -10,7 +10,7 @@ Each session takes the first entry, and the last one stays:
 - reviewer: its findings.
 - "seconds": how long each session takes. "question": what "ask" asks. Both are no lists.
 - an operation that is no step of a unit writes <operation>.txt.
-- another position: "wait" (until the file NOTES/go is there), "work", "bad" (work that its gate refuses), "forbidden" (a change of a mutant) or "ask".
+- another position: "wait" (until the file NOTES/go is there), "work", "bad" (work that its gate refuses), "forbidden" (a change of a mutant) "ask", or "show" (work that says how it is shown).
 """
 
 import json
@@ -74,4 +74,6 @@ elif position == "kill-writer":
         file.write("".join(f"{w}\n" for w in words))
 elif position == "implementer":
     write("core/src/holders/decide.rs", f"code {op}\n")
+    if do == "show":
+        result["shown_by"] = "nothing to see, no person calls it yet"
 write(brief["result_file"], json.dumps(result))

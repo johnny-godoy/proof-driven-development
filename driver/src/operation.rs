@@ -33,7 +33,7 @@ use crate::gates::{clone_at, input_sha256, result_name, run_kind, KindRun, Place
 use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
 use crate::receipts::{log_contents, verify_log, Receipt};
-use crate::unit_branch::{session_folder, take_changes, NotTaken};
+use crate::unit_branch::{session_folder, same_files_with_message, take_changes, NotTaken};
 use crate::unit_state::{UnitStep, CHECK};
 use crate::waits::{Files, Wait};
 use crate::worker::{create_worktree, event_of, remove_worktree, write_session_files, Brief, AGENT_COPY, SCHEMA_COPY, SESSION_FILES, UNIT, WorkerEnd};
@@ -487,7 +487,17 @@ pub(crate) fn write_pending(writes: &mut OwnWrites, record: &OpRecord) -> Result
 
 /// Commit what the worktree holds on its branch, so the gates run on a commit and the branch exists for the owner.
 /// The brief and the result files are left out. Nothing to commit is no error. Returns the commit.
-fn commit_worktree(repo: &Path, worktree: &Path, operation: &str, phase: u32) -> Result<String, String> {
+///
+/// `shown_by` says how the change is shown. A retry can add only that, so it then makes a commit without a change. `base` is the
+/// commit that the operation started from.
+fn commit_worktree(
+    repo: &Path,
+    worktree: &Path,
+    operation: &str,
+    phase: u32,
+    base: &str,
+    shown_by: Option<&str>,
+) -> Result<Committed, String> {
     // A session that the driver killed in the middle of a git command leaves its lock. Every process of it is dead now.
     let name = worktree.file_name().unwrap_or_default();
     let git_dir = repo.join(git_line(repo, &["rev-parse", "--git-common-dir"])?);
@@ -510,14 +520,36 @@ fn commit_worktree(repo: &Path, worktree: &Path, operation: &str, phase: u32) ->
     if !add.status.success() {
         return Err(format!("git add: {}", String::from_utf8_lossy(&add.stderr)));
     }
-    if !git(&["diff", "--cached", "--quiet"])?.status.success() {
-        let msg = format!("pdd: {operation}, phase {phase}");
-        let commit = git(&["commit", "-q", "--no-verify", "-m", &msg])?;
+    let missing = shown_by.filter(|line| {
+        line.starts_with("evidence/") && !git_line(worktree, &["ls-files", "-s", "--", line]).is_ok_and(|l| l.starts_with("100"))
+    });
+    let shown_by = shown_by.filter(|_| missing.is_none());
+    let head = git_line(worktree, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    if !git(&["diff", "--cached", "--quiet"])?.status.success() || (shown_by.is_some() && head != base) {
+        let msg = message(operation, phase, shown_by);
+        let commit = git(&["commit", "-q", "--no-verify", "--allow-empty", "-m", &msg])?;
         if !commit.status.success() {
             return Err(format!("git commit: {}", String::from_utf8_lossy(&commit.stderr)));
         }
     }
-    git_line(worktree, &["rev-parse", "--verify", "HEAD^{commit}"])
+    let commit = git_line(worktree, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    Ok(Committed { commit, missing: missing.map(no_script) })
+}
+
+struct Committed {
+    commit: String,
+    /// Why the driver left the line `Shown-By` out. In the history, a wrong line would fail each later attempt too.
+    missing: Option<String>,
+}
+
+fn no_script(line: &str) -> String {
+    format!("shown_by names {line}, and the work has no such file")
+}
+
+/// The message of a commit of the driver.
+fn message(operation: &str, phase: u32, shown_by: Option<&str>) -> String {
+    let line = shown_by.map(|s| format!("\n\nShown-By: {s}")).unwrap_or_default();
+    format!("pdd: {operation}, phase {phase}{line}")
 }
 
 /// What a session needs to start.
@@ -608,14 +640,31 @@ fn commit_of(record: &OpRecord, step: &UnitStep) -> String {
 
 /// Take the work out of the folder of a step. Its branch keeps the commit, also when the gates fail. Returns the commit,
 /// or each reason why the work does not count.
-fn take_step(repo: &Path, step: &UnitStep, record: &OpRecord, start: &Start) -> Result<String, Vec<String>> {
-    let message = format!("pdd: {}, phase {}", record.operation, start.brief.phase);
+fn take_step(
+    repo: &Path,
+    step: &UnitStep,
+    record: &OpRecord,
+    start: &Start,
+    shown_by: Option<&str>,
+) -> Result<String, Vec<String>> {
     let old = commit_of(record, step);
+    // No step of a unit writes a script, so it must be there already.
+    let is_there = |line: &str| git_line(repo, &["ls-tree", &old, "--", line]).is_ok_and(|l| l.starts_with("100"));
+    if let Some(line) = shown_by.filter(|line| line.starts_with("evidence/") && !is_there(line)) {
+        return Err(vec![no_script(line)]);
+    }
+    let message = message(&record.operation, start.brief.phase, shown_by);
     let commit = take_changes(repo, &step.unit, step.position, &step.from, &old, &start.dir, &message);
     let commit = commit.map_err(|why| match why {
         NotTaken::Forbidden(list) => list,
         NotTaken::Failed(why) => vec![why],
     })?;
+    // A retry can add only how the change is shown.
+    let commit = if commit == old && old != step.from && shown_by.is_some() {
+        same_files_with_message(repo, &old, &message).map_err(|why| vec![why])?
+    } else {
+        commit
+    };
     let branch = format!("refs/heads/pdd/{}/{}", record.operation, start.brief.phase);
     git_line(repo, &["update-ref", &branch, &commit]).map_err(|why| vec![why])?;
     Ok(commit)
@@ -634,16 +683,18 @@ pub(crate) fn finish_session(
     let repo = &writes.repo().to_path_buf();
     let (ev, schema_valid) = event_of(&end);
     let mut invalid: Vec<String> = changed.into_iter().collect();
+    let shown_by = if let WorkerEnd::Result(r) = &end { r.shown_by.as_deref() } else { None };
     if let Some(step) = &op.step {
-        match take_step(repo, step, record, start) {
+        match take_step(repo, step, record, start, shown_by) {
             Ok(commit) => record.last_commit = Some(commit),
             Err(why) => invalid.extend(why),
         }
     } else {
         let base = record.base.clone().ok_or("a session with no base commit")?;
         let outputs = allowed_outputs(repo, &base, &op.outputs)?;
-        match commit_worktree(repo, &start.dir, &record.operation, start.brief.phase) {
-            Ok(commit) => {
+        match commit_worktree(repo, &start.dir, &record.operation, start.brief.phase, &base, shown_by) {
+            Ok(Committed { commit, missing }) => {
+                invalid.extend(missing);
                 invalid.extend(forbidden_changes(repo, &base, &commit, &outputs)?);
                 record.last_commit = Some(commit);
             }
@@ -777,7 +828,7 @@ const WHOLE_ROUND: &str = "unit-kill";
 /// What the last check of a unit runs. The attack is no part of it: it judges only new mutants.
 pub(crate) const WHOLE_BRANCH: [&str; 4] = ["unit-spec", "unit-statements", "unit-kill", "unit-code"];
 
-/// The commit that a step of a unit started from, for its gates.
+/// The commit that the work started from, for its gates. For a step of a unit, that is the start of the step.
 pub(crate) const STEP_BASE: &str = "PDD_STEP_BASE";
 
 const CONTROLS_COPY: &str = "controls.json";
@@ -786,8 +837,10 @@ impl GateJob {
     /// Run the gates of the kind in a clean clone of the commit.
     pub(crate) fn run(self) -> Result<GatesRan, String> {
         let candidate = clone_at(&self.repo, &self.commit)?;
-        let env: Vec<(&str, &str)> =
-            self.step.iter().flat_map(|(unit, from)| [(UNIT, unit.as_str()), (STEP_BASE, from.as_str())]).collect();
+        let env: Vec<(&str, &str)> = match &self.step {
+            Some((unit, from)) => vec![(UNIT, unit.as_str()), (STEP_BASE, from.as_str())],
+            None => vec![(STEP_BASE, self.base.as_str())],
+        };
         let places = Places {
             candidate: candidate.path(),
             repo: &self.repo,

@@ -255,3 +255,21 @@ fn the_command_prints_the_table_and_its_exit_code_says_whether_the_change_passes
     let (said, code) = run();
     assert!(code == Some(1) && said.contains("| fail | tests |") && said.ends_with("This change does not pass.\n"), "{said}");
 }
+
+#[test]
+fn a_gate_of_the_whole_project_gets_the_commit_where_the_change_left_the_base() {
+    let p = Project::new("fork-commit");
+    git(&p.repo, &["checkout", "-q", "main"]);
+    // It fails when the change, as this gate sees it, holds the file of somebody else.
+    p.write("gate.sh", "[ ! -e bad ] || exit 1\n[ -e IS_CONTROL ] || ! git diff --name-only \"$PDD_STEP_BASE\" HEAD | grep somebody\n");
+    p.commit("a gate that looks at the change");
+    git(&p.repo, &["checkout", "-q", "-B", "change"]);
+    git(&p.repo, &["checkout", "-q", "main"]);
+    p.write("src/somebody.rs", "x");
+    p.commit("somebody else");
+    git(&p.repo, &["checkout", "-q", "change"]);
+    p.write("src/lib.rs", "x");
+    p.commit("a change");
+    let checked = check_change(&p.repo, "main").unwrap();
+    assert_eq!(result(&checked, "tests", None), "pass", "{checked:?}");
+}

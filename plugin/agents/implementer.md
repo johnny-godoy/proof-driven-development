@@ -26,6 +26,12 @@ and then what the gates said about earlier attempts. A brief with `answer` holds
   the task or a statement itself is wrong, change neither: end with `need-info`, and give an input that shows it.
 - If the task can be read in two ways that give different code, do not choose. End with `need-info` and give both
   readings with an example where they differ.
+- `trusted.toml` can have a table `[shown]` with the paths where a person could see a change. When you change one of them,
+  put into `shown_by` how the change is shown, because the owner reads evidence faster than code. Name a script
+  `evidence/<name>.sh` when it is in `outputs`. Its first comment says in one or two sentences what it shows, in words for a
+  person who does not read code. It shows the real thing, such as a picture of the page or what the program prints, and it
+  fails when the change does not work. It writes files only into `evidence/`. Run it once. When a person can see no
+  difference, write `nothing to see, <reason>`.
 - Follow `CLAUDE.md` for names, comments and writing.
 </rules>
 
@@ -41,9 +47,10 @@ holds only what your position may read.
 
 <finish>
 Run the tests of what you changed. Then write the file that `result_file` names, relative to the worktree, as JSON
-that follows the schema in `result_schema`. Every field is required, and an empty list is fine:
+that follows the schema in `result_schema`. Every field is required except `shown_by`, and an empty list is fine:
 - `status`: `done`, `need-info` or `failed`. Say `failed` when you could not do the task. Never say `done` for a part.
 - `outputs`: each path that you changed. `deviations`: each place where you did not follow the brief.
+- `shown_by`: only for a change that a person could see, as the rules say. pdd writes it into the commit.
 - `open_questions`: what you need to know. `concerns`: what a reviewer should look at.
 </finish>
 

@@ -106,7 +106,7 @@ pub fn check_change(repo: &Path, rev: &str) -> Result<Checked, String> {
     let touched = touched(&versions, &paths);
 
     let record = TempDir::new("controls").map_err(|e| e.to_string())?;
-    let run = Run { config: &config, repo, base: &base, candidate: candidate.path(), record: &record, all: paths.is_empty() };
+    let run = Run { config: &config, repo, base: &base, fork: &fork, candidate: candidate.path(), record: &record, all: paths.is_empty() };
     run.whole_project(&paths, &mut rows)?;
     run.units(&versions, &touched, &mut rows)?;
     let passed = rows.iter().all(|r| r.result == "pass" || r.result == LEFT_OUT);
@@ -134,6 +134,8 @@ struct Run<'a> {
     config: &'a Config,
     repo: &'a Path,
     base: &'a str,
+    /// The commit where the change left the base.
+    fork: &'a str,
     candidate: &'a Path,
     /// The results of the examples of bad work, so that they run once and not once for each unit.
     record: &'a TempDir,
@@ -150,7 +152,10 @@ impl Run<'_> {
         }
         // One kind for all of them, so the core plans them and judges them together.
         let files: Vec<GateFile> = gates.iter().map(|(g, _)| GateFile { kinds: vec![TOGETHER.into()], ..(*g).clone() }).collect();
-        let env: Vec<(&str, &str)> = unit.iter().flat_map(|u| [(UNIT, *u), (STEP_BASE, self.base)]).collect();
+        let env: Vec<(&str, &str)> = match unit {
+            Some(unit) => vec![(UNIT, unit), (STEP_BASE, self.base)],
+            None => vec![(STEP_BASE, self.fork)],
+        };
         let places = Places {
             candidate: self.candidate,
             repo: self.repo,
