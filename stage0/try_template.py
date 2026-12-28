@@ -42,7 +42,7 @@ def below(place, pattern, to=None):
 
 # Which answer brings which files.
 FILES = {
-    None: [".gitignore", "pdd.toml", "test.sh", ".pdd/run_tests.sh", ".pdd/files.toml", ".pdd/gates/tests.toml",
+    None: [".gitignore", "pdd.toml", "test.sh", ".pdd/run_tests.sh", ".pdd/files.toml", ".pdd/rules.md", ".pdd/gates/tests.toml",
            *(f".pdd/controls/tests/broken-file/{name}" for name in ("content", "expect", "path"))],
     "proofs": ["Cargo.toml", "core/Cargo.toml", "core/src/lib.rs", "core/src/statements.rs", "rust-toolchain.toml", "trusted.toml",
                *(f".pdd/gates/unit-{step}.toml" for step in STEPS), ".pdd/gates/claims.toml", *below(".pdd/controls", "unit-*/**/*"),

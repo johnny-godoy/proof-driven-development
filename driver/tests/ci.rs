@@ -176,6 +176,75 @@ fn a_change_cannot_take_a_file_off_the_list_of_protected_files_unseen() {
 }
 
 #[test]
+fn a_commit_over_the_limit_needs_a_reason() {
+    let p = Project::new("size");
+    let lines = |n: usize| "x\n".repeat(n);
+    let limit = "[budgets.retries]\ncode = 1\n[commits]\nmost_lines = 10\n";
+    p.write("docs/old.md", &(0..50).map(|n| format!("{n}\n")).collect::<String>());
+    p.write("docs/a.md", &lines(20));
+    // The base has no limit, so nothing is said about commits.
+    assert!(p.check().1.rows.iter().all(|r| r.gate != "commit size"));
+    git(&p.repo, &["checkout", "-q", "-B", "main"]);
+    p.write("pdd.toml", limit);
+    p.commit("a limit");
+    let change = || git(&p.repo, &["checkout", "-q", "-B", "change", "main"]);
+
+    // Added and removed lines count together: 6 and 5 are too many, 5 and 5 are not. A change cannot raise its own limit.
+    for (n, want) in [(6, "fail"), (5, "pass")] {
+        change();
+        p.write("docs/a.md", &(lines(15) + &"y\n".repeat(n)));
+        assert_eq!(result(&p.check().1, "commit size", None), want, "{n}");
+    }
+    change();
+    p.write("docs/b.md", &lines(8));
+    p.write("pdd.toml", &limit.replace("10", "1000"));
+    p.commit("two files");
+    p.write("docs/b.md", &lines(30));
+    let checked = p.check().1;
+    assert!(!checked.passed);
+    let row = checked.rows.iter().find(|r| r.gate == "commit size").unwrap();
+    assert!(row.output.contains("\"a change\" changes 22 lines, and the most is 10") && row.output.lines().count() == 1, "{}", row.output);
+
+    // What does not count: a lock file, a file of pdd, a moved file, a file that is no text, two small commits, a merge.
+    change();
+    p.write("web/package-lock.json", &lines(30));
+    p.write("Cargo.lock", &lines(30));
+    p.write(".pdd/tools/x.py", &lines(30));
+    fs::rename(p.repo.join("docs/old.md"), p.repo.join("docs/new.md")).unwrap();
+    p.write("docs/picture.png", &format!("\0{}", lines(30)));
+    p.commit("nothing to read");
+    git(&p.repo, &["checkout", "-q", "-b", "side", "main"]);
+    p.write("docs/c.md", &lines(9));
+    p.commit("small");
+    git(&p.repo, &["checkout", "-q", "change"]);
+    p.write("docs/d.md", &lines(9));
+    p.commit("small too");
+    git(&p.repo, &["merge", "-q", "--no-ff", "-m", "together", "side"]);
+    git(&p.repo, &["branch", "-D", "-q", "side"]);
+    assert_eq!(result(&p.check().1, "commit size", None), "pass");
+
+    // A reason counts only as a trailer, and the reader sees it.
+    for (message, want) in [("big\n\nLarge-Commit: a table of codes", "pass"), ("big\n\nLarge-Commit:", "fail"), ("Large-Commit: x\n\nbig", "fail")] {
+        change();
+        p.write("docs/codes.md", &lines(30));
+        p.commit(message);
+        let checked = p.check().1;
+        assert_eq!(result(&checked, "commit size", None), want, "{message}");
+        assert_eq!(checked.notes.iter().any(|n| n.contains("changes 30 lines. Its reason: a table of codes")), want == "pass");
+    }
+    // A limit of nothing is an error, and does not switch the check off.
+    change();
+    p.write("pdd.toml", &limit.replace("10", "0"));
+    assert_eq!(result(&p.check().1, "configuration", None), "fail");
+    // Nobody can split a commit that pdd makes.
+    change();
+    p.write("docs/codes.md", &lines(30));
+    git(&p.repo, &["add", "-A"]);
+    git(&p.repo, &["-c", "user.email=pdd@invalid", "commit", "-q", "-m", "a task"]);
+    assert_eq!(result(&p.check().1, "commit size", None), "pass");
+}
+
+#[test]
 fn a_gate_that_accepts_its_example_of_bad_work_is_broken() {
     let p = Project::new("broken");
     git(&p.repo, &["checkout", "-q", "main"]);

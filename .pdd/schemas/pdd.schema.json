@@ -62,6 +62,20 @@
         }
       }
     },
+    "commits": {
+      "description": "What `pdd ci` checks about the commits of a change (proposal 0021, section 8). Without this table it checks nothing about them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["most_lines"],
+      "properties": {
+        "most_lines": {
+          "description": "The most lines that a commit adds and removes together. A commit with a line `Large-Commit: <reason>` at the end of its message can have more. Lock files, files in .pdd/, merges and the commits of pdd itself do not count.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      }
+    },
     "pool": {
       "description": "How much runs at the same time (proposal 0011, section 3).",
       "type": "object",

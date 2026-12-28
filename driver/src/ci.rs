@@ -11,6 +11,7 @@
 //! unit. Every other gate runs once. A change can affect a unit when a file or a line of the unit changed, when it uses such a
 //! unit, or when a file changed that belongs to no unit and is not harmless.
 
+use crate::commit_size;
 use crate::config::{lists, load, read_unit, Config, GateFile, Unit};
 use crate::gates::{checkout, clone_at, result_name, run_kind, Places, TempDir};
 use crate::git::{git_bytes, git_line};
@@ -107,6 +108,13 @@ pub fn check_change(repo: &Path, rev: &str) -> Result<Checked, String> {
         rows.extend(bad.into_iter().map(|(file, why)| row(&file, None, "fail", "pdd cannot read this unit file", why)));
         Units::new()
     });
+    if let Some(commits) = config.project.commits.as_ref().filter(|_| !paths.is_empty()) {
+        let sizes = commit_size::check(repo, &fork, &head, commits.most_lines)?;
+        let result = if sizes.too_large.is_empty() { "pass" } else { "fail" };
+        let why = format!("the limit for a commit is {} lines", commits.most_lines);
+        rows.push(row("commit size", None, result, why, sizes.too_large.join("\n")));
+        notes.extend(sizes.with_a_reason);
+    }
     let versions = Versions { old: approved.path(), new: candidate.path(), old_units, new_units };
     let touched = touched(&versions, &paths);
 

@@ -25,6 +25,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | A visible change says how it is shown, and the evidence is in the pull request | The gate `shown`, the field `shown_by` in the result of a session, and the workflow `evidence.yml`, after `pdd init --visible PATH` |
 | What a script prints becomes a video of a terminal, with captions, at the top of the evidence. Tools for a video of your own are there too | The workflow `evidence.yml` and `.pdd/tools/page_check/` |
 | A check in a real browser that a page of the project works for everyone: keyboard, contrast, names, narrow screens | `.pdd/tools/page_check/check.mjs`, after `pdd init --visible PATH`. A session runs it in its evidence script |
+| Rules for every agent and person who changes the project, and a program checks each one | `.pdd/rules.md`, which `pdd init` writes. `pdd ci` checks the size of a commit too, with the limit of `[commits]` in `pdd.toml` |
 | A pull request for each finished work, in this format and ready for review | `pdd pull-request`, and `/pdd:run` offers to open it |
 | A list of the files that decide what counts as checked, shown at each approval and in each pull request, with the project's own ones | `pdd.toml`, `[protected]` |
 | Checks that need the user's own computer or eyes, written down for another Claude session | `/pdd:handoff` |
@@ -35,8 +36,6 @@ There is no release yet, so "has it" means that it is in the program or in the p
 
 ## A user does not have it yet
 
-| Improvement | What this repository has | What is missing for a user |
-| --- | --- | --- |
-| Rules for agents that a program checks, such as a limit on the size of a commit | `CLAUDE.md` | A file with the rules, and the check of the size |
+Nothing on this list today. The parts of the method that pdd does not do yet are in `spec/coverage.toml`.
 
 `pdd init` writes the files of `template/`, so a file there reaches every project ([proposal 0022](../proposals/0022-setup-without-copier.md)).

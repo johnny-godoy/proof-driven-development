@@ -138,6 +138,8 @@ fn project_file(test: &str, zone: &str, parts: &Parts) -> String {
          [budgets.retries]\ncode = 2\nunit-spec = 2\nunit-statements = 2\nunit-attack = 2\nunit-kill = 2\nunit-code = 2\n\n\
          # A due date in an answer counts in these days.\n\
          [humans.owner]\ntime_zone = {}\n\n\
+         # A larger commit is hard to read. `pdd ci` refuses it, unless its message ends with `Large-Commit: <reason>`.\n\
+         [commits]\nmost_lines = 400\n\n\
          # Worker and reviewer sessions at the same time. Each one uses the limits of your subscription.\n\
          [pool]\nsessions = 1\n\n\
          [worker]\n\
