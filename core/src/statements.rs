@@ -148,6 +148,38 @@ pub use running_moves_to_gating_when_result_valid::*;
 pub mod unlisted_events_ignored_except_reopen_on_active_states;
 pub use unlisted_events_ignored_except_reopen_on_active_states::*;
 
+#[path = "../../statements/plan_repair/accepted_repair_adds_only_needed_tasks_with_gates_and_away_from_protected_files.rs"]
+pub mod accepted_repair_adds_only_needed_tasks_with_gates_and_away_from_protected_files;
+pub use accepted_repair_adds_only_needed_tasks_with_gates_and_away_from_protected_files::*;
+
+#[path = "../../statements/plan_repair/accepted_repair_is_the_first_since_the_last_answer_and_inside_the_limit.rs"]
+pub mod accepted_repair_is_the_first_since_the_last_answer_and_inside_the_limit;
+pub use accepted_repair_is_the_first_since_the_last_answer_and_inside_the_limit::*;
+
+#[path = "../../statements/plan_repair/accepted_repair_removes_nothing_and_makes_no_circle.rs"]
+pub mod accepted_repair_removes_nothing_and_makes_no_circle;
+pub use accepted_repair_removes_nothing_and_makes_no_circle::*;
+
+#[path = "../../statements/plan_repair/names_count_as_listed_only_if_the_list_has_each_one.rs"]
+pub mod names_count_as_listed_only_if_the_list_has_each_one;
+pub use names_count_as_listed_only_if_the_list_has_each_one::*;
+
+#[path = "../../statements/plan_repair/names_count_as_not_listed_only_if_the_list_lacks_one.rs"]
+pub mod names_count_as_not_listed_only_if_the_list_lacks_one;
+pub use names_count_as_not_listed_only_if_the_list_lacks_one::*;
+
+#[path = "../../statements/plan_repair/old_tasks_are_kept_only_with_their_files_and_all_their_waits.rs"]
+pub mod old_tasks_are_kept_only_with_their_files_and_all_their_waits;
+pub use old_tasks_are_kept_only_with_their_files_and_all_their_waits::*;
+
+#[path = "../../statements/plan_repair/old_tasks_are_not_kept_only_if_one_is_missing_or_changed.rs"]
+pub mod old_tasks_are_not_kept_only_if_one_is_missing_or_changed;
+pub use old_tasks_are_not_kept_only_if_one_is_missing_or_changed::*;
+
+#[path = "../../statements/plan_repair/refused_repair_breaks_one_of_the_rules.rs"]
+pub mod refused_repair_breaks_one_of_the_rules;
+pub use refused_repair_breaks_one_of_the_rules::*;
+
 #[path = "../../statements/ready/accepted_plan_has_unique_names.rs"]
 pub mod accepted_plan_has_unique_names;
 pub use accepted_plan_has_unique_names::*;
