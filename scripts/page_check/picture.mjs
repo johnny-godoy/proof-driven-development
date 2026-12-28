@@ -8,5 +8,6 @@ const [html, target] = process.argv.slice(2);
 const browser = await chromium.launch({ executablePath: process.env.CHROME || '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
 const page = await browser.newPage({ viewport: { width: 1000, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
 await page.goto(pathToFileURL(path.resolve(html)).href);
-await page.screenshot({ path: target, fullPage: true, type: 'jpeg', quality: 80 });
+// The element, because a picture of the whole page is never lower than the window.
+await page.locator('html').screenshot({ path: target, type: 'jpeg', quality: 80 });
 await browser.close();

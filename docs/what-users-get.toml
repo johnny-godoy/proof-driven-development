@@ -27,7 +27,6 @@
 
 # What brings it to a user. The release waits until this table is empty.
 [missing]
-"scripts/page_check/check.mjs" = "part 6 of proposal 0021"
 
 # Why a user does not need it.
 [only_here]

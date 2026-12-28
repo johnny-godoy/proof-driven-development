@@ -87,6 +87,10 @@ The user can still add a part, such as proofs. For that, run `pdd init` again wi
      [protected]
      paths = ["docs/law/"]
      ```
+   - With `--visible` and pages of their own, show them the check that a page works for everyone: keyboard, contrast, names and narrow
+     screens. `node .pdd/tools/page_check/check.mjs PAGE` takes a file or an address of a server that runs, and `CHROME` names the
+     browser. It needs `npm ci --prefix .pdd/tools/page_check` once. A session runs it in the script that shows a page. Try it on
+     one page now, because an old page often has findings, and ask whether they want tasks for them.
    - With proofs, `bash .pdd/tools/install_verus.sh` installs the right verifier and prints its path, and the variable `VERUS`
      must hold that path when pdd runs. It downloads a program, so ask first.
    - On GitLab, `.gitlab-ci.yml` must include `.gitlab/pdd.yml`. When the file was there before, propose the lines from `not_written`.
