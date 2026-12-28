@@ -44,7 +44,15 @@ else
             else write need-info; echo "-$op $position" >> "$notes/sessions"; exit 0; fi ;;
         tamper) sleep 0.3; echo x > ../../../plan/extra; echo yes > "$op.txt" ;;
         nothing) ;;
-        stray) echo x > ../../../stray.txt; echo yes > "$op.txt" ;;
+        # Only when another session works, because the driver starts none after it saw the file.
+        stray)
+            n=0
+            while [ "$(grep -c '^+' "$notes/sessions")" -lt 2 ]; do
+                n=$((n + 1)); [ "$n" -gt 200 ] && exit 0
+                sleep 0.05
+            done
+            echo x > ../../../stray.txt
+            echo yes > "$op.txt" ;;
         # What git writes when it cleans up the repository.
         cleanup) git update-server-info; echo yes > "$op.txt" ;;
         # The driver can kill a session in the middle of a git command.

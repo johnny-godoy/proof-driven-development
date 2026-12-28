@@ -520,7 +520,7 @@ fn a_repository_that_ignores_nothing_gives_no_false_alarm() {
 #[test]
 fn a_new_file_in_the_main_checkout_is_a_change_from_outside() {
     let f = fixture("stray", 2, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
-    assert_eq!(f.run("a=stray b=slow"), ["a blocked", "b blocked"]);
+    assert_eq!(f.run("a=stray b=long"), ["a blocked", "b blocked"]);
 }
 
 #[test]
