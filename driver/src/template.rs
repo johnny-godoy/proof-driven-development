@@ -34,7 +34,7 @@ pub(crate) const GITLAB_CI: &str = ".gitlab-ci.yml";
 
 fn is_wanted(path: &str, parts: &Parts, ci: Ci) -> bool {
     let visible = !parts.visible.is_empty();
-    if path == CI_SETUP {
+    if path == CI_SETUP || path == ".pdd/tools/install_pdd.sh" {
         return ci != Ci::None;
     }
     if path.starts_with(".github/") {
@@ -142,7 +142,9 @@ mod tests {
         for file in [".github/workflows/pdd.yml", ".gitlab/pdd.yml"] {
             let (_, text) = FILES.iter().find(|(path, _)| *path == file).unwrap();
             let text = std::str::from_utf8(text).unwrap();
-            assert!(text.contains(&format!("--tag v{} pdd-driver", env!("CARGO_PKG_VERSION"))), "{file}");
+            let version = env!("CARGO_PKG_VERSION");
+            assert!(text.contains(&format!("--tag v{version} pdd-driver")), "{file}");
+            assert!(text.contains(&format!("install_pdd.sh {version} .pdd/programs.sha256")), "{file}");
         }
     }
 }

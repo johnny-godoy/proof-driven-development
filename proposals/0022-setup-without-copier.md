@@ -163,3 +163,5 @@ The template of proposal 0021 stays the source of the files, so none of its work
   alone, so pdd keeps it in `.pdd/originals/` for the next update. The texts of the method come in a change of their own.
 - 2026-12-28: Part 3 is built: the files for GitLab. The evidence is one page with the videos in it. The jobs also ran in
   gitlab-ci-local, a program that reads the files of GitLab, which is more than the schema alone. No real GitLab ran them yet.
+- 2026-12-28: Part 4 is built: the ready programs. One detail is new. A program cannot hold its own hash, so `pdd init` cannot write
+  it for CI. The setup skill copies the list of the plugin to `.pdd/programs.sha256`, and CI checks the download with it.

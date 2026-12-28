@@ -19,7 +19,15 @@ When `.pdd/files.toml` exists, the project has pdd already. Do steps 1 and 3, an
 The user can still add a part, such as proofs. For that, run `pdd init` again with the same options and the new one.
 
 1. **The program.** Run `pdd --version`. This plugin works with pdd 0.1. When the program is missing or has another
-   version, say so and give the user this command. Do not run it before they agree, because it installs a program:
+   version, say so, and ask whether you may install it. Do not install it before they agree. The directory of this skill has the
+   script and the list of hashes, and the script refuses a download with another hash:
+
+   ```bash
+   sh SKILL_DIRECTORY/install_pdd.sh 0.1.0 SKILL_DIRECTORY/programs.sha256 ~/.local/bin
+   ```
+
+   When `~/.local/bin` is not in their `PATH`, tell them the line that adds it. Exit code 3 means that there is no ready program
+   for this version or this computer. Then this needs Rust, and it takes some minutes. Ask again before you run it:
 
    ```bash
    cargo install --locked --git https://github.com/johnny-godoy/proof-driven-development --tag v0.1.0 pdd-driver
@@ -65,6 +73,8 @@ The user can still add a part, such as proofs. For that, run `pdd init` again wi
 
    Tell the user the `time_zone` that pdd took, because due dates count in it. On a server it is often not theirs.
 10. **Fit it to the project.** Propose each of these that applies, and write it when the user agrees:
+   - With CI, copy `programs.sha256` from the directory of this skill to `.pdd/programs.sha256`. CI then installs the ready program and
+     checks its hash. Without the file, CI builds pdd each time, which takes minutes.
    - `.pdd/ci_setup.sh` is theirs. It holds what the tests need on a new computer, such as the installation of packages. Take it
      from the CI that the project has. A gate runs the test command in a clone of its own, so what that command installs
      itself does not go here.
@@ -105,7 +115,9 @@ that are theirs, such as `pdd.toml`, `trusted.toml`, `Cargo.toml` and `.pdd/ci_s
      both texts, propose one with your reason, and write it when they agree. For a file in `not_written`, pdd does not know what
      it wrote before. While one of the checks is there, no file changes, and `held_back` lists the ones that wait.
    - `not done`: nothing changed. Explain `reason`.
-3. These files decide what counts as checked. So show the user `git diff` in groups, and let them commit.
+3. With CI, copy `programs.sha256` from the directory of this skill to `.pdd/programs.sha256` again, because each version has other
+   hashes.
+4. These files decide what counts as checked. So show the user `git diff` in groups, and let them commit.
 </update>
 
 <example>

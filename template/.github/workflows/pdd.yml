@@ -20,7 +20,11 @@ jobs:
       # What your own tests need goes into .pdd/ci_setup.sh. A step that only GitHub has, such as a cache, goes here.
 
       - name: Install pdd
-        run: cargo install --locked --git https://github.com/johnny-godoy/proof-driven-development --tag v0.1.0 pdd-driver
+        run: |
+          # The ready program, when .pdd/programs.sha256 has its hash. Exit code 3 says that there is none for this version.
+          sh .pdd/tools/install_pdd.sh 0.1.0 .pdd/programs.sha256 "$HOME/.local/bin" || { [ $? = 3 ] && \
+            cargo install --locked --git https://github.com/johnny-godoy/proof-driven-development --tag v0.1.0 pdd-driver; }
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install the pinned Verus
         if: hashFiles('.pdd/tools/install_verus.sh') != ''
