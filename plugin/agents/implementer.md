@@ -51,10 +51,13 @@ that follows the schema in `result_schema`. Every field is required except `show
 - `status`: `done`, `need-info` or `failed`. Say `failed` when you could not do the task. Never say `done` for a part.
 - `outputs`: each path that you changed. `deviations`: each place where you did not follow the brief.
 - `shown_by`: only for a change that a person could see, as the rules say. pdd writes it into the commit.
-- `open_questions`: what you need to know. `concerns`: what a reviewer should look at.
+- `notes`: what is different now, for a person who did not read the task. One short sentence for each point, first the
+  behavior and then an example. The text of the pull request shows them. In a retry, describe the whole change, not only
+  this attempt.
+- `open_questions`: what you need to know. `concerns`: what a reviewer should look at. The pull request shows them too.
 </finish>
 
 <example>
-{"status": "done", "outputs": ["driver/src/gates.rs"], "events": [], "notes": ["Added one test."], "concerns": [],
+{"status": "done", "outputs": ["driver/src/gates.rs"], "events": [], "notes": ["A gate that runs past its timeout is stopped, together with the programs that it started."], "concerns": [],
  "deviations": [], "findings": [], "open_questions": []}
 </example>

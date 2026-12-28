@@ -21,6 +21,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | The table of claims, with the strength of the evidence for each one, and a gate that refuses a wrong table | `pdd claims`, with the project template |
 | CI that runs only what a change can affect, with one table that says why | `pdd ci`, and the workflow in the project template |
 | A visible change says how it is shown, and the evidence is in the pull request | The gate `shown`, the field `shown_by` in the result of a session, and the workflow `evidence.yml`, with the project template |
+| A pull request for each finished work, in this format and ready for review | `pdd pull-request`, and `/pdd:run` offers to open it |
 | Files that a project can update later, with the user's own changes kept | `copier update` |
 | The subscription of Claude Code instead of the API | `pdd.toml`, `[worker]` |
 
@@ -30,7 +31,6 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | --- | --- | --- |
 | Tools that make a video as evidence | `evidence/video.mjs` | A file in the template. A script can already make its own video, and the pull request shows it |
 | A check in CI that an approved statement did not change | The gates `frozen`, `diff` and `mutant-count` in stage 0 | A gate in the template. pdd itself refuses such a change in a session, but not in a pull request that a person makes |
-| pdd opens each pull request, ready for review | `CLAUDE.md` | pdd writes its text, and `/pdd:run` offers to open it |
 | A check that a page works for everyone | `scripts/page_check/` | Nothing for the pages of pdd, which are checked here. A project with pages of its own could use the check |
 | Tests on the user's own computer, handed to Claude | `VERIFICATION.md` | A way to write such a file for checks that only a person can do |
 

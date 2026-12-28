@@ -18,7 +18,7 @@ The user asked for: $ARGUMENTS (one task id, one unit id, or nothing for the who
   one of a session, and it throws its results away.
 - Never change a file in `plan/` other than `plan/operations/` and `plan/units/`. They are pdd's records, and it stops when they do not
   fit.
-- The user reads and merges. Merge only when they ask for it, and never tell them that a change is good because the
+- The user reads and merges. Push only what they said yes to. Merge only when they ask for it, and never tell them that a change is good because the
   gates passed.
 </rules>
 
@@ -37,7 +37,7 @@ The user asked for: $ARGUMENTS (one task id, one unit id, or nothing for the who
 <ends>
 | `end` | What it means | What the user does |
 | --- | --- | --- |
-| `done` | The gates passed, and the reviewer has no finding | Read the `commit`, then merge it. Show them `git diff <base branch>...<commit>` and `git merge <commit>` |
+| `done` | The gates passed, and the reviewer has no finding | Read the `commit`, then merge it, here or as a pull request. Show them `git diff <base branch>...<commit>` and `git merge <commit>` |
 | `done` with no `commit` | The task changed nothing, and `next` says so | Nothing to merge. Ask whether that is right |
 | `done` with a `warning` | The gates passed, but NOBODY REVIEWED it | Say this first. They review it themselves with more care |
 | `merged` | It is in the base branch | Nothing |
@@ -49,6 +49,27 @@ The user asked for: $ARGUMENTS (one task id, one unit id, or nothing for the who
 | `stopped` | pdd stopped by itself, and `reason` says why. Tasks that had not started end like this when another one failed badly | Solve the reason, then run again |
 | `error` | Nothing more could run, and `reason` says why | Solve the reason, then run again |
 </ends>
+
+<pull_request>
+When a task or a unit is `done`, or a unit has statements to read, and the repository has a remote on GitHub, offer to open
+the pull request. Do nothing on GitHub before the user says yes, because other people can see it.
+
+1. Run `pdd pull-request <task or unit id>`. It prints the `title`, the `branch`, and the path of the `text`. It takes long
+   when the change has claims, because it looks at their evidence again.
+2. Show the user the title and the text, and say which branch goes to which repository. Ask whether you may push the branch
+   and open the pull request. You may change the title to the style of the project. Do not make the text stronger: the
+   levels in it come from the checks, and the words of the session are marked.
+3. After their yes, run `git push -u origin <branch>`, and then:
+
+   ```bash
+   gh pr create --base <their branch> --head <branch> --title "<title>" --body-file <text>
+   ```
+
+   It is ready for review and no draft, because the work is finished. Give them the link.
+
+The base branch on GitHub must have the commit that the work started from. When `git status` says that their branch is ahead
+of the remote one, tell them first: the pull request would show those commits too.
+</pull_request>
 
 A merge must keep the commit in the history of the branch that is checked out here. After a squash or a rebase, pdd does
 not see the merge, and the next tasks wait for ever. After a merge on GitHub, the user pulls before the next run.

@@ -826,3 +826,42 @@ fn the_page_lists_what_changed_in_the_protected_files_since_the_last_approval() 
     let lines = |paths: [&str; 3]| json!(paths.map(|p| format!("{p}: {p}")));
     assert_eq!(said["files"], lines([".pdd/controls/unit-code/refused/IS_CONTROL", "gate.sh", "statements/holders/one.rs"]));
 }
+
+// ---------------------------------------------------------------- The text of a pull request (proposal 0021, part 5)
+
+/// What `pdd pull-request` says, with the text in place of its file.
+fn pull_request(f: &Fixture) -> (Value, String) {
+    let (code, json) = f.pdd(&["pull-request", "holders"]);
+    let Some(file) = json["text"].as_str() else {
+        assert_eq!(code, Some(1), "{json}");
+        return (json, String::new());
+    };
+    let text = fs::read_to_string(file).unwrap();
+    fs::remove_dir_all(Path::new(file).parent().unwrap()).unwrap();
+    (json, text)
+}
+
+#[test]
+fn a_unit_has_one_pull_request_for_its_statements_and_one_for_its_code() {
+    let f = Fixture::new("pull-request", NO_GAP());
+    assert!(pull_request(&f).0["reason"].as_str().unwrap().contains("did not start"));
+    waits_for_approval(f.run());
+    let (json, text) = pull_request(&f);
+    assert_eq!((json["branch"].as_str(), json["title"].as_str()), (Some("pdd/statements/holders"), Some("Unit holders: the statements")));
+    for part in ["type `pdd decide holders --text 1 approve`", "| Nothing yet |", "- PROVEN ON MODEL: One. (`statements/holders/one.rs`)", "no code"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains("PROVEN ON CODE"), "{text}");
+    f.decide(&["1", "approve"]);
+    f.merge("pdd/statements/holders");
+    assert!(pull_request(&f).0["reason"].as_str().unwrap().contains("already"));
+    finished(f.run(), false);
+    let (json, text) = pull_request(&f);
+    assert_eq!((json["branch"].as_str(), json["title"].as_str()), (Some("pdd/unit/holders"), Some("Unit holders: the code")));
+    let words = "No program checked them:\n\n- The code is new. Fixes \\#1, @\u{200b}owner &lt;b&gt;\n";
+    for part in ["Your approval of the statements, text 1", "- PROVEN ON CODE: One.", words, "not sure about this: Is it fast?", "no squash"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    f.merge("pdd/unit/holders");
+    assert!(pull_request(&f).0["reason"].as_str().unwrap().contains("already"));
+}

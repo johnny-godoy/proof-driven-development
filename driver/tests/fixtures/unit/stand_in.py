@@ -74,6 +74,7 @@ elif position == "kill-writer":
         file.write("".join(f"{w}\n" for w in words))
 elif position == "implementer":
     write("core/src/holders/decide.rs", f"code {op}\n")
+    result["notes"], result["concerns"] = ["The code is new. Fixes #1, @owner <b>"], ["Is it fast?"]
     if do == "show":
         result["shown_by"] = "nothing to see, no person calls it yet"
 write(brief["result_file"], json.dumps(result))
