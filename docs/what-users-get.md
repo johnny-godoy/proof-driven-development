@@ -27,6 +27,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | A list of the files that decide what counts as checked, shown at each approval and in each pull request, with the project's own ones | `pdd.toml`, `[protected]` |
 | Checks that need the user's own computer or eyes, written down for another Claude session | `/pdd:handoff` |
 | One command that sets up any repository, with one script for what its tests need in CI | `/pdd:setup`, `pdd init` |
+| A ready program for Linux and macOS, so nobody needs Rust to start | `/pdd:setup`, from the first release on |
 | Files that a project can update later, with the user's own changes kept | `pdd update` |
 | The subscription of Claude Code instead of the API | `pdd.toml`, `[worker]` |
 

@@ -364,6 +364,41 @@ fn a_unit_that_does_not_name_its_requirements_is_not_ready() {
 }
 
 #[test]
+fn a_ready_program_is_installed_only_with_the_hash_of_the_list() {
+    let setup = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugin/skills/setup");
+    let version = env!("CARGO_PKG_VERSION");
+    // The list has a line for each target of the script, or none before the first release.
+    let script = fs::read_to_string(setup.join("install_pdd.sh")).unwrap();
+    let mut targets: Vec<&str> =
+        script.lines().filter_map(|l| l.split_once(") target=")?.1.strip_suffix(" ;;")).filter(|t| *t != "none").collect();
+    targets.sort();
+    let list = fs::read_to_string(setup.join("programs.sha256")).unwrap();
+    let lines: Vec<&str> = list.lines().filter(|l| !l.starts_with('#')).collect();
+    let mut names: Vec<&str> = lines.iter().map(|l| l.split_once("  ").unwrap().1).collect();
+    names.sort();
+    let want: Vec<String> = targets.iter().map(|t| format!("pdd-v{version}-{t}.tar.gz")).collect();
+    assert!(targets.len() == 4 && (names.is_empty() || names == want), "{names:?}");
+
+    let dir = empty("install");
+    let sh = |text: &str| Command::new("sh").args(["-c", text]).current_dir(&dir).env("PDD_DOWNLOADS", format!("file://{}", dir.display())).output().unwrap();
+    write(&dir, "pdd", "#!/bin/sh\necho a stand-in\n");
+    let made = sh(&format!(
+        "chmod +x pdd && mkdir v9.9.9 && for t in {}; do tar -czf v9.9.9/pdd-v9.9.9-$t.tar.gz pdd; done && cd v9.9.9 && \
+         if command -v sha256sum > /dev/null; then sha256sum *; else shasum -a 256 *; fi > ../list",
+        targets.join(" ")
+    ));
+    assert!(made.status.success(), "{made:?}");
+    let install = |version: &str, list: &str| sh(&format!("sh '{}' {version} {list} bin", setup.join("install_pdd.sh").display()));
+    assert_eq!(install("9.9.8", "list").status.code(), Some(3), "a version that is not on the list");
+    assert_eq!(install("9.9.9", "no-list").status.code(), Some(3), "a project without a list");
+    sh("sed 's/^......../00000000/' list > wrong");
+    assert_eq!(install("9.9.9", "wrong").status.code(), Some(1));
+    assert!(!dir.join("bin").exists());
+    let done = install("9.9.9", "list");
+    assert!(done.status.success() && done.stdout == b"a stand-in\n", "{done:?}");
+}
+
+#[test]
 fn the_workflow_of_the_template_installs_this_version() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let install = format!(

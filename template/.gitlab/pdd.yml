@@ -30,7 +30,10 @@ pdd-gates:
   timeout: 2 hours
   script:
     - set -o pipefail
-    - cargo install --locked --git https://github.com/johnny-godoy/proof-driven-development --tag v0.1.0 pdd-driver
+    # The ready program, when .pdd/programs.sha256 has its hash. Exit code 3 says that there is none for this version.
+    - |
+      sh .pdd/tools/install_pdd.sh 0.1.0 .pdd/programs.sha256 /usr/local/bin || { [ $? = 3 ] && \
+        cargo install --locked --git https://github.com/johnny-godoy/proof-driven-development --tag v0.1.0 pdd-driver; }
     - if [ -f .pdd/tools/install_verus.sh ]; then export VERUS="$(bash .pdd/tools/install_verus.sh /opt/verus)"; fi
     - . .pdd/ci_setup.sh
     - pdd ci --base "$BASE" | tee .pdd/work/gates.txt
