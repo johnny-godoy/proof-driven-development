@@ -33,13 +33,13 @@
 // - G8. `stuck` is the task whose block the repair answers. It is never a unit or a step of a unit.
 // - G9. `earlier_repairs` counts the repairs of this task since the last answer that the owner gave to a block of it. An
 //   answer that the driver writes itself is not one. Each of the four repairs counts, also an answer from a decision. The
-//   repair that is checked now does not count, also when it is checked again. A task that a repair made starts with
-//   one, so when it gets stuck, the owner is asked. The count is in the log before the repair is used. The block count
-//   of the state machine cannot serve here: it is zero again after a repair.
+//   repair that is checked now does not count, also when it is checked again. A task that a repair made starts at zero:
+//   it can be repaired once too (decision 0016). The count is in the log before the repair is used. The block count of
+//   the state machine cannot serve here: it is zero again after a repair.
 // - G10. The name of a new task is one that no task had before, also not one that left the plan.
 // - G11. Refuse a wait for a Cancelled task, and a repair with no effect: no new task, and no new wait for an unfinished
-//   task that the stuck one does not wait for already, directly or through others. An answer from a decision changes no plan. It goes through the
-//   check with `after` equal to `before`, and this duty does not hold for it.
+//   task that the stuck one does not wait for already, directly or through others. An answer from a decision changes no
+//   plan. It goes through the check with `after` equal to `before`, and this duty does not hold for it.
 // - G12. A repair that is refused goes to the owner as the block that it answers. It is no new block.
 // - G13. `most_new_tasks` is the limit in `pdd.toml`, or four when it gives none.
 // - G14. The files that the stuck task holds do not stop a task that it waits for since its repair, directly or through
@@ -143,7 +143,7 @@ pub struct RepairFacts {
     pub new_tasks_are_needed: bool,
     pub new_tasks: u64,
     pub most_new_tasks: u64,
-    /// The repairs of this task since the last answer of the owner, and one more when a repair made this task (G9).
+    /// The repairs of this task since the last answer of the owner (G9).
     pub earlier_repairs: u32,
 }
 
