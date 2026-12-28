@@ -148,6 +148,9 @@ pub struct GateFile {
     pub command: Vec<String>,
     pub inputs: Vec<String>,
     pub negative_controls: Vec<String>,
+    /// Files whose change cannot change what the gate says. Only `pdd ci` reads it. A name that ends in `/` is a directory.
+    #[serde(default)]
+    pub harmless: Vec<String>,
     /// The file it came from, for messages.
     #[serde(skip)]
     pub path: PathBuf,

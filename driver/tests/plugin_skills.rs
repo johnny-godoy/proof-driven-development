@@ -323,3 +323,15 @@ fn a_unit_that_does_not_name_its_requirements_is_not_ready() {
     let json = pdd(&dir, &["interview", "--check", "bookings"]);
     assert!(json["problems"][0].to_string().contains("to `requirements`"), "{json}");
 }
+
+#[test]
+fn the_workflow_of_the_template_installs_this_version() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let install = format!(
+        "cargo install --locked --git https://github.com/johnny-godoy/proof-driven-development --tag v{} pdd-driver",
+        env!("CARGO_PKG_VERSION")
+    );
+    for file in ["template/.github/workflows/pdd.yml", "plugin/skills/setup/SKILL.md"] {
+        assert!(fs::read_to_string(root.join(file)).unwrap().contains(&install), "{file}");
+    }
+}

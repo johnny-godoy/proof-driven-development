@@ -13,7 +13,7 @@ proofs:
 github:
   type: bool
   default: true
-  help: Do you use GitHub? This adds one format for all pull requests.
+  help: Do you use GitHub? This adds one format for all pull requests, and a workflow that runs the gates on each one.
 
 _exclude:
   - __pycache__

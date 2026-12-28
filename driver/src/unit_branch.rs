@@ -90,6 +90,14 @@ enum Part {
     Other,
 }
 
+/// Whether the project in `root` has code of this unit, and not only its spec and its proofs.
+pub(crate) fn has_code(root: &Path, unit: &Unit) -> bool {
+    std::fs::read_dir(root.join(&unit.directory)).into_iter().flatten().flatten().any(|entry| {
+        let path = format!("{}/{}", unit.directory, entry.file_name().to_string_lossy());
+        part_of(unit, &path) == Part::Code
+    })
+}
+
 /// The directories of the unit: its own, its statements and its mutants.
 pub(crate) fn directories(unit: &Unit) -> [String; 3] {
     let name = unit.directory.rsplit('/').next().unwrap_or(&unit.directory);

@@ -50,7 +50,7 @@ FILES = {
                *(f".pdd/gates/unit-{step}.toml" for step in STEPS), ".pdd/gates/claims.toml", *below(".pdd/controls", "unit-*/**/*"),
                *below(".pdd/controls", "claims/**/*"), ".pdd/schemas/claims.schema.json",
                *(f".pdd/tools/{name}" for name in TOOLS), *below("scripts/example_unit", "**/*", ".pdd/tools/example_unit")],
-    "github": [".github/pull_request_template.md"],
+    "github": [".github/pull_request_template.md", ".github/workflows/pdd.yml"],
 }
 QUESTIONS = [name for name in FILES if name]
 
@@ -117,9 +117,10 @@ def check_gates(source, project):
     for path in sorted((project / ".pdd/gates").glob("*.toml")):
         gate = tomllib.loads(path.read_text())
         ours = tomllib.loads((source / ".pdd/gates" / path.name).read_text().replace("{base}/scripts/", "{base}/.pdd/tools/"))
+        ours["harmless"] = gate.get("harmless")  # What no unit reads differs in each project.
         if path.stem == "claims":  # A project has other kinds of tasks, and other files.
             ours |= {"kinds": gate["kinds"], "inputs": gate["inputs"]}
-        if gate != ours:
+        if {"harmless": None} | gate != ours:
             problems.append(f".pdd/gates/{path.name} is not the one that this repository uses")
         controls += [(path.stem, gate["command"], c) for c in gate["negative_controls"]]
 

@@ -5,6 +5,7 @@ pub mod agent_files;
 pub mod answer;
 pub mod cancel_and_reopen;
 pub mod changes;
+pub mod ci;
 pub mod config;
 pub mod gates;
 pub(crate) mod git;

@@ -775,7 +775,7 @@ pub(crate) struct GatesRan {
 const ATTACK: &str = "unit-attack";
 const WHOLE_ROUND: &str = "unit-kill";
 /// What the last check of a unit runs. The attack is no part of it: it judges only new mutants.
-const WHOLE_BRANCH: [&str; 4] = ["unit-spec", "unit-statements", "unit-kill", "unit-code"];
+pub(crate) const WHOLE_BRANCH: [&str; 4] = ["unit-spec", "unit-statements", "unit-kill", "unit-code"];
 
 /// The commit that a step of a unit started from, for its gates.
 pub(crate) const STEP_BASE: &str = "PDD_STEP_BASE";
