@@ -60,6 +60,20 @@ fn is_protected(repo: &Path, scripts: &[&str], path: &str, old: &str, new: &str)
         || scripts.contains(&path))
 }
 
+/// Each of these files that differs between two commits.
+pub(crate) fn changed_between(repo: &Path, gates: &[GateFile], old: &str, new: &str) -> Result<Vec<String>, String> {
+    // Without renames, the old place of a moved file counts too.
+    let out = git_bytes(repo, &["diff", "--name-only", "--no-renames", "-z", old, new])?;
+    let scripts = scripts(gates);
+    let mut files = Vec::new();
+    for path in String::from_utf8_lossy(&out).split('\0').filter(|p| !p.is_empty()) {
+        if is_protected(repo, &scripts, path, old, new)? {
+            files.push(path.to_string());
+        }
+    }
+    Ok(files)
+}
+
 /// What the page says about these files, up to the commit `head` of the base branch.
 pub(crate) fn changed_since_the_last_approval(repo: &Path, gates: &[GateFile], head: &str) -> Result<Value, String> {
     let Some(old) = last_approval(repo)? else {
@@ -68,15 +82,7 @@ pub(crate) fn changed_since_the_last_approval(repo: &Path, gates: &[GateFile], h
     };
     let day = git_line(repo, &["log", "-1", "--format=%cs", &old])?;
     let since = format!("since your last approval (commit {} of {day})", old.get(..10).unwrap_or(&old));
-    // Without renames, the old place of a moved file counts too.
-    let out = git_bytes(repo, &["diff", "--name-only", "--no-renames", "-z", &old, head])?;
-    let scripts = scripts(gates);
-    let mut files = Vec::new();
-    for path in String::from_utf8_lossy(&out).split('\0').filter(|p| !p.is_empty()) {
-        if is_protected(repo, &scripts, path, &old, head)? {
-            files.push(path.to_string());
-        }
-    }
+    let files = changed_between(repo, gates, &old, head)?;
     let note = match files.len() {
         0 => format!("Nothing changed {since}."),
         1 => format!("One file changed {since}. After the name comes its last change."),

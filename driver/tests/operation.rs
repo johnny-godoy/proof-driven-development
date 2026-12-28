@@ -1001,3 +1001,71 @@ fn a_script_that_is_not_there_makes_the_result_invalid_and_leaves_no_line_in_the
     assert!(why(&dir).contains("evidence/none.sh, and the work has no such file"), "{}", why(&dir));
     assert_eq!(shown(&dir), "");
 }
+
+// ---------------------------------------------------------------- The text of a pull request (proposal 0021, part 5)
+
+fn pull_request(dir: &Path) -> Result<pdd_driver::pull_request::PullRequest, String> {
+    pdd_driver::pull_request::pull_request(dir, &load(dir).unwrap(), "op1")
+}
+
+#[test]
+fn the_text_of_a_pull_request_has_each_row_and_heading_of_the_template() {
+    let dir = repo("pr-format", 0);
+    run(&dir, "pass");
+    let made = pull_request(&dir).unwrap();
+    let template = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/pull_request_template.md")).unwrap();
+    let marks = |text: &str| -> Vec<String> {
+        let rows = text.lines().filter(|l| l.starts_with("| ") || l.starts_with("## "));
+        rows.map(|l| l.split(" | ").next().unwrap().to_string()).collect()
+    };
+    assert_eq!(marks(&made.text), marks(&template), "{}", made.text);
+    assert_eq!(made.title, "Op1");
+    assert!(made.branch.starts_with("pdd/op1/"));
+    for part in ["The task: Write yes in answer.txt.", "Only the merge.", "the gate `has-answer` passed", "The session left no words", "| None |"] {
+        assert!(made.text.contains(part), "{part}: {}", made.text);
+    }
+}
+
+#[test]
+fn the_text_of_a_pull_request_has_the_words_of_the_session_and_says_whose_they_are() {
+    let dir = repo("pr-words", 0);
+    run(&dir, "with-notes");
+    assert!(pull_request(&dir).unwrap().text.contains("No program checked them:\n\n- SECRET-NOTE\n"));
+}
+
+#[test]
+fn the_text_of_a_pull_request_says_when_nobody_reviewed_and_how_to_see_the_change() {
+    let (dir, _) = run_shown("pr-shown", "mkdir evidence; echo x > evidence/show.sh; says evidence/show.sh", "false");
+    assert!(pull_request(&dir).unwrap().text.contains("| **See it** | Run `bash evidence/show.sh` |"));
+    let dir = repo("pr-no-review", 0);
+    let text = fs::read_to_string(dir.join("pdd.toml")).unwrap();
+    fs::write(dir.join("pdd.toml"), text.replace("[review]\n", "[review]\nreviewer = false\n")).unwrap();
+    git(&dir, &["commit", "-qam", "no reviewer"]);
+    run(&dir, "pass");
+    let text = pull_request(&dir).unwrap().text;
+    assert!(text.contains("Whether the change is right, because nobody reviewed it.") && text.contains("**Nobody reviewed this:**"), "{text}");
+}
+
+#[test]
+fn a_changed_gate_stands_in_the_text_of_the_pull_request() {
+    let dir = repo("pr-gate", 0);
+    let operation = fs::read_to_string(dir.join("plan/operations/op1.toml")).unwrap();
+    fs::write(dir.join("plan/operations/op1.toml"), operation.replace("\"log.txt\"", "\"pdd.toml\", \"claims/\"").replace("[\"pdd.toml\"]", "[]")).unwrap();
+    git(&dir, &["commit", "-qam", "wider outputs"]);
+    run_script(&dir, "echo '# x' >> pdd.toml; mkdir claims; echo 'claim = \"It says yes.\"' > claims/yes.toml");
+    let text = pull_request(&dir).unwrap().text;
+    assert!(text.contains("Read them with care: `pdd.toml` |"), "{text}");
+    assert!(text.contains("MISSING: It says yes. No gate looked at this claim."), "{text}");
+}
+
+#[test]
+fn work_that_is_not_finished_or_that_is_merged_has_no_pull_request() {
+    let dir = repo("pr-none", 0);
+    assert!(pull_request(&dir).unwrap_err().contains("knows no task"));
+    run(&dir, "fail");
+    assert!(pull_request(&dir).unwrap_err().contains("is Blocked, not Done"));
+    let dir = repo("pr-merged", 0);
+    run(&dir, "pass");
+    git(&dir, &["merge", "-q", "--no-ff", "-m", "merge", &pull_request(&dir).unwrap().branch]);
+    assert!(pull_request(&dir).unwrap_err().contains("already"));
+}

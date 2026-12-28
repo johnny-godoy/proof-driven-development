@@ -93,6 +93,12 @@ pub struct OpRecord {
     /// Why no reviewer session started for the last commit that passed the gates (decision 0009). `None` when one did.
     #[serde(default)]
     pub no_reviewer: Option<String>,
+    /// What the last worker session said about its change, for the text of the pull request. A reviewer never sees it.
+    #[serde(default)]
+    pub notes: Vec<String>,
+    /// What that session was not sure about.
+    #[serde(default)]
+    pub concerns: Vec<String>,
     /// The owner's last answer, as the next session reads it.
     #[serde(default)]
     pub answer: Option<String>,
@@ -158,6 +164,8 @@ impl OpRecord {
             last_commit: None,
             findings: vec![],
             no_reviewer: None,
+            notes: vec![],
+            concerns: vec![],
             answer: None,
             decided: vec![],
             held: None,
@@ -683,6 +691,10 @@ pub(crate) fn finish_session(
     let repo = &writes.repo().to_path_buf();
     let (ev, schema_valid) = event_of(&end);
     let mut invalid: Vec<String> = changed.into_iter().collect();
+    if let WorkerEnd::Result(r) = &end {
+        record.notes = r.notes.clone();
+        record.concerns = r.concerns.clone();
+    }
     let shown_by = if let WorkerEnd::Result(r) = &end { r.shown_by.as_deref() } else { None };
     if let Some(step) = &op.step {
         match take_step(repo, step, record, start, shown_by) {

@@ -20,6 +20,8 @@
 //!   the command of the gate `claims` on the files as they are now, so it shows a new claim before a commit.
 //! - `pdd ci --base REV [REPO]`: run the gates of the project on the last commit, and leave out what cannot change against REV
 //!   (proposal 0021, section 3). Print one table. The gates come from REV.
+//! - `pdd pull-request NAME`: write the title and the text of a pull request for the finished task or the unit NAME (proposal
+//!   0021, section 5). The text goes to a new file outside the repository. Print its path and the branch to push as JSON.
 //! - `pdd decide UNIT --text N approve`: the owner read text N of the statements, and each one is right. It counts when their
 //!   branch is merged too. `more-rounds` allows all attack rounds again. `change-statements`, `change-spec` and `redo-code`
 //!   send the unit back, and need `--why TEXT`. The run that is going on takes the decision, or the next one.
@@ -35,11 +37,11 @@
 //! - 0: the check passes, the operation is Done or merged, the answer settles the block, or the cancel or the reopen
 //!   is made. For the whole plan: no operation has a problem. Some may wait, for example for your merge.
 //!   For `questions`: the page is written, there is no question, or each answer was taken.
-//!   For `claims`: the table is right. For `ci`: each gate that ran passed.
+//!   For `claims`: the table is right. For `pull-request`: the text is written. For `ci`: each gate that ran passed.
 //!   For `init`: the project is ready, though a file that exists may need the lines that it prints.
 //! - 1: the driver must stop, or an operation is Blocked. For one operation also: it is Cancelled or has to wait. For the
 //!   whole plan also: operations wait for each other in a circle. For `init`: the project is not ready. For `claims`: the table names something that
-//!   is not there, or there is no table. For `ci`: a gate did not pass. For `cancel` and `reopen`: nothing changed, for example
+//!   is not there, or there is no table. For `ci`: a gate did not pass. For `pull-request`: there is nothing to open. For `cancel` and `reopen`: nothing changed, for example
 //!   because the command must name more operations.
 //! - 2: a usage error.
 //! - 3: an operation is Done and nobody reviewed the change.
@@ -65,7 +67,7 @@ const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --sa
                      pdd decide UNIT --text N change-statements|change-spec|redo-code --why TEXT | \
                      pdd questions [NEW-DIRECTORY] | pdd questions --take FILE | \
                      pdd interview FILE | pdd interview --check UNIT | pdd claims [REPO] | \
-                     pdd ci --base REV [REPO] | \
+                     pdd ci --base REV [REPO] | pdd pull-request NAME | \
                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
 
 fn check(repo: &Path) -> ExitCode {
@@ -118,6 +120,26 @@ fn ci(repo: &Path, base: &str) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+fn pull_request(repo: &Path, name: &str) -> ExitCode {
+    use pdd_driver::pull_request::{as_json, pull_request};
+    let write = |config: Config| -> Result<Value, String> {
+        let made = pull_request(repo, &config, name)?;
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let directory = std::env::temp_dir().join(format!("pdd-pull-request-{nanos}"));
+        std::fs::create_dir(&directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+        let file = directory.join("text.md");
+        std::fs::write(&file, &made.text).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(as_json(&made, &file))
+    };
+    let (json, code) = match pdd_driver::config::load(repo).map(write) {
+        Ok(Ok(json)) => (json, 0),
+        Ok(Err(reason)) => (json!({ "pull_request": "nothing to open", "reason": reason }), 1),
+        Err(problems) => (json!({ "pull_request": "error", "problems": problems }), 1),
+    };
+    println!("{json}");
+    ExitCode::from(code)
 }
 
 /// The end of one operation as JSON, and the exit code that it gives.
@@ -470,6 +492,7 @@ fn main() -> ExitCode {
         ["claims", repo] => claims(&PathBuf::from(repo)),
         ["ci", "--base", base] => ci(Path::new("."), base),
         ["ci", "--base", base, repo] => ci(&PathBuf::from(repo), base),
+        ["pull-request", name] => pull_request(Path::new("."), name),
         ["run"] => run(Path::new("."), None),
         ["run", op] => run(Path::new("."), Some(op)),
         ["run", op, repo] => run(&PathBuf::from(repo), Some(op)),
