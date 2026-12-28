@@ -102,7 +102,10 @@ fn a_new_project_gets_a_gate_that_judges_the_work_of_a_session() {
     assert_eq!(written, FILES);
     assert!(done.has_gate && done.not_written.is_empty() && done.warnings.is_empty(), "{done:?}");
     let kinds = done.check.as_ref().unwrap();
-    assert_eq!((kinds.len(), kinds[0].kind.as_str(), kinds[0].retries), (1, "code", 2));
+    // The gates of the steps of a unit come with the project template, and `pdd init` allows their retries.
+    let names: Vec<&str> = kinds.iter().map(|k| k.kind.as_str()).collect();
+    assert_eq!(names, ["code", "unit-attack", "unit-code", "unit-kill", "unit-spec", "unit-statements"]);
+    assert!(kinds.iter().all(|k| k.retries == 2));
     assert_eq!(kinds[0].gates, ["tests"]);
     assert_eq!(done.report().0["init"], "done");
     let config = load(&dir).unwrap();

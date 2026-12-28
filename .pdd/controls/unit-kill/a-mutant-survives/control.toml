@@ -1,16 +1,7 @@
-unit = "events"
-expect = "event_one_phase_older_reaches.rs: survivor"
-
-[files]
-"plan/units/events.toml" = """
-id = "events"
-purpose = "Which events reach the state machine."
-requirements = ["docs/method.md"]
-directory = "core/src/events"
-functions = ["phase_after", "filtered_step"]
-"""
+unit = "library"
+expect = "one_book_more_than_the_limit.rs: survivor"
 
 [[edit]]
-file = "statements/events/event_of_an_older_phase_is_dropped.rs"
-old = "tag.phase < filter.phase ==> out"
-new = "tag.phase + 1 < filter.phase ==> out"
+file = "statements/library/at_the_limit_refuses.rs"
+old = "member.books >= limit ==>"
+new = "member.books > limit ==>"

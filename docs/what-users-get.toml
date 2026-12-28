@@ -2,34 +2,25 @@
 # fails when one is on no list. What template/ links to is not here, because each project gets it.
 # docs/what-users-get.md says the same in plain words, one row for each improvement.
 
-# The file of the program or the plugin that has it.
+# The file of the program, the plugin or the template that has it.
 [in_pdd]
+".pdd/gates/unit-attack.toml" = "template/.pdd/gates/unit-attack.toml"
+".pdd/gates/unit-code.toml" = "template/.pdd/gates/unit-code.toml"
+".pdd/gates/unit-kill.toml" = "template/.pdd/gates/unit-kill.toml"
+".pdd/gates/unit-spec.toml" = "template/.pdd/gates/unit-spec.toml"
+".pdd/gates/unit-statements.toml" = "template/.pdd/gates/unit-statements.toml"
 "scripts/render_questionnaire.py" = "driver/src/questions.rs"
 
 # What brings it to a user. The release waits until this table is empty.
 [missing]
 ".pdd/gates/claims.toml" = "part 2 of proposal 0021"
-".pdd/gates/unit-attack.toml" = "part 2 of proposal 0021"
-".pdd/gates/unit-code.toml" = "part 2 of proposal 0021"
-".pdd/gates/unit-kill.toml" = "part 2 of proposal 0021"
-".pdd/gates/unit-spec.toml" = "part 2 of proposal 0021"
-".pdd/gates/unit-statements.toml" = "part 2 of proposal 0021"
-"scripts/check_statements.py" = "part 2 of proposal 0021"
 "scripts/claims.py" = "part 2 of proposal 0021"
-"scripts/judge_mutant.py" = "part 2 of proposal 0021"
-"scripts/mutate_code.py" = "part 2 of proposal 0021"
-"scripts/mutate_spec.py" = "part 2 of proposal 0021"
-"scripts/run_mutants.py" = "part 2 of proposal 0021"
-"scripts/rust_shapes.py" = "part 2 of proposal 0021"
-"scripts/unit_gate.py" = "part 2 of proposal 0021"
-"stage0/gate_axioms.py" = "part 2 of proposal 0021"
-"stage0/gate_diff.py" = "part 2 of proposal 0021"
-"stage0/gate_frozen.py" = "part 2 of proposal 0021"
-"stage0/gate_mutant_count.py" = "part 2 of proposal 0021"
-"stage0/gate_mutants.py" = "part 2 of proposal 0021"
-"stage0/gate_verify.py" = "part 2 of proposal 0021"
-"stage0/lib.py" = "part 2 of proposal 0021"
-"stage0/run.py" = "part 2 of proposal 0021"
+"stage0/gate_diff.py" = "part 3 of proposal 0021"
+"stage0/gate_frozen.py" = "part 3 of proposal 0021"
+"stage0/gate_mutant_count.py" = "part 3 of proposal 0021"
+"stage0/gate_mutants.py" = "part 3 of proposal 0021"
+"stage0/gate_verify.py" = "part 3 of proposal 0021"
+"stage0/run.py" = "part 3 of proposal 0021"
 "stage0/changed.py" = "part 3 of proposal 0021, as `pdd ci`"
 "job changes" = "part 3 of proposal 0021"
 "job mutants" = "part 3 of proposal 0021"

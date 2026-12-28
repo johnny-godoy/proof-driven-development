@@ -68,10 +68,13 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "stage0")]  # in a project, everything is in HERE
 import judge_mutant  # noqa: E402
 import rust_shapes  # noqa: E402
+from lib import project_of  # noqa: E402
+
+ROOT = project_of(__file__)
 
 # (retries_left, blocks) pairs: both sides of `retries_left > 0`, retries 1, and a first and a later block.
 COUNTERS = [(2, 0), (1, 0), (0, 0), (0, 1), (1, 2)]

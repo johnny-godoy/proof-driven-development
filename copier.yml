@@ -8,7 +8,7 @@ _min_copier_version: "9.19.3"
 proofs:
   type: bool
   default: true
-  help: Do you want proofs? This adds a Rust crate that Verus verifies. Say no when the project has no Rust code.
+  help: Do you want proofs? This adds a Rust crate that Verus verifies, and the checks of its units. Say no when the project has no Rust code.
 
 github:
   type: bool
@@ -16,9 +16,9 @@ github:
   help: Do you use GitHub? This adds one format for all pull requests.
 
 _exclude:
+  - __pycache__
   - "{% if not proofs %}/core{% endif %}"
-  - "{% if not proofs %}/.pdd/tools/install_verus.sh{% endif %}"
-  - "{% if not proofs %}/.pdd/tools/pins.toml{% endif %}"
+  - "{% if not proofs %}/.pdd{% endif %}"
   - "{% if not proofs %}/Cargo.toml{% endif %}"
   - "{% if not proofs %}/rust-toolchain.toml{% endif %}"
   - "{% if not proofs %}/trusted.toml{% endif %}"

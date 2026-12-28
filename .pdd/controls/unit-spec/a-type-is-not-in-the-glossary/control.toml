@@ -1,45 +1,7 @@
-unit = "events"
-expect = "the type Refusal is not made of words of glossary.toml"
-
-[files]
-"plan/units/events.toml" = """
-id = "events"
-purpose = "Which events reach the state machine."
-requirements = ["requirements/events.toml"]
-directory = "core/src/events"
-functions = ["phase_after", "filtered_step"]
-inputs = ["core/src/machine/spec.rs", "glossary.toml"]
-"""
-"requirements/events.toml" = """
-unit = "events"
-goal = "An old event changes nothing."
-confirmed = "2026-12-27"
-
-[[requirement]]
-id = "R1"
-text = "An event of an older phase is dropped."
-example = "The phase is 5 and the event is from phase 4: nothing happens."
-from = "Round 1, Old events"
-
-[[requirement]]
-id = "R2"
-text = "An event of a phase that was never given out is refused."
-example = "The phase is 5 and the event is from phase 6: the operation is blocked."
-from = "Round 1, Future events"
-"""
-"glossary.toml" = """
-[[term]]
-word = "filter"
-meaning = "A word of the events."
-[[term]]
-word = "tag"
-meaning = "A word of the events."
-[[term]]
-word = "filtered step"
-meaning = "A word of the events."
-"""
+unit = "library"
+expect = "the type Member is not made of words of glossary.toml"
 
 [[edit]]
-file = "core/src/events/spec.rs"
-old = "//! Spec of the event filter (unit 4), third round."
-new = "//! Spec of the event filter (unit 4), third round.\n// From requirements/events.toml: R1. OPEN R2: which state?"
+file = "glossary.toml"
+old = "word = \"member\""
+new = "word = \"membership card\""

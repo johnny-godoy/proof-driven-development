@@ -28,12 +28,15 @@ complete.rs may be broken, because they use the statements, so these steps leave
 What this does not show: that the spec says what the requirements mean. A number in a comment shows only that the writer did
 not forget the requirement.
 
-A negative control is a file control.toml:
+In a project that uses pdd, this script and the ones that it needs are in .pdd/tools/.
 
-    unit = "events"                 # the unit file in [files] has this id
+A negative control is a file control.toml. It changes the finished unit in example_unit/, beside this script, so it works in every
+project:
+
+    unit = "library"                # the id of the unit in example_unit/
     expect = "a part of the finding"
-    [files]                         # files to write into a copy of {base}
-    "plan/units/events.toml" = "..."
+    [files]                         # files to write into a copy of example_unit/
+    "plan/units/library.toml" = "..."
     [[edit]]                        # changes, each at a text that occurs once
     file = "..."
     old = "..."
@@ -54,22 +57,26 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(BASE / "stage0"), str(BASE / "scripts")]
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "stage0")]  # in a project, everything is in HERE
 sys.dont_write_bytecode = True
 import check_statements  # noqa: E402
+import gate_axioms  # noqa: E402
 import judge_mutant  # noqa: E402
-from lib import run_verus, strip_rust  # noqa: E402
-from run import run_gate  # noqa: E402
+from lib import project_of, run_verus, strip_rust  # noqa: E402
+
+BASE = project_of(__file__)
+EXAMPLE = HERE / "example_unit"  # what the negative controls change
 
 PASS, FAIL, NO_RESULT = 0, 1, 2
 JOBS = 4
 
 
 class Unit:
-    def __init__(self, repo, ident):
+    def __init__(self, repo, ident, before=BASE):
         file = tomllib.loads((repo / "plan" / "units" / f"{ident}.toml").read_text())
         self.repo = repo
+        self.before = before  # the project before the step, when no commit says it
         self.directory = repo / file["directory"]
         self.name = self.directory.name
         self.functions = file["functions"]
@@ -185,11 +192,11 @@ def judge_all(unit, paths):
 def attack(unit):
     def is_new(path):
         name, commit = path.relative_to(unit.repo), os.environ.get("PDD_STEP_BASE")
-        if commit:
+        if commit and unit.before == BASE:
             old = subprocess.run(["git", "cat-file", "blob", f"{commit}:{name}"], cwd=unit.repo, capture_output=True)
             return old.returncode != 0 or old.stdout != path.read_bytes()
-        old = BASE / name
-        return BASE == unit.repo or not old.exists() or old.read_bytes() != path.read_bytes()
+        old = unit.before / name
+        return unit.before == unit.repo or not old.exists() or old.read_bytes() != path.read_bytes()
 
     new = [p for p in unit.mutants() if is_new(p)]
     if not new:
@@ -239,7 +246,7 @@ def code(unit):
 
 
 def script(name, *args):
-    r = subprocess.run([sys.executable, str(BASE / "scripts" / name), *map(str, args)], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(HERE / name), *map(str, args)], capture_output=True, text=True)
     print(r.stderr[-1500:])
     if r.returncode == 0:
         return []
@@ -251,16 +258,16 @@ def script(name, *args):
 STEPS = {"spec": spec, "statements": statements, "attack": attack, "kill": kill, "code": code}
 
 
-def run(step, repo, ident):
+def run(step, repo, ident, before=BASE):
     # No step may use a proof shortcut, also in a file that the step itself leaves out of the verification.
-    return run_gate("axioms", repo, None) or STEPS[step](Unit(repo, ident))
+    return gate_axioms.check(repo, None) or STEPS[step](Unit(repo, ident, before))
 
 
 def control(step, directory):
     case = tomllib.loads((directory / "control.toml").read_text())
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "tree"
-        shutil.copytree(BASE, tree, symlinks=True)
+        shutil.copytree(EXAMPLE, tree)
         for name, text in case.get("files", {}).items():
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
             (tree / name).write_text(text)
@@ -270,7 +277,7 @@ def control(step, directory):
                 print(f"{edit['file']}: the text of the edit is there {text.count(edit['old'])} times")
                 return NO_RESULT
             (tree / edit["file"]).write_text(text.replace(edit["old"], edit["new"]))
-        findings = run(step, tree, case["unit"])
+        findings = run(step, tree, case["unit"], EXAMPLE)
     print("\n".join(findings))
     if not findings:
         return PASS
@@ -290,8 +297,6 @@ def main(args):
         write_lists(here, Unit(here, os.environ["PDD_UNIT"]).directory)
     findings = run(args[0], here, os.environ["PDD_UNIT"])
     print("\n".join(findings) or "pass")
-    if any("gate crashed:" in f for f in findings):
-        return NO_RESULT
     return FAIL if findings else PASS
 
 

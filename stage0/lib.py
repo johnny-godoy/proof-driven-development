@@ -15,6 +15,15 @@ from pathlib import Path
 STAGE0 = Path(__file__).resolve().parent
 PINS = tomllib.loads((STAGE0 / "pins.toml").read_text())
 
+
+
+def project_of(script):
+    """The repository that a script belongs to. Here the scripts are in scripts/ and stage0/. The template puts them all into
+    .pdd/tools/ of a project."""
+    parent = Path(script).resolve().parent.parent
+    return parent.parent if parent.name == ".pdd" else parent
+
+
 # Paths that hold verified code and statements.
 CORE = "core"
 STATEMENTS = "statements"
