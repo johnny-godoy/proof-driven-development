@@ -1,16 +1,7 @@
-unit = "events"
+unit = "library"
 expect = "not-different"
 
-[files]
-"plan/units/events.toml" = """
-id = "events"
-purpose = "Which events reach the state machine."
-requirements = ["docs/method.md"]
-directory = "core/src/events"
-functions = ["phase_after", "filtered_step"]
-"""
-
 [[edit]]
-file = "mutants/events/event_one_phase_older_reaches.rs"
-old = "Tag { phase: 5 }, Event"
-new = "Tag { phase: 4 }, Event"
+file = "mutants/library/one_book_more_than_the_limit.rs"
+old = "books: 3, owes_money: false }, 3)"
+new = "books: 2, owes_money: false }, 3)"

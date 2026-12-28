@@ -1,11 +1,7 @@
-unit = "events"
-expect = "no `pub open spec fn spec_first_phase`"
+unit = "library"
+expect = "no `pub open spec fn spec_return_book`"
 
-[files]
-"plan/units/events.toml" = """
-id = "events"
-purpose = "Which events reach the state machine."
-requirements = ["docs/method.md"]
-directory = "core/src/events"
-functions = ["phase_after", "filtered_step", "first_phase"]
-"""
+[[edit]]
+file = "plan/units/library.toml"
+old = "functions = [\"ask_for_book\"]"
+new = "functions = [\"ask_for_book\", \"return_book\"]"

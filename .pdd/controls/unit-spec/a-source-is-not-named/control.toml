@@ -1,11 +1,7 @@
-unit = "events"
+unit = "library"
 expect = "does not name its source docs/other.md"
 
-[files]
-"plan/units/events.toml" = """
-id = "events"
-purpose = "Which events reach the state machine."
-requirements = ["docs/method.md", "docs/other.md"]
-directory = "core/src/events"
-functions = ["phase_after", "filtered_step"]
-"""
+[[edit]]
+file = "plan/units/library.toml"
+old = "[\"requirements/library.toml\"]"
+new = "[\"requirements/library.toml\", \"docs/other.md\"]"

@@ -51,13 +51,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "stage0"))
-from lib import header, run_verus, strip_rust  # noqa: E402
-
-sys.path.insert(0, str(ROOT / "scripts"))
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "stage0")]  # in a project, everything is in HERE
+from lib import header, project_of, run_verus, strip_rust  # noqa: E402
 import rust_shapes  # noqa: E402
 from rust_shapes import params, split_top as _split_top  # noqa: E402,F401
+
+ROOT = project_of(__file__)
 
 MUTANT_FN = re.compile(r"pub\s+open\s+spec\s+fn\s+mutant_\w+\s*\(")
 SIMPLIFIES_TO_FALSE = re.compile(r"^error: expression simplifies to (?:false|`.*`, which evaluates to false)$")

@@ -39,12 +39,12 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "stage0"))
-from lib import header, strip_rust  # noqa: E402
-
-sys.path.insert(0, str(ROOT / "scripts"))
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "stage0")]  # in a project, everything is in HERE
+from lib import header, project_of, strip_rust  # noqa: E402
 import rust_shapes  # noqa: E402
+
+ROOT = project_of(__file__)
 
 FIELDS = ("status", "method-commit", "stale", "source", "claim")
 SPEC_FN_NAME = re.compile(r"\bspec\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)")

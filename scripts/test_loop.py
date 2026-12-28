@@ -477,8 +477,17 @@ def interview_controls():
 
 
 def step_gate_controls():
-    """Each negative control of the gates of a unit's steps is rejected, for the reason that it names."""
+    """The gates of a unit's steps accept the example unit, and reject each negative control for the reason that it names."""
+    import unit_gate
     failures = 0
+    # The unit that the controls change is good work, so each refusal is about the change. For the attack its mutant is new.
+    for step in unit_gate.STEPS:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = shutil.copytree(unit_gate.EXAMPLE, Path(tmp) / "tree")
+            findings = unit_gate.run(step, tree, "library", tree)
+        print(f"{'FAIL' if findings else 'ok  '}  step gate: {step}, accept the example unit")
+        failures += bool(findings)
+        print("\n".join(findings), end="\n" if findings else "")
     for case in sorted((ROOT / ".pdd" / "controls").glob("unit-*/*/")):
         step = case.parent.name.removeprefix("unit-")
         r = subprocess.run([sys.executable, str(ROOT / "scripts" / "unit_gate.py"), step], cwd=case,
