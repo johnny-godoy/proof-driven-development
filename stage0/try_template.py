@@ -8,7 +8,7 @@ It works on a clone of the commit HEAD, and checks:
 - for each combination of the answers, the project has exactly the files that FILES names, and no link and no line of the template
   language is left in them;
 - a project with proofs verifies with the Verus that its own files install. VERUS can name an installed one, to save time;
-- the gates of a unit are the ones of this repository. In a project without a unit they refuse each example of bad work, and they
+- the gates are the ones of this repository. In a project without a unit they refuse each example of bad work, and they
   accept a good unit;
 - a file that the user has already is not touched, when the template says that it is the user's;
 - an update brings the new version, keeps the changes of the user, and never touches the user's own files;
@@ -32,8 +32,8 @@ HERE = Path(__file__).resolve().parent.parent
 COPIER = os.environ.get("COPIER", "copier")
 ANSWERS = ".copier-answers.yml"
 STEPS = ("spec", "statements", "attack", "kill", "code")
-TOOLS = ("check_statements.py", "gate_axioms.py", "install_verus.sh", "judge_mutant.py", "lib.py", "mutate_code.py", "mutate_spec.py",
-         "pins.toml", "run_mutants.py", "rust_shapes.py", "unit_gate.py")
+TOOLS = ("check_statements.py", "claims.py", "gate_axioms.py", "install_verus.sh", "judge_mutant.py", "lib.py", "mutate_code.py",
+         "mutate_spec.py", "pins.toml", "run_mutants.py", "rust_shapes.py", "unit_gate.py")
 JOBS = 4
 
 
@@ -47,7 +47,8 @@ def below(place, pattern, to=None):
 FILES = {
     None: [ANSWERS],
     "proofs": ["Cargo.toml", "core/Cargo.toml", "core/src/lib.rs", "core/src/statements.rs", "rust-toolchain.toml", "trusted.toml",
-               *(f".pdd/gates/unit-{step}.toml" for step in STEPS), *below(".pdd/controls", "unit-*/**/*"),
+               *(f".pdd/gates/unit-{step}.toml" for step in STEPS), ".pdd/gates/claims.toml", *below(".pdd/controls", "unit-*/**/*"),
+               *below(".pdd/controls", "claims/**/*"), ".pdd/schemas/claims.schema.json",
                *(f".pdd/tools/{name}" for name in TOOLS), *below("scripts/example_unit", "**/*", ".pdd/tools/example_unit")],
     "github": [".github/pull_request_template.md"],
 }
@@ -111,38 +112,40 @@ def verify(project, tmp):
 
 
 def check_gates(source, project):
-    """What is wrong with the gates of a unit in a new project, which has no unit: they must refuse all their examples."""
+    """What is wrong with the gates in a new project, which has no unit: they must refuse all their examples."""
     problems, controls = [], []
-    for step in STEPS:
-        name = f".pdd/gates/unit-{step}.toml"
-        text = (project / name).read_text()
-        if text != (source / name).read_text().replace("{base}/scripts/", "{base}/.pdd/tools/"):
-            problems.append(f"{name} is not the one that this repository uses")
-        gate = tomllib.loads(text)
-        controls += [(step, gate["command"], c) for c in gate["negative_controls"]]
+    for path in sorted((project / ".pdd/gates").glob("*.toml")):
+        gate = tomllib.loads(path.read_text())
+        ours = tomllib.loads((source / ".pdd/gates" / path.name).read_text().replace("{base}/scripts/", "{base}/.pdd/tools/"))
+        if path.stem == "claims":  # A project has other kinds of tasks, and other files.
+            ours |= {"kinds": gate["kinds"], "inputs": gate["inputs"]}
+        if gate != ours:
+            problems.append(f".pdd/gates/{path.name} is not the one that this repository uses")
+        controls += [(path.stem, gate["command"], c) for c in gate["negative_controls"]]
 
     def refused(control):
-        step, command, name = control
-        r = subprocess.run([c.replace("{base}", str(project)) for c in command], cwd=project / f".pdd/controls/unit-{step}/{name}",
+        gate, command, name = control
+        r = subprocess.run([c.replace("{base}", str(project)) for c in command], cwd=project / f".pdd/controls/{gate}/{name}",
                            capture_output=True, text=True)
-        return [] if r.returncode == 1 else [f"unit-{step}: {name} ended with {r.returncode}:\n{(r.stdout + r.stderr)[-1000:]}"]
+        return [] if r.returncode == 1 else [f"{gate}: {name} ended with {r.returncode}:\n{(r.stdout + r.stderr)[-1000:]}"]
 
     with ThreadPoolExecutor(JOBS) as pool:
         return problems + [p for found in pool.map(refused, controls) for p in found]
 
 
 def check_unit(project):
-    """What is wrong when the project gets a good unit of its own: each step must accept it."""
+    """What is wrong when the project gets a good unit of its own: the gate of each step must accept it, and the one for claims."""
     shutil.copytree(project / ".pdd/tools/example_unit", project, dirs_exist_ok=True)
 
     def accepted(step):
         own = shutil.copytree(project, project.parent / f"unit-{step}")  # each step writes the lists of the unit
-        r = subprocess.run([sys.executable, ".pdd/tools/unit_gate.py", step], cwd=own, env={**os.environ, "PDD_UNIT": "library"},
+        command = ["claims.py", "gate"] if step == "claims" else ["unit_gate.py", step]
+        r = subprocess.run([sys.executable, f".pdd/tools/{command[0]}", command[1]], cwd=own, env={**os.environ, "PDD_UNIT": "library"},
                            capture_output=True, text=True)
         return [] if r.returncode == 0 else [f"{step} ended with {r.returncode}:\n{(r.stdout + r.stderr)[-1000:]}"]
 
     with ThreadPoolExecutor(JOBS) as pool:
-        return [p for found in pool.map(accepted, STEPS) for p in found]
+        return [p for found in pool.map(accepted, (*STEPS, "claims")) for p in found]
 
 
 def add(path, text):
@@ -209,8 +212,8 @@ def main():
             say(f"a project with {what}", check_files(project, answers))
             if answers["proofs"] and answers["github"]:
                 say("its core verifies", verify(project, tmp))
-                say("the gates of a unit refuse each example of bad work", check_gates(source, project))
-                say("the gates of a unit accept a good unit", check_unit(project))
+                say("the gates refuse each example of bad work", check_gates(source, project))
+                say("the gates accept a good unit and its claim", check_unit(project))
         # A list that names one file too many or too few must be found.
         (project / "extra.txt").write_text("x")
         (project / ANSWERS).unlink()

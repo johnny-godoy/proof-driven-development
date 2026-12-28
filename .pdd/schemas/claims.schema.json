@@ -41,7 +41,7 @@
           "says": { "$ref": "#/$defs/text" },
           "proof": { "description": "A frozen statement that the code promises: statements/<unit>/<name>.rs", "$ref": "#/$defs/text" },
           "lemma": { "description": "A lemma about the spec: core/src/<unit>/complete.rs::<name>", "$ref": "#/$defs/text" },
-          "test": { "description": "A test of the driver: driver/tests/<file>.rs::<name>", "$ref": "#/$defs/text" },
+          "test": { "description": "A test of a Rust package: <directory of the package>/tests/<file>.rs::<name>", "$ref": "#/$defs/text" },
           "fault": { "$ref": "#/$defs/faults" },
           "missing": { "description": "Why there is no evidence.", "$ref": "#/$defs/text" }
         }
@@ -84,7 +84,7 @@
         "required": ["says", "file", "old", "new"],
         "properties": {
           "says": { "$ref": "#/$defs/text" },
-          "file": { "type": "string", "pattern": "^(core|driver)/src/" },
+          "file": { "type": "string", "pattern": "^([A-Za-z0-9_-]+/)*src/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.rs$" },
           "old": { "description": "Text that occurs once in the file.", "$ref": "#/$defs/text" },
           "new": { "type": "string" }
         }

@@ -1,0 +1,23 @@
+claim = "A member who owes money gets no book, and hears why."
+source = "requirements/library.toml: R1"
+
+[[part]]
+name = "rule"
+says = "A member who owes money gets no book."
+proof = "statements/library/debt_refuses_every_book.rs"
+
+[[part]]
+name = "words"
+says = "The desk names the debt."
+test = "desk/tests/refusal.rs::a_member_in_debt_hears_about_the_debt"
+[[part.fault]]
+says = "The desk speaks of the books in place of the debt."
+file = "desk/src/lib.rs"
+old = "if owes_money {"
+new = "if !owes_money {"
+
+[[link]]
+from = "rule"
+to = "words"
+says = "The desk speaks only after the unit refused."
+missing = "The example has no program that calls both."

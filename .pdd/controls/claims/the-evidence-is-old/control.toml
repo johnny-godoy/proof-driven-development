@@ -4,9 +4,9 @@ record = { verified = "the hash of older code", tested = "", verifier = "pass", 
 [files]
 "claims/control.toml" = '''
 claim = "A claim."
-source = "docs/method.md"
+source = "requirements/library.toml"
 [[part]]
 name = "rule"
 says = "Something."
-proof = "statements/ready/nothing_starts_that_conflicts_with_another_holder.rs"
+proof = "statements/library/debt_refuses_every_book.rs"
 '''

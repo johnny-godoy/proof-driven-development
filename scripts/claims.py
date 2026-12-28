@@ -19,8 +19,10 @@ and the claim is MISSING until `run` ran again.
 A claim with several parts gets no level of its own yet. The rule that combines levels becomes a proved unit, and until then
 the table shows each part with its own level.
 
+In a project that uses pdd, this script and the ones that it needs are in .pdd/tools/.
+
 The gate starts as {base}/scripts/claims.py in the candidate, or in a negative control, a directory below .pdd/controls/claims/
-with a file control.toml: `expect` is a part of the finding, [files] are files to write into a copy of {base}, and `record` is an
+with a file control.toml: `expect` is a part of the finding, [files] are files to write into a copy of example_unit/, a small finished project beside this script, and `record` is an
 optional record that the table takes in place of a new one. Exit code 0 is pass and 1 is fail. Everything else means that the
 gate gave no result.
 """
@@ -37,21 +39,24 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(BASE / "stage0"), str(BASE / "scripts")]
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "stage0")]  # in a project, everything is in HERE
 sys.dont_write_bytecode = True
 import check_statements  # noqa: E402
 import rust_shapes  # noqa: E402
-from lib import header, run_verus, strip_rust  # noqa: E402
+from lib import header, project_of, run_verus, strip_rust  # noqa: E402
+
+BASE = project_of(__file__)
+EXAMPLE = HERE / "example_unit"  # what the negative controls change
 
 PASS, FAIL, NO_RESULT = 0, 1, 2
 PROVEN, MODEL, SAMPLED, MISSING = "PROVEN ON CODE", "PROVEN ON MODEL", "SAMPLED ON CODE", "MISSING"
 KINDS = ("proof", "lemma", "test", "missing")
-# What the verifier reads, and what a test of the driver can read. A file too many only makes evidence old too early.
-VERIFIED = ("core", "statements", "stage0/pins.toml")
-TESTED = (*VERIFIED, "driver", "plugin", "scripts", "stage0", ".pdd", "pdd.toml", "Cargo.toml", "Cargo.lock")
+# What the verifier reads. The version of Verus is in a file of its own.
+VERIFIED = ("core", "statements", "stage0/pins.toml", ".pdd/tools/pins.toml")
 NOT_READ = {"target", "__pycache__", "node_modules", "work", ".git"}
-TEST = re.compile(r"driver/tests/(\w+)\.rs::(\w+)")
+# A test of any package: the directory of the package, the file and the test.
+TEST = re.compile(r"((?:[\w-]+/)*)tests/(\w+)\.rs::(\w+)")
 LEMMA = re.compile(r"(core/src/\w+/complete\.rs)::(\w+)")
 
 
@@ -110,7 +115,7 @@ def missing_name(repo, piece):
     if name := piece.get("test"):
         m = TEST.fullmatch(name)
         file = repo / name.partition("::")[0]
-        if not m or not file.is_file() or not re.search(rf"^#\[test\]\nfn {m[2]}\(", file.read_text(), re.M):
+        if not m or not file.is_file() or not re.search(rf"^#\[test\]\nfn {m[3]}\(", file.read_text(), re.M):
             return f"no such test: {name}"
     for fault in piece.get("fault", []):
         file = repo / fault["file"]
@@ -154,7 +159,7 @@ def problems(repo, claim, schema):
 
 def claims(repo):
     """{name: claim} of claims/*.toml, and the problems of the files."""
-    schema = json.loads((repo / ".pdd/schemas/claims.schema.json").read_text())
+    schema = json.loads((BASE / ".pdd/schemas/claims.schema.json").read_text())
     good, bad = {}, []
     for path in sorted((repo / "claims").glob("*.toml")):
         try:
@@ -184,6 +189,13 @@ def digest(repo, names):
     return sha.hexdigest()
 
 
+def hashes(repo):
+    """The hashes of what the verifier reads, and of what a test can read: the whole project, without the state of a run. A file
+    too many only makes evidence old too early."""
+    names = sorted(p.name for p in repo.iterdir() if p.name not in NOT_READ | {"plan"})
+    return {"verified": digest(repo, VERIFIED), "tested": digest(repo, names)}
+
+
 def test_key(piece):
     """A test together with its faults: other faults are other evidence."""
     return hashlib.sha256(json.dumps([piece["test"], piece.get("fault", [])], sort_keys=True).encode()).hexdigest()
@@ -191,8 +203,9 @@ def test_key(piece):
 
 def cargo_test(tree, target, name):
     """"pass" or "fail" for one test, or the reason why it did not run."""
-    file, test = TEST.fullmatch(name).groups()
-    r = subprocess.run(["cargo", "test", "--locked", "-p", "pdd-driver", "--test", file, "--", "--exact", test], cwd=tree,
+    package, file, test = TEST.fullmatch(name).groups()
+    locked = ["--locked"] if (tree / "Cargo.lock").is_file() else []
+    r = subprocess.run(["cargo", "test", *locked, "--manifest-path", f"{package}Cargo.toml", "--test", file, "--", "--exact", test], cwd=tree,
                        env={**os.environ, "CARGO_TARGET_DIR": str(target)}, stdin=subprocess.DEVNULL, capture_output=True,
                        text=True, errors="replace")
     if r.returncode == 0 and "1 passed; 0 failed" in r.stdout:
@@ -221,7 +234,7 @@ def run(repo):
     """Collect the evidence: verify the core once, and run each test that a claim names, also with its planted faults."""
     good, _ = claims(repo)
     tests = {test_key(piece): piece for claim in good.values() for piece in pieces(claim) if "test" in piece}
-    record = {"verified": digest(repo, VERIFIED), "tested": digest(repo, TESTED), "tests": {}}
+    record = {**hashes(repo), "tests": {}}
     with ThreadPoolExecutor(1) as other:
         verifier = other.submit(run_verus, repo)
         with tempfile.TemporaryDirectory(prefix="pdd-claims-") as tmp:
@@ -237,13 +250,13 @@ def run(repo):
 
 # ---- The levels ----
 
-def level(repo, piece, record):
-    """The level of one piece of evidence, and why it is not higher."""
+def level(repo, piece, record, now):
+    """The level of one piece of evidence, and why it is not higher. `now` holds the hashes of the files as they are."""
     if "missing" in piece:
         return MISSING, piece["missing"]
     if "test" in piece:
         found = record["tests"].get(test_key(piece))
-        if record["tested"] != digest(repo, TESTED) or found is None:
+        if record["tested"] != now["tested"] or found is None:
             return MISSING, "the evidence is old: the code changed after it"
         if found["result"] != "pass":
             return MISSING, "the test does not pass"
@@ -251,7 +264,7 @@ def level(repo, piece, record):
             return MISSING, "nothing shows that this test can fail"
         quiet = [fault["says"] for fault in found["faults"] if fault["result"] != "fail"]
         return (MISSING, f"the test does not find a planted fault: {quiet[0]}") if quiet else (SAMPLED, None)
-    if record["verified"] != digest(repo, VERIFIED):
+    if record["verified"] != now["verified"]:
         return MISSING, "the evidence is old: the code changed after it"
     if record["verifier"] != "pass":
         return MISSING, "the verifier does not pass"
@@ -307,11 +320,11 @@ def promises(repo, statement):
 def table(repo, record):
     """Every claim as a row, and what the gate must refuse."""
     good, findings = claims(repo)
-    rows = []
+    rows, now = [], hashes(repo)
     for path in sorted((repo / "statements").glob("*/*.rs")):
         name = str(path.relative_to(repo))
         head, promise = header(path.read_text()), promises(repo, name)
-        found, why = level(repo, {"proof": name}, record)
+        found, why = level(repo, {"proof": name}, record, now)
         rows.append({"claim": head.get("claim"), "source": head.get("source"), "unit": path.parent.name, "level": found, "why": why,
                      "approved": head.get("status") == "frozen", "spec": promise["spec"], "proof": name, "code": promise["code"],
                      "conditions": given(promise["requires"])})
@@ -319,13 +332,13 @@ def table(repo, record):
         code = strip_rust(path.read_text())
         for name, words in lemmas(path).items():
             piece = {"lemma": f"{path.relative_to(repo)}::{name}"}
-            found, why = level(repo, piece, record)
+            found, why = level(repo, piece, record, now)
             rows.append({"claim": words or name.replace("_", " "), "unit": path.parent.name, "level": found, "why": why,
                          "proof": piece["lemma"], "conditions": given(needs(code, name))})
     for name, claim in good.items():
         shown = []
         for piece in pieces(claim):
-            found, why = level(repo, piece, record)
+            found, why = level(repo, piece, record, now)
             evidence = next(piece[kind] for kind in KINDS if kind in piece)
             what = piece.get("name") or f"{piece['from']} to {piece['to']}"
             shown.append({"part": what, "says": piece["says"], "level": found, "why": why, "evidence": evidence})
@@ -383,8 +396,10 @@ def control(case):
     want = tomllib.loads((case / "control.toml").read_text())
     with tempfile.TemporaryDirectory(prefix="pdd-control-") as tmp:
         repo = Path(tmp) / "repo"
-        shutil.copytree(BASE, repo, symlinks=True, ignore=lambda _, names: NOT_READ & set(names))
-        shutil.rmtree(repo / "claims", ignore_errors=True)
+        shutil.copytree(EXAMPLE, repo)
+        shutil.rmtree(repo / "claims")
+        if (BASE / "rust-toolchain.toml").is_file():
+            shutil.copy(BASE / "rust-toolchain.toml", repo)
         for name, text in want["files"].items():
             (repo / name).parent.mkdir(parents=True, exist_ok=True)
             (repo / name).write_text(text)

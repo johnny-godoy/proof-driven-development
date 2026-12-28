@@ -551,11 +551,12 @@ def claim_controls():
         print(f"{'ok  ' if ok else 'FAIL'}  claims: {name}" + ("" if ok else f"\n{more[-1500:]}"))
 
     test = {"test": "driver/tests/plan.rs::x", "fault": [{"says": "f"}]}
-    now = {"verified": claims.digest(ROOT, claims.VERIFIED), "tested": claims.digest(ROOT, claims.TESTED), "verifier": "pass"}
+    hashes = claims.hashes(ROOT)
+    now = {**hashes, "verifier": "pass"}
 
     def level(piece, result="pass", fault="fail", **other):
         found = {"result": result, "faults": [{"says": "f", "result": fault}] if "fault" in piece else []}
-        return claims.level(ROOT, piece, {**now, "tests": {claims.test_key(piece): found}, **other} if "test" in piece else {**now, **other})[0]
+        return claims.level(ROOT, piece, {**now, "tests": {claims.test_key(piece): found}, **other} if "test" in piece else {**now, **other}, hashes)[0]
 
     proof = {"proof": "statements/ready/nothing_starts_that_conflicts_with_another_holder.rs"}
     lemma = {"lemma": "core/src/unit_loop/complete.rs::loop_never_hangs"}
@@ -580,11 +581,12 @@ def claim_controls():
         return subprocess.run([sys.executable, str(ROOT / "scripts/claims.py"), "gate"], cwd=folder, capture_output=True, text=True)
 
     cases = sorted((ROOT / ".pdd/controls/claims").iterdir())
-    # Each one builds the driver or verifies the core, so more at once would be slower.
-    with ThreadPoolExecutor(2) as pool:
-        for case, r in zip(["this repository", *cases], pool.map(gate, [ROOT, *cases])):
-            name = case if case == "this repository" else f"reject, {case.name}"
-            report(f"gate: {name}", r.returncode == (case != "this repository"), r.stdout + r.stderr)
+    # The first one builds the driver and verifies the core, so more at once would be slower.
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(2) as pool:
+        example = shutil.copytree(claims.EXAMPLE, Path(tmp) / "tree")
+        good = ["this repository", "the example unit"]
+        for case, r in zip([*good, *cases], pool.map(gate, [ROOT, example, *cases])):
+            report(f"gate: {case if case in good else f'reject, {case.name}'}", r.returncode == (case not in good), r.stdout + r.stderr)
     return failures
 
 

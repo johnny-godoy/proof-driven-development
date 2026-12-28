@@ -4,7 +4,7 @@ record = { verified = "", tested = "", verifier = "pass", tests = {} }
 [files]
 "claims/control.toml" = '''
 claim = "A claim."
-source = "docs/method.md"
+source = "requirements/library.toml"
 [[part]]
 name = "rule"
 says = "Something."

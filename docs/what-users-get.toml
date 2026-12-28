@@ -4,6 +4,7 @@
 
 # The file of the program, the plugin or the template that has it.
 [in_pdd]
+".pdd/gates/claims.toml" = "template/.pdd/gates/claims.toml"
 ".pdd/gates/unit-attack.toml" = "template/.pdd/gates/unit-attack.toml"
 ".pdd/gates/unit-code.toml" = "template/.pdd/gates/unit-code.toml"
 ".pdd/gates/unit-kill.toml" = "template/.pdd/gates/unit-kill.toml"
@@ -13,8 +14,6 @@
 
 # What brings it to a user. The release waits until this table is empty.
 [missing]
-".pdd/gates/claims.toml" = "part 2 of proposal 0021"
-"scripts/claims.py" = "part 2 of proposal 0021"
 "stage0/gate_diff.py" = "part 3 of proposal 0021"
 "stage0/gate_frozen.py" = "part 3 of proposal 0021"
 "stage0/gate_mutant_count.py" = "part 3 of proposal 0021"
