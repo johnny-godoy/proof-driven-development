@@ -84,7 +84,10 @@ def check_files(project, answers):
 
 def verify(project, tmp):
     """What is wrong with the core of a new project. The project installs its own verifier."""
-    verus = os.environ.get("VERUS") or run("bash", ".pdd/tools/install_verus.sh", tmp / "verus", at=project).splitlines()[-1]
+    verus = os.environ.get("VERUS")
+    if not verus:
+        run("bash", ".pdd/tools/install_verus.sh", tmp / "verus", at=project)
+        verus = tmp / "verus/verus-x86-linux/verus"
     out = run(verus, "--crate-type=lib", "--crate-name=pdd_core", "--no-cheating", "core/src/lib.rs", at=project)
     run("cargo", "metadata", "--no-deps", "--format-version", "1", at=project)
     return [] if re.search(r"verification results:: \d+ verified, 0 errors", out) else [f"the core does not verify:\n{out[-1000:]}"]
@@ -144,6 +147,8 @@ def main():
         tmp = Path(name)
         source = tmp / "source"
         run("git", "clone", "-q", HERE, source, at=HERE)
+        # CI checks out no branch, and Copier finds a later version only on one.
+        run("git", "checkout", "-q", "-B", "main", at=source)
         for values in product((True, False), repeat=len(QUESTIONS)):
             answers = dict(zip(QUESTIONS, values))
             what = ", ".join(f"{q}: {'yes' if yes else 'no'}" for q, yes in answers.items())

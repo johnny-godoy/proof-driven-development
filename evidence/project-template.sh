@@ -7,7 +7,9 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 copier="${COPIER:-$(bash stage0/install_copier.sh "$work/copier")}"
-git clone -q . "$work/pdd"
+git clone -q . "$work/pdd" 2>/dev/null
+# CI checks out no branch, and Copier finds a later version only on one.
+git -C "$work/pdd" checkout -q -B main
 as() { git -C "$1" -c user.name=x -c user.email=x@invalid commit -q --allow-empty -a -m "$2"; }
 
 git init -q "$work/project"
@@ -27,7 +29,10 @@ echo '$ copier update'
 git diff --unified=0 -- "$file" | sed -n 's/^\([+-][^+-].*\)/    \1/p'
 echo "Your line is still there:"
 grep -n "A line of the user" "$file" | sed 's/^/    /'
-grep -q "A line of the new version" "$file"
+if ! grep -q "A line of the new version" "$file"; then
+    echo "the update did not bring the new version" >&2
+    exit 1
+fi
 
 cd "$work/pdd"
 echo
