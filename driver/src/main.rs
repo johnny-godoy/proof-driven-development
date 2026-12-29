@@ -7,8 +7,9 @@
 //! - `pdd update`: bring the files of this version of pdd into the project in this directory, and keep the changes of the owner
 //!   (proposal 0022). It starts only when every change is in a commit. Print what it did as JSON.
 //! - `pdd --version`: print the version, for example "pdd 0.1.0". The plugin and this program must fit.
-//! - `pdd check [REPO]`: read and check the configuration, and print the plan and the retry budget of every kind as
-//!   JSON.
+//! - `pdd check [REPO]`: read and check the configuration and the plan. Print the gates and the retry budget of every kind, and
+//!   in `plan` the operations in an order in which they can run, as JSON. It reads the operation files of the last commit,
+//!   as `pdd run` does, and the configuration as it is now.
 //! - `pdd run`: run every operation of `plan/operations/` that may start, at most `[pool] sessions` sessions at once,
 //!   until nothing runs and nothing can start (proposal 0011). Print how each operation ended as JSON.
 //! - `pdd run OPERATION [REPO]`: run one operation until it is Done, Blocked or Cancelled (proposal 0009), and print how
@@ -54,7 +55,7 @@
 
 use pdd_driver::answer::{read_answer, Answer, OwnerRules};
 use pdd_driver::cancel_and_reopen::{cancel, reopen, Change};
-use pdd_driver::config::Config;
+use pdd_driver::config::{Config, Problem};
 use pdd_driver::gates::BASE;
 use pdd_driver::init::{init, Refused, Wanted};
 use pdd_driver::interview::{check_files, make_round, Round};
@@ -64,6 +65,7 @@ use pdd_driver::run::{run_operation, run_plan, run_unit, OpenApproval, PlanEnd, 
 use pdd_driver::template::{Ci, Parts};
 use pdd_driver::unit_decision::{leave_decision, UnitDecision, Wish};
 use pdd_driver::update::update;
+use pdd_driver::waits::read_plan;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -80,17 +82,20 @@ const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --sa
                      pdd plan [NEW-DIRECTORY] | pdd plan --near ID... | \
                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
 
+/// Check the configuration and the plan. The problems of both are printed, so the owner can solve them at once.
 fn check(repo: &Path) -> ExitCode {
-    match pdd_driver::config::load(repo).and_then(|c| pdd_driver::start::check(&c)) {
-        Ok(plans) => {
-            println!("{}", json!({ "start": "ok", "kinds": plans }));
-            ExitCode::SUCCESS
+    let kinds = pdd_driver::config::load(repo).and_then(|c| pdd_driver::start::check(&c));
+    let plan = read_plan(repo).map_err(|reason| Problem { file: "plan/operations".into(), reason });
+    let problems = match (kinds, plan) {
+        (Ok(kinds), Ok(plan)) => {
+            let ids: Vec<&str> = plan.operations.iter().map(|o| o.id.as_str()).collect();
+            println!("{}", json!({ "start": "ok", "kinds": kinds, "plan": ids }));
+            return ExitCode::SUCCESS;
         }
-        Err(problems) => {
-            println!("{}", json!({ "start": "stop", "problems": problems }));
-            ExitCode::from(1)
-        }
-    }
+        (kinds, plan) => kinds.err().into_iter().flatten().chain(plan.err()).collect::<Vec<_>>(),
+    };
+    println!("{}", json!({ "start": "stop", "problems": problems }));
+    ExitCode::from(1)
 }
 
 /// Print the table of claims. The command writes to the terminal itself, because a table has no limit on its length.
