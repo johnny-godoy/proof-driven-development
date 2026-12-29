@@ -14,6 +14,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | An interview for a new unit, with a recommended answer for each question | `/pdd:interview` |
 | Answers taken during a run, and the work that needs the user soonest goes first | `pdd run` |
 | A postponed problem becomes a task with a date. It comes back by itself, and when it is late, it stops merges of the same files | `pdd questions`, `pdd run` and `pdd ci`, with the limits of `[review]` in `pdd.toml` |
+| A stuck task gets the missing work before it, or is split, once and by itself. A proved check refuses a repair that takes something away or changes a protected file | `pdd run`, with the limits of `[plan]` in `pdd.toml`. A project that wants fewer kinds of repairs writes its own `.pdd/repairs.toml` |
 | A picture of the whole plan, and in each pull request the part around it | `pdd plan`, `pdd pull-request`, and `plan/steps.toml` for steps that have no task yet |
 | Several tasks at once, each in its own worktree | `pdd run` |
 | A pull request that builds on another open one shows only its own evidence, and names the other branch | The workflow `evidence.yml` |

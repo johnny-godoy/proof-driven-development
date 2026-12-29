@@ -134,6 +134,9 @@ Each one comes with a video, and with its part for the users of pdd: `pdd init` 
 1. The unit "who holds which files" is not built yet. The parts of a split need its rule that steps of one unit do not wait for each
    other. Until then, the driver treats a split task as one unit, as it does now for units.
 2. A planner session costs a part of your subscription. One block costs at most one, so the first real run can measure it.
+3. `pdd init` does not write `.pdd/repairs.toml` yet. `stage0/try_template.py` has a fixed list of the files of a new project, and this
+   proposal does not approve a change in `stage0/`. Nothing is missing without it: a project without the file allows both repairs. With
+   your approval, the change is one name in that list and a link in `template/`.
 
 ## Change History
 
@@ -142,3 +145,7 @@ Each one comes with a video, and with its part for the users of pdd: `pdd init` 
 - 2026-12-29: Part 2 is built. Section 5 differs from the text in one point: "nothing is late" is a part of `pdd ci`, as the size of a
   commit is, and no file in `.pdd/gates/`. So each project has it without a new file, and no run of a task fails because another
   problem is late. Its examples of bad work are in `.pdd/controls/nothing-is-late/`.
+- 2026-12-29: Part 3 is built. The switch and the limit are in a table `[plan]` of `pdd.toml`. Until isolation is built, the list of paths
+  that a new task may not change is longer than the method asks for: it also has the directory of each unit, `.claude/`, `CLAUDE.md`
+  and the CI files. The new tasks run one after the other, not at once, because they are on one branch. The findings of a reviewer
+  still wait for you. So does each block of a unit.

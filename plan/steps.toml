@@ -113,6 +113,7 @@ id = "planner"
 title = "The planner: split, or add a task"
 about = "An agent that repairs the plan when a task is too big or when work is missing."
 after = ["repair-check", "postponed-problems"]
+state = "done"
 
 [[step]]
 id = "planner-waits-and-answers"
