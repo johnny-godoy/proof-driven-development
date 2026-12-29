@@ -7,15 +7,19 @@
 //! The gates, their examples of bad work and their lists of harmless paths come from the base, so a change cannot loosen its own
 //! checks. The lists name what is harmless: a file on no list runs the gate.
 //!
+//! Two checks are part of this program and no gate: the size of each commit, and that no postponed problem of these files is late.
+//!
 //! A gate whose kinds are all steps of a unit runs once for each unit that the change can affect, as in the last check of that
 //! unit. Every other gate runs once. A change can affect a unit when a file or a line of the unit changed, when it uses such a
 //! unit, or when a file changed that belongs to no unit and is not harmless.
 
+use crate::answer::OwnerRules;
 use crate::commit_size;
 use crate::config::{lists, load, read_unit, Config, GateFile, Unit};
 use crate::gates::{checkout, clone_at, result_name, run_kind, Places, TempDir};
 use crate::git::{git_bytes, git_line};
 use crate::operation::{STEP_BASE, WHOLE_BRANCH};
+use crate::postponed::{nothing_is_late, Tasks};
 use crate::protected_files::changed_between;
 use crate::unit_branch::{directories, has_code};
 use crate::unit_state::KINDS;
@@ -114,6 +118,11 @@ pub fn check_change(repo: &Path, rev: &str) -> Result<Checked, String> {
         let why = format!("the limit for a commit is {} lines", commits.most_lines);
         rows.push(row("commit size", None, result, why, sizes.too_large.join("\n")));
         notes.extend(sizes.with_a_reason);
+    }
+    let owner = OwnerRules::read(&config.project);
+    if let Some(late) = nothing_is_late(&Tasks::read(approved.path()), &Tasks::read(candidate.path()), &paths, &owner) {
+        rows.push(row("nothing is late", None, late.result, late.why, late.problems.join("\n")));
+        notes.extend(late.notes);
     }
     let versions = Versions { old: approved.path(), new: candidate.path(), old_units, new_units };
     let touched = touched(&versions, &paths);

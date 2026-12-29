@@ -32,10 +32,11 @@ use crate::config::{Config, GateFile, Operation};
 use crate::gates::{clone_at, input_sha256, result_name, run_kind, KindRun, Places, TempDir};
 use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
+use crate::postponed::{commit_driver_files, driver_files, new_id, wrong_after, Postponed};
 use crate::receipts::{log_contents, verify_log, Receipt};
 use crate::unit_branch::{session_folder, same_files_with_message, take_changes, NotTaken};
 use crate::unit_state::{UnitStep, CHECK};
-use crate::waits::{Files, Wait};
+use crate::waits::{read_plan, Files, Wait};
 use crate::worker::{create_worktree, event_of, remove_worktree, write_session_files, Brief, AGENT_COPY, SCHEMA_COPY, SESSION_FILES, UNIT, WorkerEnd};
 use pdd_core::events::filter::filtered_step;
 use pdd_core::events::spec::{Filter, FilteredStep, Refusal, Tag};
@@ -105,6 +106,9 @@ pub struct OpRecord {
     /// Each finding that the owner decided, with the decision, for the next reviewer.
     #[serde(default)]
     pub decided: Vec<String>,
+    /// Each finding that the owner postponed. Its task file goes on the branch of this operation.
+    #[serde(default)]
+    pub postponed: Vec<Postponed>,
     /// The files that the operation holds, from the step that starts its first session. No other operation that needs one
     /// of them starts until this one is merged or cancelled.
     #[serde(default)]
@@ -168,6 +172,7 @@ impl OpRecord {
             concerns: vec![],
             answer: None,
             decided: vec![],
+            postponed: vec![],
             held: None,
             held_since: None,
             reopened: false,
@@ -703,11 +708,17 @@ pub(crate) fn finish_session(
         }
     } else {
         let base = record.base.clone().ok_or("a session with no base commit")?;
-        let outputs = allowed_outputs(repo, &base, &op.outputs)?;
+        let own = driver_files(repo, op, record, &base)?;
+        // They are there from an earlier attempt. The driver writes them again below, so a change by a session is lost.
+        let outputs = [op.outputs.clone(), own.keys().cloned().collect()].concat();
+        let outputs = allowed_outputs(repo, &base, &outputs)?;
         match commit_worktree(repo, &start.dir, &record.operation, start.brief.phase, &base, shown_by) {
             Ok(Committed { commit, missing }) => {
                 invalid.extend(missing);
                 invalid.extend(forbidden_changes(repo, &base, &commit, &outputs)?);
+                let commit = if invalid.is_empty() { commit_driver_files(repo, &op.id, &commit, &own)? } else { commit };
+                let branch = format!("refs/heads/pdd/{}/{}", record.operation, start.brief.phase);
+                git_line(repo, &["update-ref", &branch, &commit])?;
                 record.last_commit = Some(commit);
             }
             Err(why) => invalid.push(why),
@@ -1096,7 +1107,7 @@ pub fn answer_operation(repo: &Path, owner: &OwnerRules, answer: &Answer) -> Res
         return apply_answer(&mut OwnWrites::open(repo)?, &mut record, owner, answer);
     }
     // The run checks all of this again. Here it tells the owner about a mistake at once.
-    if let Some(end) = refused(&record, owner, answer)? {
+    if let Some(end) = refused(repo, &record, owner, answer)? {
         return Ok(end);
     }
     leave_answer(repo, answer)?;
@@ -1104,7 +1115,7 @@ pub fn answer_operation(repo: &Path, owner: &OwnerRules, answer: &Answer) -> Res
 }
 
 /// Why this answer changes nothing, or `None` when it settles the open block. The core decides that.
-fn refused(record: &OpRecord, owner: &OwnerRules, answer: &Answer) -> Result<Option<AnswerEnd>, String> {
+fn refused(repo: &Path, record: &OpRecord, owner: &OwnerRules, answer: &Answer) -> Result<Option<AnswerEnd>, String> {
     if record.state != "Blocked" {
         return Err(format!("the operation '{}' is {}, not Blocked", record.operation, record.state));
     }
@@ -1116,7 +1127,27 @@ fn refused(record: &OpRecord, owner: &OwnerRules, answer: &Answer) -> Result<Opt
     }
     let numbers = record.findings.iter().map(|f| f.number).collect();
     let valid = settles(record.phase, numbers, answer, owner)?;
-    Ok((!valid).then(|| AnswerEnd::NotValid(mistakes(&record.findings, answer, owner))))
+    if !valid {
+        return Ok(Some(AnswerEnd::NotValid(mistakes(&record.findings, answer, owner))));
+    }
+    // A wrong name in the file of the new task would stop every later run.
+    let after: Vec<String> = answer.findings.iter().flat_map(|d| match d {
+        Decision::Deferred { after, .. } => after.clone(),
+        _ => vec![],
+    }).collect();
+    if after.is_empty() {
+        return Ok(None);
+    }
+    if record.unit.is_some() {
+        return Ok(Some(AnswerEnd::NotValid(vec!["a problem of a unit cannot wait for a task yet: leave `after` out".into()])));
+    }
+    let plan = read_plan(repo)?;
+    let known = |name: &str| {
+        let is_cancelled = || load_record(repo, name).is_ok_and(|r| r.is_some_and(|r| r.state == "Cancelled"));
+        plan.get(name).map(|_| !is_cancelled())
+    };
+    let wrong = wrong_after(&record.operation, &after, known);
+    Ok((!wrong.is_empty()).then_some(AnswerEnd::NotValid(wrong)))
 }
 
 /// Give the answer to the core. The driver asks whether it settles the block before the state machine gets the event, so a
@@ -1129,7 +1160,7 @@ pub(crate) fn apply_answer(
     answer: &Answer,
 ) -> Result<AnswerEnd, String> {
     let ignored = unknown_findings(&record.findings, answer);
-    let valid = match refused(record, owner, answer)? {
+    let valid = match refused(writes.repo(), record, owner, answer)? {
         Some(AnswerEnd::Old) => false,
         Some(end) => return Ok(end),
         None => true,
@@ -1151,6 +1182,13 @@ pub(crate) fn apply_answer(
             record.accepted = record.findings.iter().filter(is_accepted).map(|f| f.text.clone()).collect();
         }
         record.decided.extend(decided);
+        for d in answer.findings.iter().filter(|_| record.unit.is_none()) {
+            let Decision::Deferred { number, reason, due, after } = d else { continue };
+            let Some(finding) = record.findings.iter().find(|f| f.number == *number) else { continue };
+            let id = new_id(writes.repo(), &record.operation, &record.postponed)?;
+            let (finding, reason) = (finding.text.clone(), reason.clone());
+            record.postponed.push(Postponed { id, finding, reason, due: due.clone(), after: after.clone() });
+        }
         record.findings.clear();
     }
     let facts = Facts { repair_valid: valid, ..NO_FACTS };

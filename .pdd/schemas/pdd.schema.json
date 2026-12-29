@@ -113,6 +113,12 @@
           "minimum": 0,
           "maximum": 4294967295
         },
+        "max_open_deferrals_per_area": {
+          "description": "How many postponed problems with the same files may be open. Above it, the page says so before the owner postpones one more, and their fixes go before other new work.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
         "reviewer": {
           "description": "Whether a reviewer session reads each change that passed the gates. Default: true.",
           "type": "boolean"

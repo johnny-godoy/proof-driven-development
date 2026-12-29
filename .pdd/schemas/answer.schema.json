@@ -39,7 +39,8 @@
               "number": { "$ref": "#/$defs/number" },
               "decision": { "const": "deferred" },
               "reason": { "type": "string" },
-              "due": { "description": "The due date, as text: \"2027-01-15\".", "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+              "due": { "description": "The due date, as text: \"2027-01-15\".", "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+              "after": { "description": "The tasks that must be finished and merged before the problem can be solved.", "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" } }
             }
           }
         ]
