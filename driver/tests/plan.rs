@@ -44,7 +44,7 @@ fn fixture(test: &str, sessions: u32, operations: &[Op]) -> Fixture {
     fs::create_dir_all(repo.join("plan/operations")).unwrap();
     let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plan/stub-claude.sh");
     fs::write(repo.join("pdd.toml"), format!(
-        "[budgets.retries]\ncode = 0\n[humans.owner]\ntime_zone = \"UTC\"\n[pool]\nsessions = {sessions}\n\
+        "[budgets.retries]\ncode = 0\n[humans.owner]\ntime_zone = \"UTC\"\n[review]\nmax_deferral_days = 30\n[pool]\nsessions = {sessions}\n\
          [worker]\ncommand = [\"sh\", \"{}\", \"{}\", \"a=hang b=hang\"]\ntimeout_seconds = 60\n",
         stub.display(), notes.display(),
     )).unwrap();
@@ -426,7 +426,7 @@ fn a_file_that_leaves_the_outputs_stays_held_until_the_merge() {
 #[test]
 fn the_command_reports_the_whole_plan_and_says_when_nobody_reviewed() {
     let f = fixture("command", 2, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"])]);
-    let text = fs::read_to_string(f.repo.join("pdd.toml")).unwrap().replace("a=hang b=hang", "") + "[review]\nreviewer = false\n";
+    let text = fs::read_to_string(f.repo.join("pdd.toml")).unwrap().replace("a=hang b=hang", "").replace("[review]", "[review]\nreviewer = false");
     fs::write(f.repo.join("pdd.toml"), text).unwrap();
     git(&f.repo, &["commit", "-qam", "no reviewer"]);
     let run = || {
@@ -548,7 +548,7 @@ fn a_record_without_held_files_or_a_forged_one_still_protects_its_files() {
 #[test]
 fn an_operation_that_changes_nothing_and_that_nobody_reviews_is_not_reported_as_merged() {
     let f = fixture("nothing", 1, &[("a", &[], &[], &["a.txt"])]);
-    let text = fs::read_to_string(f.repo.join("pdd.toml")).unwrap() + "[review]\nreviewer = false\n";
+    let text = fs::read_to_string(f.repo.join("pdd.toml")).unwrap().replace("[review]", "[review]\nreviewer = false");
     fs::write(f.repo.join("pdd.toml"), text).unwrap();
     git(&f.repo, &["commit", "-qam", "no reviewer"]);
     let end = f.try_run("a=nothing").unwrap().operations.pop().unwrap().1;
@@ -989,4 +989,193 @@ fn the_table_of_claims_is_printed_whole_and_a_table_that_is_wrong_is_no_success(
     let (said, code) = claims_with(&f, "exit 7\n");
     assert!(said.contains("gave no result"), "{said}");
     assert_eq!(code, Some(1));
+}
+
+// ---------------------------------------------------------------- postponed problems (proposal 0023, section 5)
+
+/// The day that many days from today, as text.
+fn in_days(days: i64) -> String {
+    let today = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC).date();
+    today.checked_add(jiff::Span::new().days(days)).unwrap().to_string()
+}
+
+impl Fixture {
+    /// Postpone the first finding of the open block of `op`, and return what `pdd answer` says and whether it took it.
+    fn postpone(&self, op: &str, days: i64, more: &str) -> (String, bool) {
+        self.decide(op, &format!("decision = \"deferred\"\nreason = \"The names come first.\"\ndue = \"{}\"\n{more}", in_days(days)))
+    }
+
+    fn decide(&self, op: &str, decision: &str) -> (String, bool) {
+        let block = load_record(&self.repo, op).unwrap().unwrap().phase;
+        let file = self.notes.join("answer.toml");
+        fs::write(&file, format!("operation = \"{op}\"\nblock = {block}\ntext = \"\"\n[[findings]]\nnumber = 1\n{decision}")).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("answer").args([&file, &self.repo]).output().unwrap();
+        (String::from_utf8(out.stdout).unwrap(), out.status.success())
+    }
+
+    /// The text of a file in the last commit of `op`, or nothing.
+    fn file_of(&self, op: &str, path: &str) -> String {
+        let commit = load_record(&self.repo, op).unwrap().unwrap().last_commit.unwrap();
+        let out = Command::new("git").args(["show", &format!("{commit}:{path}")]).current_dir(&self.repo).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// The operations of the worker sessions, in the order of their starts.
+    fn workers(&self) -> Vec<String> {
+        let starts = |l: String| Some(l.strip_prefix('+')?.strip_suffix(" implementer")?.to_string());
+        self.sessions().into_iter().filter_map(starts).collect()
+    }
+}
+
+/// A plan in which the problem of `a` is postponed by `days`, and its work is merged. `other` is new work with other files.
+fn with_postponed(test: &str, days: i64) -> Fixture {
+    let f = fixture(test, 1, &[("a", &[], &[], &["a.txt", "a-later-1.txt"])]);
+    assert_eq!(f.run("review=finds-1"), ["a blocked"]);
+    let (said, taken) = f.postpone("a", days, "");
+    assert!(taken, "{said}");
+    assert_eq!(f.run("review=finds-1"), ["a done"]);
+    f.merge("a");
+    write_operation(&f.repo, &("other", &[], &[], &["other.txt"]));
+    git(&f.repo, &["add", "-A"]);
+    git(&f.repo, &["commit", "-qm", "other work"]);
+    fs::remove_file(f.notes.join("sessions")).unwrap();
+    f
+}
+
+const LATER: &str = "plan/operations/a-later-1.toml";
+
+#[test]
+fn a_postponed_problem_is_a_task_after_the_merge_and_the_work_that_solves_it_takes_its_date_out() {
+    let f = with_postponed("postponed", 20);
+    let text = fs::read_to_string(f.repo.join(LATER)).unwrap();
+    for part in ["a.txt:1: problem 1.", "The names come first.", &format!("due = \"{}\"", in_days(20)), "repairs = \"a\""] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    // It comes back by itself, after the other new work, because its date is far away.
+    assert_eq!(f.run(""), ["a merged", "a-later-1 done", "other done"]);
+    assert_eq!(f.workers(), ["other", "a-later-1"]);
+    let solved = f.file_of("a-later-1", LATER);
+    assert!(!solved.contains("due =") && !solved.contains("reason =") && solved.contains("a.txt:1: problem 1."), "{solved}");
+    f.merge("a-later-1");
+    assert!(f.run("").contains(&"a-later-1 merged".to_string()));
+}
+
+#[test]
+fn a_postponed_problem_goes_first_from_a_week_before_its_date() {
+    for (days, first) in [(8, "other"), (7, "a-later-1")] {
+        let f = with_postponed(&format!("postponed-{days}"), days);
+        f.run("");
+        assert_eq!(f.workers()[0], first, "{days} days before");
+    }
+}
+
+#[test]
+fn a_postponed_problem_goes_first_when_its_files_have_too_many() {
+    let f = with_postponed("postponed-many", 20);
+    replace(&f, "pdd.toml", "max_deferral_days = 30", "max_deferral_days = 30\nmax_open_deferrals_per_area = 0");
+    f.run("");
+    assert_eq!(f.workers()[0], "a-later-1");
+}
+
+#[test]
+fn a_postponed_problem_waits_for_the_task_that_the_owner_names() {
+    let f = fixture("postponed-after", 1, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("gone", &[], &[], &["gone.txt"])]);
+    pdd_driver::cancel_and_reopen::cancel(&f.repo, &strings(&["gone"])).unwrap();
+    f.run("review=finds-1 b=block");
+    for (name, why) in [("nobody", "the plan has no task 'nobody'"), ("gone", "is cancelled"), ("a", "waits for 'a' anyway")] {
+        let before = load_record(&f.repo, "a").unwrap();
+        let (said, taken) = f.postpone("a", 5, &format!("after = [\"{name}\"]\n"));
+        assert!(!taken && said.contains(why), "{name}: {said}");
+        assert_eq!(load_record(&f.repo, "a").unwrap(), before);
+    }
+    assert!(f.postpone("a", 5, "after = [\"b\"]\n").1);
+    f.run("review=finds-1 b=block");
+    f.merge("a");
+    let ends = f.run("review=finds-1 b=block");
+    assert!(ends.iter().any(|e| e.starts_with("a-later-1 waits for b:")), "{ends:?}");
+}
+
+#[test]
+fn a_session_cannot_change_the_task_of_a_postponed_problem() {
+    let f = fixture("postponed-rewritten", 1, &[("a", &[], &[], &["a.txt"])]);
+    f.run("review=finds-2");
+    assert!(f.postpone("a", 20, "").1);
+    f.run("review=finds-2");
+    let written = f.file_of("a", LATER);
+    assert!(written.contains("problem 1."), "{written}");
+    // The next session finds the file in its worktree, and writes over it.
+    assert!(f.postpone("a", 25, "").1);
+    assert_eq!(f.run("review=finds-2 a=rewrites"), ["a done"]);
+    assert_eq!(f.file_of("a", LATER), written);
+    assert!(f.file_of("a", "plan/operations/a-later-2.toml").contains("problem 2."));
+    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(["pull-request", "a"]).current_dir(&f.repo).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let text = fs::read_to_string(json["text"].as_str().unwrap()).unwrap();
+    assert!(text.contains(&format!("pdd adds the task `a-later-2` for a problem that you postponed until {}", in_days(25))), "{text}");
+}
+
+#[test]
+fn the_page_says_when_a_problem_is_postponed_again_or_its_files_have_too_many() {
+    let f = with_postponed("postponed-page", 20);
+    replace(&f, "pdd.toml", "max_deferral_days = 30", "max_deferral_days = 30\nmax_open_deferrals_per_area = 1");
+    write_operation(&f.repo, &("again", &[], &[], &["a.txt", "again.txt"]));
+    git(&f.repo, &["add", "-A"]);
+    git(&f.repo, &["commit", "-qm", "more work"]);
+    f.run("review=finds-1 other=block a-later-1=block");
+    let page = f.questions("page").2;
+    assert!(page.contains("These files have 1 open problem that you postponed, and pdd.toml sets the limit 1."), "{page}");
+    assert!(page.contains("pdd makes it a task with this date") && !page.contains("second time"), "{page}");
+
+    let f = with_postponed("postponed-twice", 3);
+    assert!(f.run("review=finds-any").contains(&"a-later-1 blocked".to_string()));
+    let page = f.questions("page").2;
+    assert!(page.contains("you postpone a second time"), "{page}");
+    assert!(f.postpone("a-later-1", 9, "").1);
+    f.run("");
+    assert!(f.file_of("a-later-1", "plan/operations/a-later-2.toml").contains("repairs = \"a-later-1\""));
+}
+
+/// What `pdd ci` says about the change from `base` to HEAD, and whether it passes.
+fn ci(f: &Fixture, base: &str) -> (String, bool) {
+    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(["ci", "--base", base]).arg(&f.repo).output().unwrap();
+    (String::from_utf8(out.stdout).unwrap(), out.status.success())
+}
+
+#[test]
+fn ci_refuses_a_change_of_the_files_of_a_late_problem_and_takes_the_one_that_solves_it() {
+    let f = with_postponed("postponed-ci", 3);
+    replace(&f, LATER, &in_days(3), &in_days(-1));
+    let base = commit_of(&f, "HEAD");
+    git(&f.repo, &["checkout", "-qb", "change"]);
+    fs::write(f.repo.join("a.txt"), "yes, and more\n").unwrap();
+    git(&f.repo, &["commit", "-qam", "a change"]);
+    let (said, passes) = ci(&f, &base);
+    assert!(!passes && said.contains("| fail | nothing is late |") && said.contains("a-later-1 is late since"), "{said}");
+    git(&f.repo, &["checkout", "-q", "-"]);
+    f.run("");
+    let commit = load_record(&f.repo, "a-later-1").unwrap().unwrap().last_commit.unwrap();
+    git(&f.repo, &["checkout", "-q", &commit]);
+    let (said, passes) = ci(&f, &base);
+    assert!(passes && said.contains("| pass | nothing is late |") && said.contains("solves the postponed problem a-later-1"), "{said}");
+}
+
+/// Each file of `.pdd/controls/nothing-is-late/`: two versions of a plan, the day, and the changed files.
+#[test]
+fn every_control_of_the_check_that_nothing_is_late_behaves_as_expected() {
+    use pdd_driver::postponed::{nothing_is_late, Tasks};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.pdd/controls/nothing-is-late");
+    let mut seen = (0, 0);
+    for case in fs::read_dir(root).unwrap().map(|e| e.unwrap().path()) {
+        let wanted: toml::Table = fs::read_to_string(case.join("case.toml")).unwrap().parse().unwrap();
+        let text = |key: &str| wanted[key].as_str().unwrap().to_string();
+        let changed: Vec<String> = wanted["changed"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().into()).collect();
+        let day: jiff::civil::Date = text("today").parse().unwrap();
+        let today = day.since(jiff::civil::date(1970, 1, 1)).unwrap().get_days() as u32;
+        let owner = pdd_driver::answer::OwnerRules { today: Ok(today), max_deferral_days: Some(30) };
+        let late = nothing_is_late(&Tasks::read(&case.join("old")), &Tasks::read(&case.join("new")), &changed, &owner).unwrap();
+        let said = [late.problems.clone(), late.notes.clone()].concat().join("\n");
+        assert!(late.result == text("expect") && said.contains(&text("says")), "{}: {late:?}", case.display());
+        if late.result == "pass" { seen.0 += 1 } else { seen.1 += 1 }
+    }
+    assert!(seen.0 >= 5 && seen.1 >= 9, "{seen:?}");
 }

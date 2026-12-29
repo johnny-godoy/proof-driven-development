@@ -140,6 +140,9 @@ fn project_file(test: &str, zone: &str, parts: &Parts) -> String {
          [humans.owner]\ntime_zone = {}\n\n\
          # A larger commit is hard to read. `pdd ci` refuses it, unless its message ends with `Large-Commit: <reason>`.\n\
          [commits]\nmost_lines = 400\n\n\
+         # A finding of a review can wait for at most this many days. Above this number of open ones with the same files, their fixes\n\
+         # go before other new work.\n\
+         [review]\nmax_deferral_days = 30\nmax_open_deferrals_per_area = 10\n\n\
          # Worker and reviewer sessions at the same time. Each one uses the limits of your subscription.\n\
          [pool]\nsessions = 1\n\n\
          [worker]\n\

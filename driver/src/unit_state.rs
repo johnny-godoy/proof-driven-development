@@ -246,6 +246,9 @@ pub(crate) fn operation_of(repo: &Path, unit: &Unit, state: &UnitState, work: &W
         inputs,
         outputs: may_change_paths(unit, position),
         after: vec![],
+        due: None,
+        reason: None,
+        repairs: None,
         step: Some(Box::new(step)),
     }))
 }

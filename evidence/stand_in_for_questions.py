@@ -19,6 +19,6 @@ if brief["position"] == "reviewer":
 elif task == "free-the-files" and not brief.get("answer"):
     result |= {"status": "need-info", "open_questions": ["A session crashes while it holds a file. Is the file free at once, or only after you say so?"]}
 else:
-    Path(f"{task}.txt").write_text(f"{task}\n")
+    Path(brief["outputs"][0]).write_text(f"{task}\n")
 Path(brief["result_file"]).parent.mkdir(parents=True, exist_ok=True)
 Path(brief["result_file"]).write_text(json.dumps(result))

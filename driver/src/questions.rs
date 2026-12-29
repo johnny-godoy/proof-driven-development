@@ -9,10 +9,11 @@
 //! turns that line into the answers that `pdd answer` and `pdd decide` take. The id of a question has the number of its block
 //! or of its text, so an answer to an old question finds nothing.
 
-use crate::answer::{Answer, Decision, OwnerRules};
+use crate::answer::{day_number, Answer, Decision, OwnerRules};
 use crate::config::{Config, Operation, Unit};
 use crate::gates::file_sha256;
 use crate::operation::{left_answer, Finding, OpRecord};
+use crate::postponed::open_near;
 use crate::protected_files::changed_since_the_last_approval;
 use crate::run::{fill_in_held_files, load_records};
 use crate::unit_branch::{directories, header_words, statements_branch, statements_of, unit_branch};
@@ -90,7 +91,8 @@ pub fn waiting(repo: &Path, config: &Config) -> Result<Waiting, String> {
             let unit = r.unit.as_ref().and_then(|u| units.files.get(u));
             let who = r.unit.clone().unwrap_or_else(|| name.clone());
             let what = plan.get(name).map(|o| o.task.as_str()).or(unit.map(|u| u.purpose.as_str())).unwrap_or_default();
-            groups.push(of_block(name, r, what, stopped_by(&who), &owner)?);
+            let later = Later::of(name, r, &plan, config);
+            groups.push(of_block(name, r, what, stopped_by(&who), &owner, &later)?);
         }
         let changed = r.last_commit != r.base;
         if r.unit.is_none() && r.state == "Done" && changed && !is_merged(repo, r, &plan.commit) {
@@ -98,6 +100,7 @@ pub fn waiting(repo: &Path, config: &Config) -> Result<Waiting, String> {
             merges.push(format!("Read the finished work of {name}, and merge the commit {}.", commit.get(..10).unwrap_or(commit)));
         }
     }
+    merges.extend(late_problems(&plan, &owner));
     for (id, unit) in &units.files {
         let Some(state) = units.states.get(id) else { continue };
         if state.at.stage == "Done" && !is_in(repo, &state.commit, &plan.commit) {
@@ -175,6 +178,9 @@ fn who_waits(repo: &Path, plan: &Plan, records: &Records, units: &Units) -> Resu
             inputs: unit.requirements.iter().chain(&unit.inputs).cloned().collect(),
             outputs: directories(unit).into(),
             after: vec![],
+            due: None,
+            reason: None,
+            repairs: None,
             step: None,
         };
         let mut of: BTreeSet<String> = unit.after.iter().filter(|u| !units.is_finished(repo, u, base)).cloned().collect();
@@ -218,14 +224,14 @@ fn shortened(text: &str, most: usize) -> String {
     text.chars().take(most).collect::<String>() + " …"
 }
 
-fn of_block(name: &str, r: &OpRecord, what: &str, stops: BTreeSet<String>, owner: &OwnerRules) -> Result<Group, String> {
+fn of_block(name: &str, r: &OpRecord, what: &str, stops: BTreeSet<String>, owner: &OwnerRules, later: &Later) -> Result<Group, String> {
     let id = format!("{name}-block-{}", r.phase);
     let section = section(&id, format!("The task {name}"), what, &stops);
     let of = section["id"].clone();
     let event = r.pending.as_ref().map_or("", |p| p.event.as_str());
     let is_question = r.findings.is_empty() && event == "NeedInfo";
     let questions = if !r.findings.is_empty() {
-        r.findings.iter().map(|f| of_finding(&id, name, &of, f, r.unit.is_some(), owner)).collect()
+        r.findings.iter().map(|f| of_finding(&id, name, &of, f, r.unit.is_some(), owner, later)).collect()
     } else if is_question {
         vec![json!({
             "id": id, "section": of, "kind": "open", "title": format!("A question from {name}"),
@@ -251,7 +257,45 @@ fn of_block(name: &str, r: &OpRecord, what: &str, stops: BTreeSet<String>, owner
     Ok(Group { about, section, questions, stops })
 }
 
-fn of_finding(block: &str, name: &str, section: &Value, f: &Finding, is_unit: bool, owner: &OwnerRules) -> Value {
+/// What the owner must know before a postponement.
+#[derive(Default)]
+struct Later {
+    /// One line for each reason to think twice.
+    warnings: Vec<String>,
+}
+
+impl Later {
+    fn of(name: &str, r: &OpRecord, plan: &Plan, config: &Config) -> Later {
+        let mut warnings = Vec::new();
+        let Some(op) = plan.get(name).filter(|_| r.unit.is_none()) else { return Later::default() };
+        if op.due.is_some() {
+            warnings.push("This task solves a problem that you postponed before. With the answer \"later\" you postpone a second time.".into());
+        }
+        let open = open_near(&plan.operations, &op.outputs).iter().filter(|o| o.id != name).count();
+        // The ones of this work are not merged yet.
+        let open = open + r.postponed.iter().filter(|p| plan.get(&p.id).is_none()).count();
+        if let Some(most) = config.project.review.max_open_deferrals_per_area.filter(|most| open >= *most as usize) {
+            warnings.push(format!(
+                "These files have {open} open {} that you postponed, and pdd.toml sets the limit {most}. With one more, they go \
+                 before other new work.",
+                if open == 1 { "problem" } else { "problems" }
+            ));
+        }
+        Later { warnings }
+    }
+}
+
+/// Each postponed problem whose date is over: `pdd ci` stops changes of its files.
+fn late_problems(plan: &Plan, owner: &OwnerRules) -> Vec<String> {
+    let Ok(today) = owner.today else { return vec![] };
+    let late = plan.operations.iter().filter_map(|o| Some((o, o.due.as_ref()?))).filter(|(_, due)| day_number(due).is_ok_and(|d| d < today));
+    late.map(|(o, due)| {
+        format!("The postponed problem {} is late since {due}. Until it is solved, no change of these files can be merged: {}.", o.id, o.outputs.join(", "))
+    })
+    .collect()
+}
+
+fn of_finding(block: &str, name: &str, section: &Value, f: &Finding, is_unit: bool, owner: &OwnerRules, later: &Later) -> Value {
     let mut q = json!({
         "id": format!("{block}-finding-{}", f.number), "section": section, "kind": "decision",
         "title": format!("Finding {} about {name}", f.number),
@@ -273,6 +317,18 @@ fn of_finding(block: &str, name: &str, section: &Value, f: &Finding, is_unit: bo
             { "name": "due", "label": format!("Until which day? The last one is {last}."), "date": true, "min": first, "max": last },
         ]);
         q["path"]["3"] = json!(["It stays as it is for now", "You: remember the day, pdd does not remind you yet"]);
+        if !is_unit {
+            if let Some(asks) = q["asks"]["3"].as_array_mut() {
+                asks.push(json!({ "name": "after", "label": "Must another task be finished first? Then write its id.", "may_be_empty": true }));
+            }
+            q["path"]["3"] = json!([
+                "It stays as it is for now", "pdd makes it a task with this date", "The task starts by itself, at the latest a week before",
+                "After the date, changes of the same files wait for it",
+            ]);
+        }
+        if !later.warnings.is_empty() {
+            q["items"] = json!(later.warnings);
+        }
     }
     q
 }
@@ -528,7 +584,11 @@ impl About {
                     answer.findings.push(match g.pick {
                         1 => Decision::Accepted { number },
                         2 => Decision::Rejected { number, clause: word(g, "clause")? },
-                        3 => Decision::Deferred { number, reason: word(g, "reason")?, due: word(g, "due")? },
+                        3 => {
+                            let after = g.words.get("after").map_or("", String::as_str);
+                            let after = after.split([',', ' ', '\n']).filter(|n| !n.is_empty()).map(str::to_string).collect();
+                            Decision::Deferred { number, reason: word(g, "reason")?, due: word(g, "due")?, after }
+                        }
                         _ => return Err("there is no such answer".into()),
                     });
                 }

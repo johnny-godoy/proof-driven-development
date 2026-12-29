@@ -31,6 +31,7 @@ use crate::review::gives_instructions;
 use crate::waits::is_in;
 use crate::worker::SESSION_FILES;
 use pdd_core::facts::decide::{path_allowed, ExecAllowedOutput};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -262,6 +263,20 @@ impl Index<'_> {
 pub(crate) fn same_files_with_message(repo: &Path, commit: &str, message: &str) -> Result<String, String> {
     let who = ["-c", "user.name=pdd", "-c", "user.email=pdd@invalid"];
     git_line(repo, &[&who[..], &["commit-tree", &format!("{commit}^{{tree}}"), "-p", commit, "-m", message]].concat())
+}
+
+/// A commit on top of `commit` that also has these files, or `commit` itself when it has them. No working tree is needed, so no
+/// link of a session can lead the driver to another place.
+pub(crate) fn commit_with_files(repo: &Path, commit: &str, files: &BTreeMap<String, String>, message: &str) -> Result<String, String> {
+    let index = Index::new(repo, repo)?;
+    index.run(&["read-tree", commit], b"")?;
+    let mut entries = Vec::new();
+    for (path, text) in files {
+        let hash = index.run(&["hash-object", "-w", "--no-filters", "--stdin"], text.as_bytes())?;
+        entries.push((format!("100644 blob {}", String::from_utf8_lossy(&hash).trim()), path.clone()));
+    }
+    index.put(&entries)?;
+    index.commit(commit, message)
 }
 
 /// Every file of `commit`: `<mode> <type> <hash>` and the path. A path that is not UTF-8 is an error, because the

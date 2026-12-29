@@ -34,7 +34,8 @@ its questions, so it recommends nothing, and the rules about the words do not co
     waiting = [".."]          what waits for the owner and is no question, such as a merge
     kind = "decision"         only `alternatives`, and none is recommended
     asks.1 = [{name = "why", label = "Which rule allows it?"}]   what the first answer needs in words. With `date = true`
-                              it asks for a date, and `min` and `max` are its limits
+                              it asks for a date, and `min` and `max` are its limits. With `may_be_empty = true` the answer
+                              also counts without these words
     said = ".."               the words of a session or a gate, shown as they are
     items = [".."]            a list under the question
     cards = [{level = "..", why = "..", claim = "..", source = "..", wrong = "..", file = "..", text = ".."}]
@@ -195,8 +196,8 @@ const answerOf = q => {
   if (c.pick === 'own' && c.own.trim()) return ['own answer', c.own.trim()];
   if (c.pick === 'unknown') return ['unknown', 'I do not know.'];
   const asks = asksOf(q, c.pick || '');
-  if (asks.length && asks.every(a => wordOf(q, c.pick, a.name).trim())) {
-    return ['alternative', [q.alternatives[+c.pick.slice(3)], ...asks.map(a => a.label + ' ' + wordOf(q, c.pick, a.name).trim())].join(' ')];
+  if (asks.length && asks.every(a => a.may_be_empty || wordOf(q, c.pick, a.name).trim())) {
+    return ['alternative', [q.alternatives[+c.pick.slice(3)], ...asks.filter(a => wordOf(q, c.pick, a.name).trim()).map(a => a.label + ' ' + wordOf(q, c.pick, a.name).trim())].join(' ')];
   }
   if (asks.length) return ['none', 'NOT ANSWERED YET: this answer needs your words'];
   if (c.pick && c.pick.startsWith('alt') && q.alternatives[+c.pick.slice(3)] != null) return ['alternative', q.alternatives[+c.pick.slice(3)]];

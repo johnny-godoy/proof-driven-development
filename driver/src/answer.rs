@@ -29,7 +29,14 @@ pub struct Answer {
 pub enum Decision {
     Accepted { number: u32 },
     Rejected { number: u32, clause: String },
-    Deferred { number: u32, reason: String, due: String },
+    Deferred {
+        number: u32,
+        reason: String,
+        due: String,
+        /// The tasks that must be finished before the problem can be solved.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        after: Vec<String>,
+    },
 }
 
 /// Read an answer file and check its form: the schema, and that each due date is a date. The form counts for the whole
@@ -48,7 +55,7 @@ pub fn read_answer(path: &Path) -> Result<Answer, Vec<Problem>> {
 }
 
 /// The number of days from 1970-01-01 to a date, as the core counts them.
-fn day_number(date: &str) -> Result<u32, String> {
+pub(crate) fn day_number(date: &str) -> Result<u32, String> {
     let date: Date = date.parse().map_err(|e| format!("'{date}' is not a date: {e}"))?;
     days_since_epoch(date)
 }
@@ -86,9 +93,15 @@ impl OwnerRules {
 
     /// The first and the last day until which a finding can be deferred, or `None` when `pdd.toml` allows no deferral.
     pub(crate) fn first_and_last_due(&self) -> Option<(String, String)> {
-        let (today, max) = self.deferral().ok()?;
+        let (today, last) = self.first_and_last_due_day().ok()?;
         let day = |n: u32| Date::constant(1970, 1, 1).checked_add(jiff::Span::new().try_days(n).ok()?).ok().map(|d| d.to_string());
-        Some((day(today)?, day(today.checked_add(max)?)?))
+        Some((day(today)?, day(last)?))
+    }
+
+    /// The same as the core counts them, or why there is none.
+    pub(crate) fn first_and_last_due_day(&self) -> Result<(u32, u32), String> {
+        let (today, max) = self.deferral()?;
+        Ok((today, today.checked_add(max).ok_or("max_deferral_days is too large")?))
     }
 
     /// Today and the longest deferral, for an answer that defers a finding.
@@ -107,7 +120,7 @@ fn exec(d: &Decision) -> Result<ExecFindingDisposition, String> {
             finding: *number,
             disposition: ExecDisposition::Rejected { clause: clause.clone().into_bytes() },
         },
-        Decision::Deferred { number, reason, due } => ExecFindingDisposition {
+        Decision::Deferred { number, reason, due, .. } => ExecFindingDisposition {
             finding: *number,
             disposition: ExecDisposition::Deferred {
                 reason: reason.clone().into_bytes(),

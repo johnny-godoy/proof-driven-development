@@ -115,6 +115,8 @@ pub struct Human {
 pub struct Review {
     /// The longest time, in days, that a finding may be deferred.
     pub max_deferral_days: Option<u32>,
+    /// From how many open problems with the same files the page warns, and their fixes go first. Without it, no number does.
+    pub max_open_deferrals_per_area: Option<u32>,
     /// Whether a reviewer session reads each change. Without the field, it does.
     pub reviewer: Option<bool>,
 }
@@ -191,6 +193,10 @@ pub struct Operation {
     /// The operations that must be Done and merged before this one starts (proposal 0011, section 1).
     #[serde(default)]
     pub after: Vec<String>,
+    /// For a postponed problem that is open: its last day, why it waits, and the operation that it was found in.
+    pub due: Option<String>,
+    pub reason: Option<String>,
+    pub repairs: Option<String>,
     /// For a step of a unit, which the driver makes itself. An operation file has none.
     #[serde(skip)]
     pub step: Option<Box<crate::unit_state::UnitStep>>,
@@ -217,7 +223,11 @@ pub struct Unit {
 
 /// Check the text of an operation file. Its id must be its file name, so a file cannot stand for another operation.
 pub fn read_operation(path: &Path, text: &str) -> Result<Operation, Vec<Problem>> {
-    read_named(path, text, OPERATION_SCHEMA, |op: &Operation| &op.id)
+    let op = read_named(path, text, OPERATION_SCHEMA, |op: &Operation| &op.id)?;
+    if let Some(due) = &op.due {
+        crate::answer::day_number(due).map_err(|why| vec![problem(path, format!("due: {why}"))])?;
+    }
+    Ok(op)
 }
 
 /// Check the text of a unit file. Its id must be its file name, as for an operation file.

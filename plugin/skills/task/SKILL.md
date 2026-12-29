@@ -32,6 +32,9 @@ One task is one file, `plan/operations/<id>.toml`. Every field is required, exce
 - `outputs`: the only paths that it may change, tests included. A directory stands for everything in it. A path that
   does not exist yet and will be a directory ends in `/`.
 - `after`: the tasks that must be merged before this one starts.
+
+pdd itself writes the fields `due`, `reason` and `repairs`, in the task of a problem that the user postponed. Never write them in a
+new task.
 </file>
 
 <good_tasks>

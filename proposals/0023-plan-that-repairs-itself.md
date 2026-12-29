@@ -139,3 +139,6 @@ Each one comes with a video, and with its part for the users of pdd: `pdd init` 
 
 - 2026-12-28: Draft, as the second part of the table in proposal 0012.
 - 2026-12-28: Accepted by the owner in chat ("I agree with all recommended answers"), with the changes to the protected files.
+- 2026-12-29: Part 2 is built. Section 5 differs from the text in one point: "nothing is late" is a part of `pdd ci`, as the size of a
+  commit is, and no file in `.pdd/gates/`. So each project has it without a new file, and no run of a task fails because another
+  problem is late. Its examples of bad work are in `.pdd/controls/nothing-is-late/`.

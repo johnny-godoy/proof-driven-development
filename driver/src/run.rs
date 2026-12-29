@@ -22,7 +22,7 @@
 mod units;
 
 use crate::agent_files::AgentFiles;
-use crate::answer::OwnerRules;
+use crate::answer::{today, OwnerRules};
 use crate::changes::allowed_outputs;
 use crate::config::{Config, Operation, Problem};
 use crate::git::entry_type;
@@ -32,6 +32,7 @@ use crate::operation::{
     write_pending, GateJob, GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped, TakenAnswer, NO_FACTS,
 };
 use crate::own_writes::OwnWrites;
+use crate::postponed::{turn, Turn};
 use crate::review::{begin_review, finish_review, Review};
 use crate::start::{check, KindPlan};
 use crate::unit_branch::Position;
@@ -269,13 +270,26 @@ impl Run<'_> {
     fn soonest_question_first(&self) -> Vec<String> {
         let mut names: Vec<String> = self.doing.keys().cloned().collect();
         // The sort keeps the order of the names where the numbers are the same.
-        names.sort_by_key(|name| match self.records[name].unit.as_ref().and_then(|id| self.stage_of(id)) {
+        names.sort_by_key(|name| self.turn_of_postponed(name).unwrap_or_else(|| match self.records[name].unit.as_ref().and_then(|id| self.stage_of(id)) {
             Some(stage) => units::sessions_before_the_owner(stage),
             // The session and its review, and then only the review.
             None if self.records[name].state == "Gating" => 1,
             None => 2,
-        });
+        }));
         names
+    }
+
+    /// The place of a postponed problem that did not start yet (decision 0015). Other new work has numbers between the two.
+    fn turn_of_postponed(&self, name: &str) -> Option<u32> {
+        let record = &self.records[name];
+        let is_new = record.base.is_none() && matches!(record.state.as_str(), "Planned" | "Ready");
+        let project = &self.config.project;
+        let today = OwnerRules::read(project).today.or_else(|_| today("UTC")).ok()?;
+        let op = self.plan.get(name).filter(|_| is_new)?;
+        Some(match turn(op, &self.plan.operations, today, project.review.max_open_deferrals_per_area)? {
+            Turn::First => 0,
+            Turn::Last => u32::MAX,
+        })
     }
 
     fn is_idle_in(&self, name: &str, state: &str) -> bool {

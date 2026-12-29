@@ -6,7 +6,7 @@
 //! covers. Only the session knows in words what it changed. The text says which words are from a session, because no program
 //! checked them.
 
-use crate::config::{read_operation, Config, GateFile, Unit};
+use crate::config::{read_operation, Operation, Config, GateFile, Unit};
 use crate::gates::{checkout, clone_at, BASE};
 use crate::git::{entry_type, git_bytes, git_line};
 use crate::operation::{load_record, OpRecord};
@@ -81,7 +81,7 @@ fn of_task(repo: &Path, config: &Config, head: &str, record: &OpRecord) -> Resul
         lead: format!("The task: {}", plain(&task.task)),
         decide: decide_merge(record.no_reviewer.is_some()),
         approved: format!("The task file `{path}`"),
-        changes: words_of_session(record),
+        changes: [words_of_session(record), postponed(&task, record)].concat(),
         strength,
         limits,
         from: base,
@@ -152,6 +152,15 @@ fn words_of_session(record: &OpRecord) -> Vec<String> {
         return vec![NO_WORDS.into()];
     }
     [vec!["These are the words of the session that did the work. No program checked them:".into()], words].concat()
+}
+
+/// What pdd itself wrote into the plan with this work.
+fn postponed(task: &Operation, record: &OpRecord) -> Vec<String> {
+    let solved = task.due.as_ref().map(|due| format!("pdd takes the date {due} out of the task `{}`, because this work solves that postponed problem.", task.id));
+    let new = record.postponed.iter().map(|p| {
+        format!("pdd adds the task `{}` for a problem that you postponed until {}: {}", p.id, p.due, plain(&p.finding))
+    });
+    solved.into_iter().chain(new).collect()
 }
 
 /// What the session wants a reviewer to look at, and the findings of the reviewer that the owner decided.
@@ -243,7 +252,7 @@ fn write(repo: &Path, config: &Config, parts: &Parts) -> Result<String, String> 
 }
 
 /// Text of a session or of the project, on one line, which cannot become a link, a tag, a table or a message to a person.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let mut out = String::new();
     for c in text.split_whitespace().collect::<Vec<_>>().join(" ").chars() {
         match c {

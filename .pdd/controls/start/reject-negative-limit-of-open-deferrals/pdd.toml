@@ -1,0 +1,10 @@
+[budgets.retries]
+code = 2
+proof = 5
+
+[humans.owner]
+time_zone = "UTC"
+
+[review]
+max_deferral_days = 30
+max_open_deferrals_per_area = -1
