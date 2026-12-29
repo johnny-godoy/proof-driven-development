@@ -15,6 +15,9 @@ the branch that the change goes to.
    its files in `mutants/` do not change. An agent asks the owner before it reopens one.
 5. **No claim is stronger than its evidence.** This is about the files in `claims/`, when they are there. `pdd claims` shows the level of
    each one.
+6. **Nothing is late.** A task in `plan/operations/` with a `due` date is a problem that the owner postponed. After that day, a change
+   of the files in its `outputs` is not merged until the problem is solved or the owner gives it a new date. The work that solves it
+   takes `due` and `reason` out of the file. An agent never changes a date without the owner's word for it.
 
 These files decide what counts as checked: `pdd.toml`, `trusted.toml`, everything in `.pdd/`, and the files for CI. An agent changes
 them only when the owner asked for that change, because it would change its own checks. `pdd ci` lists each such change for the

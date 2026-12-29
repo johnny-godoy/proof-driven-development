@@ -51,7 +51,11 @@ Without a task id, start here. It is faster for the user than one question after
    - **rejected**: the finding is wrong, because a rule or the task allows this. The answer must name that `clause`.
    - **deferred**: right, but later. It needs a `reason` and a `due` date. `pdd.toml` must have `max_deferral_days`
      under `[review]`, and the date must not be later than that many days from now. When the field is missing, ask the
-     user how many days they allow, and add it when they agree. pdd does not remind anyone yet, so say this.
+     user how many days they allow, and add it when they agree. When the problem cannot be solved before another task is
+     finished, name that task in `after`. pdd then makes a task of the finding, with the date, on the branch of this work. After
+     the merge it starts by itself, at the latest a week before the date. After the date, `pdd ci` refuses changes of the same
+     files until it is solved. For a unit pdd does not do this yet, so say that nobody reminds the user.
+     A page that says "a second time" or names a limit is a reason to recommend a fix now.
 
    Sometimes there is nothing to decide: a file changed during the run, or a session ran out of time. Say so, and
    propose an answer such as "Nothing is wrong with the task. Do it again."
@@ -111,5 +115,9 @@ number = 3
 decision = "deferred"
 reason = "The error text changes with the translation work."
 due = "2027-01-15"
+after = ["translate-the-errors"]
 ```
+
+For another date later, change `due` in the file of the postponed task, `plan/operations/<id>.toml`, and commit it. The user must
+say the new date themselves, because it is a second postponement.
 </answer_file>

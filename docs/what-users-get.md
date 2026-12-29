@@ -13,6 +13,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | Questions as a page to click, with flow pictures, that works with the keyboard alone | `pdd questions` |
 | An interview for a new unit, with a recommended answer for each question | `/pdd:interview` |
 | Answers taken during a run, and the work that needs the user soonest goes first | `pdd run` |
+| A postponed problem becomes a task with a date. It comes back by itself, and when it is late, it stops merges of the same files | `pdd questions`, `pdd run` and `pdd ci`, with the limits of `[review]` in `pdd.toml` |
 | Several tasks at once, each in its own worktree | `pdd run` |
 | A pull request that builds on another open one shows only its own evidence, and names the other branch | The workflow `evidence.yml` |
 | A card for each statement, with its level and a wrong version that it rejects | `pdd questions` |
