@@ -37,7 +37,7 @@ fn is_wanted(path: &str, parts: &Parts, ci: Ci) -> bool {
     if path == CI_SETUP || path == ".pdd/tools/install_pdd.sh" {
         return ci != Ci::None;
     }
-    if path == ".pdd/rules.md" {
+    if [".pdd/rules.md", ".pdd/repairs.toml"].contains(&path) {
         return true;
     }
     if path.starts_with(".github/") {

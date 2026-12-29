@@ -144,7 +144,7 @@ fn project_file(test: &str, zone: &str, parts: &Parts) -> String {
          # go before other new work.\n\
          [review]\nmax_deferral_days = 30\nmax_open_deferrals_per_area = 10\n\n\
          # When a task gets stuck, a planner session may add at most this many tasks before it, once. Then pdd asks you.\n\
-         # `planner = false` turns it off.\n\
+         # `planner = false` turns it off. `.pdd/repairs.toml` says what it may do.\n\
          [plan]\nplanner = true\nmax_new_tasks = 4\n\n\
          # Worker, reviewer and planner sessions at the same time. Each one uses the limits of your subscription.\n\
          [pool]\nsessions = 1\n\n\

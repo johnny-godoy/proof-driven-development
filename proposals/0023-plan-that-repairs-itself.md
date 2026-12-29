@@ -8,7 +8,7 @@
 | Method | `docs/method/` at `3b2667cac305cf2dc1ac3c3b2d0af5a861fcb7f9`, "Repairing the plan" and "Checking the orchestrator" in `parallel-work.md`, "Where a block goes" in `running-on-claude-code.md`, and "The review loop" in `talking-to-people.md` |
 | Requires | Proposals 0011, 0012 and 0014 (accepted) |
 | Questionnaire | `questionnaires/0016-plan-that-repairs-itself.toml`, answered in `decisions/0015-plan-that-repairs-itself.md` |
-| Touches the trust root | Yes: `.pdd/schemas/`, `.pdd/gates/`, `.pdd/controls/` and a new file `.pdd/repairs.toml`. Not stage 0, not the workflows, not the method |
+| Touches the trust root | Yes: `.pdd/schemas/`, `.pdd/gates/`, `.pdd/controls/` and a new file `.pdd/repairs.toml`. In stage 0, only one name in the list of the files of a new project. Not the workflows, not the method |
 
 ## Abstract
 
@@ -134,9 +134,6 @@ Each one comes with a video, and with its part for the users of pdd: `pdd init` 
 1. The unit "who holds which files" is not built yet. The parts of a split need its rule that steps of one unit do not wait for each
    other. Until then, the driver treats a split task as one unit, as it does now for units.
 2. A planner session costs a part of your subscription. One block costs at most one, so the first real run can measure it.
-3. `pdd init` does not write `.pdd/repairs.toml` yet. `stage0/try_template.py` has a fixed list of the files of a new project, and this
-   proposal does not approve a change in `stage0/`. Nothing is missing without it: a project without the file allows both repairs. With
-   your approval, the change is one name in that list and a link in `template/`.
 
 ## Change History
 
@@ -149,3 +146,5 @@ Each one comes with a video, and with its part for the users of pdd: `pdd init` 
   that a new task may not change is longer than the method asks for: it also has the directory of each unit, `.claude/`, `CLAUDE.md`
   and the CI files. The new tasks run one after the other, not at once, because they are on one branch. The findings of a reviewer
   still wait for you. So does each block of a unit.
+- 2026-12-29: The owner approved one change in `stage0/` in chat ("yes, add the file to the list"): `.pdd/repairs.toml` is on the list
+  of the files of a new project in `stage0/try_template.py`, because `pdd init` writes it.

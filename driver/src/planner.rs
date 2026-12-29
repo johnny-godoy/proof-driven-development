@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 const REPAIR_SCHEMA: &str = include_str!("../../.pdd/schemas/repair.schema.json");
 const REPAIRS_SCHEMA: &str = include_str!("../../.pdd/schemas/repairs.schema.json");
-/// What counts in a project without the file.
+/// What `pdd init` writes, and what counts in a project without the file.
 const REPAIRS: &str = include_str!("../../.pdd/repairs.toml");
 const REPAIRS_FILE: &str = ".pdd/repairs.toml";
 const PROPOSAL: &str = "repair.toml";
