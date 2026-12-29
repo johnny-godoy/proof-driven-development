@@ -1,0 +1,17 @@
+{
+  "status": "done",
+  "outputs": ["evidence/check-of-the-plan.sh"],
+  "events": [],
+  "notes": [
+    "A new script, evidence/check-of-the-plan.sh, shows what `pdd check` prints for a good plan and for a plan with a circle, each with its exit code.",
+    "Today `pdd check` does not read the plan, so both projects give \"start\": \"ok\" and exit code 0.",
+    "The script also works after `pdd check` reads the plan. In a scratch copy with such a change, the good plan gave \"plan\": [\"b\", \"c\", \"a\"] and exit code 0, and the circle gave a reason in \"problems\" and exit code 1.",
+    "The script itself ends with exit code 0 in both cases. It ended with another code when the build failed and when a commit failed."
+  ],
+  "concerns": [
+    "The script does not judge the output of `pdd check`, as the task asks. So a wrong answer of the command does not make it fail, and a person must look at what it prints."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": []
+}
