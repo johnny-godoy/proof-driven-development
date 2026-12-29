@@ -127,6 +127,7 @@ id = "planner-waits"
 title = "The planner: wait for another task"
 about = "A stuck task that needs work which is in the plan already waits for it."
 after = ["planner"]
+state = "done"
 
 [[step]]
 id = "postponed-problems-of-units"
