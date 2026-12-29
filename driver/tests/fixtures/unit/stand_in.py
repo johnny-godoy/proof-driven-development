@@ -8,6 +8,7 @@ Each session takes the first entry, and the last one stays:
 
 - red-team: the word of its mutant. A word that no statement holds survives (gate.sh).
 - reviewer: its findings.
+- planner: the unit that the stuck task must wait for.
 - "seconds": how long each session takes. "question": what "ask" asks. Both are no lists.
 - an operation that is no step of a unit writes <operation>.txt.
 - another position: "wait" (until the file NOTES/go is there), "work", "bad" (work that its gate refuses), "forbidden" (a change of a mutant) "ask", or "show" (work that says how it is shown).
@@ -51,7 +52,9 @@ def write(path, text):
     Path(path).write_text(text)
 
 
-if position == "reviewer":
+if position == "planner":
+    write("repair.toml", f'repair = "wait"\nwhy = "It needs that code."\nwait_for = ["{do}"]\n')
+elif position == "reviewer":
     result["findings"] = do
 elif do == "ask":
     result |= {"status": "need-info", "open_questions": [plan.get("question", "Which one?")]}

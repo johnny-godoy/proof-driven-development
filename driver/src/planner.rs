@@ -81,6 +81,7 @@ pub(crate) fn begin(
     config: &Config,
     kinds: &[KindPlan],
     plan: &Plan,
+    how_far: &str,
     record: &mut OpRecord,
     s: &Settings,
     agent: &AgentFile,
@@ -111,6 +112,7 @@ pub(crate) fn begin(
         protected_paths(repo, config, &plan.commit)?.join("\n"),
     );
     put("limits.md", limits.as_bytes())?;
+    put("plan.md", format!("# How far the other work of the plan is\n\n{how_far}\n").as_bytes())?;
     put("files.txt", file_names(repo, &plan.commit)?.as_bytes())?;
     put("repair-schema.json", REPAIR_SCHEMA.as_bytes())?;
     for path in file_names(repo, &plan.commit)?.lines() {
@@ -195,7 +197,7 @@ mod tests {
     #[test]
     fn a_project_without_the_file_allows_every_repair() {
         let names: Vec<String> = read_allowed(REPAIRS).unwrap().repair.into_iter().map(|r| r.name).collect();
-        assert_eq!(names, ["split", "add-task", "answer"]);
+        assert_eq!(names, ["split", "add-task", "wait", "answer"]);
     }
 
     /// Each control has the file and, when it is wrong, words of the reason in `expect`.

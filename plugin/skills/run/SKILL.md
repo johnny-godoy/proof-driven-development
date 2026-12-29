@@ -85,8 +85,9 @@ not see the merge, and the next tasks wait for ever. After a merge there, the us
 
 When a task gets stuck, a planner session looks at it once and can add tasks before it. Tell the user which tasks pdd added and for which
 one: each is in `operations`, and `pdd plan` marks it as "task that pdd added". The pull request says why. The planner can also
-answer a question with words that the user wrote before in `decisions/` or `requirements/`. The pull request shows the question and the
-words: ask the user to check that they fit. When no repair helped, the
+let a task wait for another one that is in the plan. The task starts again after the user merged that one, and `pdd run` shows the wait.
+And it can answer a question with words that the user wrote before in `decisions/` or `requirements/`. The pull request shows the question
+and the words: ask the user to check that they fit. When no repair helped, the
 task is `blocked`, and the question says what the planner found.
 
 For the whole plan, `end` is `plan`, and `operations` has one entry for each task. `wait_for_each_other` lists tasks

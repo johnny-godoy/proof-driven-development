@@ -151,3 +151,6 @@ Each one comes with a video, and with its part for the users of pdd: `pdd init` 
 - 2026-12-29: "Answer from a decision" is built, the second half of part 4. The quote comes from `decisions/` or `requirements/`, has at
   least three words, and the file does not say that it is superseded. The answer uses the one repair, and it is only for a question. "Wait
   for another" is not built yet.
+- 2026-12-29: "Wait for another" is built, so part 4 is complete. The task drops its work and starts again after the merge of
+  the other one. The wait ends by itself when the owner cancels the other task, takes it out of the plan or puts it behind the
+  stuck one. A task that stands on unmerged work of pdd gets no wait: it goes to the owner.

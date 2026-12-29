@@ -2,16 +2,28 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "repair.schema.json",
   "title": "The repair that a planner proposes for a stuck task, repair.toml",
-  "description": "The planner can add tasks before the stuck one, or answer its question with the words of the owner, and nothing else (proposal 0023, section 2). The driver checks it with the proved check before it counts.",
+  "description": "The planner can add tasks before the stuck one, let it wait for work that is in the plan, or answer its question with the words of the owner, and nothing else (proposal 0023, section 2). The driver checks it with the proved check before it counts.",
   "type": "object",
   "additionalProperties": false,
   "required": ["repair", "why"],
-  "if": { "properties": { "repair": { "const": "answer" } } },
-  "then": { "required": ["file", "quote"], "properties": { "task": false } },
-  "else": { "required": ["task"], "properties": { "file": false, "quote": false } },
+  "allOf": [
+    {
+      "if": { "properties": { "repair": { "enum": ["split", "add-task"] } } },
+      "then": { "required": ["task"], "properties": { "wait_for": false, "file": false, "quote": false } }
+    },
+    {
+      "if": { "properties": { "repair": { "const": "wait" } } },
+      "then": { "required": ["wait_for"], "properties": { "task": false, "file": false, "quote": false } }
+    },
+    {
+      "if": { "properties": { "repair": { "const": "answer" } } },
+      "then": { "required": ["file", "quote"], "properties": { "task": false, "wait_for": false } }
+    }
+  ],
   "properties": {
-    "repair": { "description": "split: the task is too big, and these are parts of it. add-task: other work is missing before it. answer: the owner decided its question before.", "enum": ["split", "add-task", "answer"] },
+    "repair": { "description": "split: the task is too big, and these are parts of it. add-task: other work is missing before it. wait: a task or a unit that is in the plan does that work. answer: the owner decided its question before.", "enum": ["split", "add-task", "wait", "answer"] },
     "why": { "description": "Why the task is stuck, and why this helps. The owner reads it in the pull request.", "type": "string", "pattern": "[^\\s]" },
+    "wait_for": { "description": "For a wait: the names of the tasks and units that must be finished and merged first.", "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" } },
     "file": { "description": "For an answer: the file in decisions/ or requirements/ that has the words.", "type": "string", "pattern": "^(decisions|requirements)/" },
     "quote": { "description": "For an answer: the exact words from that file, at least three.", "type": "string", "pattern": "[^\\s]" },
     "task": {

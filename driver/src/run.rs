@@ -35,12 +35,12 @@ use crate::operation::{
 use crate::own_writes::OwnWrites;
 use crate::planner::{self, Planning};
 use crate::postponed::{turn, Turn};
-use crate::repair::{self, all_new_below, is_above, new_tasks, parent_of, start_of, Answered, Checked};
+use crate::repair::{self, all_new_below, base_of_new_tasks, forget_new_tasks, is_above, new_tasks, parent_of, start_of, Answered, Checked};
 use crate::review::{begin_review, finish_review, Review};
 use crate::start::{check, KindPlan};
 use crate::unit_branch::Position;
 use crate::unit_decision::TakenDecision;
-use crate::waits::{all_finished, circles, has_room, is_merged, read_plan, waits_for, Files, Plan, Records};
+use crate::waits::{all_finished, circles, has_room, how_far_each_is, is_merged, read_plan, waits_for, Files, Plan, Records};
 use crate::worker::{remove_worktree_directory, run_worker, stop_marked, WorkerEnd, SESSION_FILES};
 use pdd_core::events::spec::Refusal;
 use pdd_core::facts::decide::{every_finding_disposed, ExecReviewEnd};
@@ -590,9 +590,10 @@ impl Run<'_> {
         }
         // Whatever happens now, this block gets no second planner.
         self.stuck_now.remove(name);
+        let how_far = how_far_each_is(self.writes.repo(), &self.plan, &self.records, name)?;
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
         let agent = self.agents.get(PLANNER).ok_or("the run read no agent file for the planner")?;
-        match planner::begin(&mut self.writes, self.config, &self.kinds, &self.plan, record, self.s, agent) {
+        match planner::begin(&mut self.writes, self.config, &self.kinds, &self.plan, &how_far, record, self.s, agent) {
             Ok(Some(planning)) => {
                 self.start_session(&format!("{name}{OF_PLANNER}"), planning.start());
                 self.planning.insert(name.into(), planning);
@@ -684,14 +685,22 @@ impl Run<'_> {
         let ids: Vec<String> = repair.tasks.iter().map(|t| t.id.clone()).collect();
         let kept = (record.held.clone(), record.held_since);
         record.forget_work();
-        (record.held, record.held_since) = kept;
-        record.failure_log = Some(format!(
-            "This task was stuck, so pdd put these tasks before it: {}. They are finished, and their work is in your folder. Do what is \
-             left of your task, and check the whole of it. When nothing is left, change nothing, and say so in your notes.\n\nWhy it was \
-             stuck:\n{}",
-            ids.join(", "),
-            repair.cause
-        ));
+        // A task that waits has no work, so it frees its files: the other one may need them (duty G14).
+        let what_now = if ids.is_empty() {
+            let waits = [repair.waits.clone(), repair.units.clone()].concat().join(", ");
+            format!(
+                "so pdd let it wait for other work: {waits}. That work is finished, and it is in your folder. Start your task from the \
+                 beginning."
+            )
+        } else {
+            (record.held, record.held_since) = kept;
+            format!(
+                "so pdd put these tasks before it: {}. They are finished, and their work is in your folder. Do what is left of your task, \
+                 and check the whole of it. When nothing is left, change nothing, and say so in your notes.",
+                ids.join(", ")
+            )
+        };
+        record.failure_log = Some(format!("This task was stuck, {what_now}\n\nWhy it was stuck:\n{}", repair.cause));
         record.repairs.push(repair);
         record.repaired += 1;
         let done = self.step(name, phase, Event::AnswerOrRepairApplied, Facts { repair_valid: true, ..NO_FACTS })?;
@@ -708,11 +717,11 @@ impl Run<'_> {
         let repo = self.writes.repo().to_path_buf();
         for op in self.plan.operations.clone() {
             let record = &self.records[&op.id];
-            let Some(first) = record.repairs.first().filter(|_| !is_merged(&repo, record, &self.plan.commit)) else { continue };
+            let Some(first) = base_of_new_tasks(record).filter(|_| !is_merged(&repo, record, &self.plan.commit)).cloned() else { continue };
             let own: Vec<String> = new_tasks(record).map(|t| t.id.clone()).collect();
             let mut without = op.clone();
             without.after.retain(|a| !own.contains(a));
-            if all_finished(&repo, &self.plan, &self.records, &without, &first.base) {
+            if all_finished(&repo, &self.plan, &self.records, &without, &first) {
                 continue;
             }
             for id in all_new_below(&self.records, &op.id) {
@@ -726,7 +735,7 @@ impl Run<'_> {
                 o.after = without.after;
             }
             let record = self.records.get_mut(&op.id).ok_or("the operation has no record")?;
-            record.repairs.clear();
+            forget_new_tasks(record);
             start_again(&mut self.writes, record)?;
         }
         Ok(())
@@ -973,7 +982,7 @@ fn run(repo: &Path, config: &Config, only: Only, s: &Settings) -> Result<PlanEnd
     let may_work = |o: &&&Operation| {
         !is(o, &["Done", "Cancelled", "Blocked"]) && {
             // A repaired task can drop its repairs at the start of this run, so it counts also when it waits for them.
-            !records[&o.id].repairs.is_empty()
+            base_of_new_tasks(&records[&o.id]).is_some()
                 || start_of(repo, &records, &o.id, &plan.commit)
                     .unwrap_or_else(|| Some(plan.commit.clone()))
                     .is_some_and(|start| all_finished(repo, &plan, &records, o, &start))

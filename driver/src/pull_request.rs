@@ -11,7 +11,7 @@ use crate::gates::{checkout, clone_at, BASE};
 use crate::git::{entry_type, git_bytes, git_line};
 use crate::operation::{load_record, OpRecord};
 use crate::plan_picture::in_pull_request;
-use crate::repair::{all_new_below, files_nobody_named, parent_of};
+use crate::repair::{all_new_below, base_of_new_tasks, files_nobody_named, parent_of};
 use crate::run::load_records;
 use crate::protected_files::changed_between;
 use crate::unit_branch::{header_words, statements_branch, statements_of, unit_branch};
@@ -66,7 +66,7 @@ fn of_task(repo: &Path, config: &Config, head: &str, record: &OpRecord) -> Resul
         return Err(format!("pdd added the task '{name}' for '{}', and its work comes with that one: name '{}'", parent.operation, parent.operation));
     }
     // With what pdd added before it, the work starts where the first of those started.
-    let first = record.repairs.first().map(|r| &r.base).or(record.base.as_ref());
+    let first = base_of_new_tasks(record).or(record.base.as_ref());
     let (Some(base), Some(commit)) = (first, &record.last_commit) else {
         return Err(format!("the task '{name}' has no commit"));
     };
@@ -203,6 +203,12 @@ fn repaired(repo: &Path, records: &Records, record: &OpRecord, parts: &[&OpRecor
     }
     for r in &of {
         for repair in &r.repairs {
+            if repair.tasks.is_empty() {
+                let of: Vec<String> = repair.waits.iter().chain(&repair.units).map(|w| format!("`{w}`")).collect();
+                let why = plain(&repair.why);
+                lines.push(format!("**pdd let `{}` wait for {}**, because it was stuck. The planner says: {why}", r.operation, of.join(", ")));
+                continue;
+            }
             let ids: Vec<String> = repair.tasks.iter().map(|t| format!("`{}`", t.id)).collect();
             let did = if repair.repair == "split" { "pdd split the task" } else { "pdd added a task before" };
             lines.push(format!("**{did} `{}`**, because it was stuck. New: {}. The planner says: {}", r.operation, ids.join(", "), plain(&repair.why)));
