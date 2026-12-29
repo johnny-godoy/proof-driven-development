@@ -164,6 +164,7 @@ fn words(end: &RunEnd) -> String {
     match end {
         RunEnd::Done { .. } => "done".into(),
         RunEnd::Merged { .. } => "merged".into(),
+        RunEnd::Part { of, .. } => format!("part of {of}"),
         RunEnd::Blocked { .. } => "blocked".into(),
         RunEnd::Waiting(w) => {
             let each: Vec<String> = w.iter().map(|w| format!("{}: {}", w.operation, w.why)).collect();
@@ -1242,4 +1243,213 @@ fn the_plan_of_this_repository_can_be_drawn() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let config = pdd_driver::config::load(repo).unwrap();
     pdd_driver::plan_picture::picture(repo, &config).unwrap().near(&strings(&["release"])).unwrap();
+}
+
+/// A fixture whose project has a planner. `a` gets stuck until the file of another task is there.
+fn with_planner(test: &str, sessions: u32, operations: &[Op]) -> Fixture {
+    let f = fixture(test, sessions, operations);
+    fs::write(f.repo.join(".claude/agents/planner.md"), "You are the planner.\n").unwrap();
+    git(&f.repo, &["add", "-A"]);
+    git(&f.repo, &["commit", "-qm", "a planner"]);
+    f
+}
+
+impl Fixture {
+    fn planners(&self) -> usize {
+        self.sessions().iter().filter(|l| l.starts_with('+') && l.ends_with(" planner")).count()
+    }
+
+    fn pull_request(&self, op: &str) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(["pull-request", op]).current_dir(&self.repo).output().unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        json["text"].as_str().map_or_else(|| json.to_string(), |path| fs::read_to_string(path).unwrap())
+    }
+
+    /// The subjects of the commits that `op` adds to the main branch, the oldest first.
+    fn commits(&self, op: &str) -> Vec<String> {
+        let commit = load_record(&self.repo, op).unwrap().unwrap().last_commit.unwrap();
+        let out = Command::new("git").args(["log", "--reverse", "--format=%s", &format!("HEAD..{commit}")]).current_dir(&self.repo).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().lines().map(String::from).collect()
+    }
+
+    /// The question about the open block of `op`.
+    fn why(&self, op: &str) -> String {
+        load_record(&self.repo, op).unwrap().unwrap().pending.map(|p| p.why).unwrap_or_default()
+    }
+}
+
+#[test]
+fn a_stuck_task_gets_another_task_before_it_and_comes_back_as_one_change() {
+    let f = with_planner("repair", 1, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"])]);
+    let ends = f.run("a=needs-first plan=add");
+    assert!(ends.iter().any(|e| e == "a done") && ends.iter().any(|e| e == "first part of a"), "{ends:?}");
+    assert_eq!(f.workers(), ["a", "first", "a"]);
+    assert_eq!(f.file_of("a", "first.txt") + &f.file_of("a", "a.txt"), "yes\nyes\n");
+    let file = f.file_of("a", "plan/operations/first.toml");
+    assert!(file.contains("repairs = \"a\"") && file.contains("position = \"implementer\""), "{file}");
+    let commits = f.commits("a");
+    assert!(commits.len() == 3 && commits[0].contains("first") && commits[1].contains("a"), "a commit for each task, and the plan: {commits:?}");
+    let text = f.pull_request("a");
+    let nobody = text.find("let a new task change what no task of yours names:** `first.txt`").unwrap_or_else(|| panic!("{text}"));
+    assert!(nobody < text.find("**pdd added a task before `a`**, because it was stuck. New: `first`. The planner says: It needs other").unwrap());
+    assert!(f.pull_request("first").contains("its work comes with that one"), "{}", f.pull_request("first"));
+    assert!(f.log_types().contains(&"repair".to_string()));
+    // The new task counts in the next run too, and after the merge it is in the repository.
+    assert!(f.run("a=needs-first").contains(&"first part of a".to_string()));
+    f.merge("a");
+    assert_eq!(f.run("a=needs-first"), ["a merged", "b done", "first merged"].map(String::from).to_vec());
+    assert_eq!((f.planners(), boxes(&f, "end")[0].as_str()), (1, "a done"));
+}
+
+#[test]
+fn the_parts_of_a_split_build_on_each_other_in_their_order() {
+    let f = with_planner("split", 3, &[("a", &[], &[], &["a.txt"])]);
+    f.run("a=needs-two two=needs-one plan=split");
+    assert_eq!(f.workers(), ["a", "one", "two", "a"]);
+    assert_eq!(f.state("a").as_deref(), Some("Done"));
+    assert!(f.pull_request("a").contains("**pdd split the task `a`**"));
+}
+
+#[test]
+fn the_planner_sees_the_reason_and_the_limits_and_no_code() {
+    let f = with_planner("planner-sees", 1, &[("a", &[], &[], &["a.txt"])]);
+    f.run("a=needs-first plan=add");
+    let saw = fs::read_to_string(f.notes.join("planner-saw")).unwrap();
+    for part in ["# Why a is stuck", "At most 4 new tasks", "Kinds of a task: code", ".pdd/", "./plan/operations/a.toml", "start.txt"] {
+        assert!(saw.contains(part), "{part}: {saw}");
+    }
+    assert!(!saw.contains("./start.txt"), "it gets the name of the file, and not the file");
+}
+
+#[test]
+fn what_the_check_refuses_goes_to_the_owner_with_the_reason() {
+    for (mode, why) in [
+        ("many", "it adds 5 tasks, and the limit is 4"),
+        ("two-as-one", "'add-task' adds one task"),
+        ("protected", ".pdd/ is protected: only you can decide that"),
+        ("above-protected", ".pdd/ is protected"),
+        ("taken", "the name 'b' is taken"),
+        ("kind", "the kind 'nothing', which has no gate"),
+        ("form", "repair.toml: schema:"),
+        ("none", "left no repair.toml"),
+        ("link", "left no repair.toml"),
+        ("question", "it says: With tax?"),
+    ] {
+        let f = with_planner(&format!("refused-{mode}"), 2, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"])]);
+        let ends = f.run(&format!("a=block plan={mode}"));
+        assert_eq!(ends[0], "a blocked", "{mode}");
+        assert!(f.why("a").contains(why), "{mode}: {}", f.why("a"));
+        assert!(f.questions("page").2.contains("pdd tried to repair the plan"), "{mode}");
+        // The next run asks no planner again.
+        f.run("a=block plan=add");
+        assert_eq!((f.planners(), f.workers().len()), (1, 1), "{mode}");
+        assert_eq!(f.state("first"), None);
+    }
+}
+
+#[test]
+fn pdd_repairs_once_and_then_asks_and_an_answer_allows_one_more() {
+    let f = with_planner("repair-twice", 1, &[("a", &[], &[], &["a.txt"])]);
+    let ends = f.run("a=needs-nothing plan=add");
+    assert!(ends.contains(&"a blocked".to_string()), "{ends:?}");
+    assert_eq!((f.workers().join(" "), f.planners()), ("a first a".into(), 1));
+    f.answer("a");
+    let ends = f.run("a=needs-for-a plan=nested");
+    assert!(ends.contains(&"a done".to_string()), "{ends:?}");
+    assert_eq!((f.workers().join(" "), f.planners()), ("a first a a for-a a".into(), 2));
+    assert_eq!(f.file_of("a", "first.txt") + &f.file_of("a", "for-a.txt"), "yes\nyes\n");
+    assert_eq!(f.pull_request("a").matches("pdd added a task before").count(), 2);
+}
+
+#[test]
+fn a_task_that_pdd_added_may_get_one_repair_of_its_own() {
+    let f = with_planner("repair-nested", 1, &[("a", &[], &[], &["a.txt"])]);
+    let ends = f.run("a=needs-for-a for-a=needs-for-for-a plan=nested");
+    assert!(ends.contains(&"a done".to_string()), "{ends:?}");
+    assert_eq!(f.workers().join(" "), "a for-a for-for-a for-a a");
+    let text = f.pull_request("a");
+    assert!(text.contains("before `for-a`") && text.contains("before `a`"), "{text}");
+    assert!(!f.file_of("a", "plan/operations/for-for-a.toml").is_empty());
+    f.merge("a");
+    assert_eq!(f.run(""), ["a merged", "for-a merged", "for-for-a merged"]);
+}
+
+#[test]
+fn without_a_planner_a_stuck_task_goes_to_the_owner() {
+    let f = with_planner("planner-off", 1, &[("a", &[], &[], &["a.txt"])]);
+    replace(&f, "pdd.toml", "[pool]", "[plan]\nplanner = false\n[pool]");
+    assert_eq!(f.run("a=needs-first plan=add"), ["a blocked"]);
+    let g = with_planner("no-repairs", 1, &[("a", &[], &[], &["a.txt"])]);
+    fs::write(g.repo.join(".pdd/repairs.toml"), "repair = []\n").unwrap();
+    git(&g.repo, &["add", "-A"]);
+    git(&g.repo, &["commit", "-qm", "no repairs"]);
+    assert_eq!(g.run("a=needs-first plan=add"), ["a blocked"]);
+    let h = with_planner("a-finding", 1, &[("a", &[], &[], &["a.txt"])]);
+    assert_eq!(h.run("review=finds-any plan=add"), ["a blocked"]);
+    assert_eq!((f.planners(), g.planners(), h.planners()), (0, 0, 0), "off, no repair allowed, and a finding of a reviewer");
+}
+
+#[test]
+fn a_repair_that_the_file_does_not_allow_is_refused() {
+    let f = with_planner("only-split", 1, &[("a", &[], &[], &["a.txt"])]);
+    fs::write(f.repo.join(".pdd/repairs.toml"), "[[repair]]\nname = \"split\"\ndoes = \"Smaller tasks.\"\n").unwrap();
+    git(&f.repo, &["add", "-A"]);
+    git(&f.repo, &["commit", "-qm", "only split"]);
+    assert_eq!(f.run("a=needs-first plan=add"), ["a blocked"]);
+    assert!(f.why("a").contains("does not allow the repair 'add-task'"), "{}", f.why("a"));
+}
+
+#[test]
+fn an_answer_that_comes_before_the_planner_ends_counts() {
+    let f = with_planner("answer-first", 2, &[("a", &[], &[], &["a.txt"])]);
+    let end = f.run_and_meanwhile("a=ask-once plan=slow", "a", || {
+        f.answer("a");
+    });
+    assert_eq!(end.operations.iter().map(|(n, e)| format!("{n} {}", words(e))).collect::<Vec<_>>(), ["a done"]);
+    assert_eq!((f.workers().join(" "), f.state("first")), ("a a".into(), None));
+}
+
+#[test]
+fn a_cancelled_task_takes_the_tasks_that_pdd_added_for_it_with_it() {
+    let f = with_planner("repair-cancel", 1, &[("a", &[], &[], &["a.txt"])]);
+    f.run("a=needs-nothing plan=add");
+    let said = pdd_driver::cancel_and_reopen::cancel(&f.repo, &strings(&["first"])).unwrap_err();
+    assert!(said.contains("cancel or reopen that one"), "{said}");
+    let reach = pdd_driver::cancel_and_reopen::cancel(&f.repo, &strings(&["a"])).unwrap();
+    assert!(format!("{reach:?}").starts_with("MustName") && format!("{reach:?}").contains("first"), "{reach:?}");
+    pdd_driver::cancel_and_reopen::cancel(&f.repo, &strings(&["a", "first"])).unwrap();
+    assert_eq!((f.state("a").as_deref(), f.state("first").as_deref()), (Some("Cancelled"), Some("Cancelled")));
+    assert_eq!(f.run(""), ["a Cancelled"]);
+}
+
+#[test]
+fn new_work_before_a_repaired_task_drops_the_tasks_that_stand_on_the_old_work() {
+    let f = with_planner("repair-outdated", 1, &[("a", &[], &[], &["a.txt"]), ("p", &[], &[], &["p.txt"])]);
+    f.run("a=needs-nothing plan=add");
+    f.edit(&[("a", &["p"], &[], &["a.txt"])]);
+    f.merge("p");
+    f.answer("a");
+    let ends = f.run("a=needs-p plan=nested");
+    assert!(ends.contains(&"a done".to_string()), "{ends:?}");
+    assert_eq!(f.state("first").as_deref(), Some("Cancelled"));
+    assert_eq!(f.file_of("a", "first.txt"), "");
+}
+
+#[test]
+fn two_stuck_tasks_never_share_the_limit_of_sessions_with_more_planners() {
+    let f = with_planner("planner-limit", 1, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    let ends = f.run("a=needs-for-a b=needs-for-b plan=nested");
+    assert!(ends.contains(&"a done".to_string()) && ends.contains(&"b done".to_string()), "{ends:?}");
+    assert_eq!((f.most_at_once(), f.planners()), (1, 2));
+}
+
+#[test]
+fn the_next_run_goes_on_with_a_repair_after_an_answer() {
+    let f = with_planner("repair-next-run", 1, &[("a", &[], &[], &["a.txt"])]);
+    f.run("a=needs-nothing first=block plan=add");
+    // The repair of `first` is refused, because its name is taken. `a` waits for it.
+    assert_eq!((f.state("a"), f.state("first")), (Some("Ready".into()), Some("Blocked".into())));
+    f.answer("first");
+    let ends = f.run("a=needs-first plan=none");
+    assert!(ends.contains(&"a done".to_string()), "{ends:?}");
 }

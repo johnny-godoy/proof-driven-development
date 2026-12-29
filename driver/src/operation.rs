@@ -13,7 +13,8 @@
 //! driver stops it.
 //!
 //! What the driver does not do yet, and why:
-//! - No orchestrator: a block writes the event to `plan/pending.jsonl` for the owner.
+//! - A planner looks only at a stuck task, and once (`planner.rs`). Every other block writes the event to `plan/pending.jsonl` for the
+//!   owner.
 //! - No push and no CI: "Push the branch, start CI and the reviewer" runs the gates of the kind on the committed
 //!   worktree, and then a reviewer session (`review.rs`). Done means that the gates passed and the reviewer has no
 //!   finding, or that no reviewer started (decision 0009), and then the driver says so. The driver never merges: the
@@ -33,6 +34,7 @@ use crate::gates::{clone_at, input_sha256, result_name, run_kind, KindRun, Place
 use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
 use crate::postponed::{commit_driver_files, driver_files, new_id, wrong_after, Postponed};
+use crate::repair::Repair;
 use crate::receipts::{log_contents, verify_log, Receipt};
 use crate::unit_branch::{session_folder, same_files_with_message, take_changes, NotTaken};
 use crate::unit_state::{UnitStep, CHECK};
@@ -109,6 +111,13 @@ pub struct OpRecord {
     /// Each finding that the owner postponed. Its task file goes on the branch of this operation.
     #[serde(default)]
     pub postponed: Vec<Postponed>,
+    /// Each repair of the plan for this operation, the oldest first (proposal 0023). Its new tasks count from now on, and their
+    /// files go on the branch of this operation.
+    #[serde(default)]
+    pub repairs: Vec<Repair>,
+    /// How many repairs since the last answer of the owner. The core refuses a second one.
+    #[serde(default)]
+    pub repaired: u32,
     /// The files that the operation holds, from the step that starts its first session. No other operation that needs one
     /// of them starts until this one is merged or cancelled.
     #[serde(default)]
@@ -173,6 +182,8 @@ impl OpRecord {
             answer: None,
             decided: vec![],
             postponed: vec![],
+            repairs: vec![],
+            repaired: 0,
             held: None,
             held_since: None,
             reopened: false,
@@ -201,7 +212,7 @@ impl OpRecord {
 
     /// What went wrong so far, for the brief of the next session: the last log, then the earlier attempts whose gates
     /// failed. When the last two attempts failed at the same gate, it asks for what both assumed (proposal 0013, row 5).
-    fn failures_so_far(&self) -> Option<String> {
+    pub(crate) fn failures_so_far(&self) -> Option<String> {
         let last = self.failure_log.clone()?;
         let mut earlier = self.gate_failures.as_slice();
         if earlier.last().is_some_and(|f| f.log == last) {
@@ -266,6 +277,8 @@ pub enum RunEnd {
     NoChange { no_reviewer: Option<String> },
     /// The operation is Done, and its commit is in the base branch. Nothing is left to do.
     Merged { commit: Option<String> },
+    /// The operation is Done, and pdd added it for another one. Its commit comes with the pull request of that one.
+    Part { of: String, commit: Option<String> },
     /// The operation cannot start yet, for these reasons.
     Waiting(Vec<Wait>),
     /// The operation was cancelled.
@@ -1190,6 +1203,8 @@ pub(crate) fn apply_answer(
             record.postponed.push(Postponed { id, finding, reason, due: due.clone(), after: after.clone() });
         }
         record.findings.clear();
+        // Also this answer of the owner lets pdd repair the plan once more (duty G9).
+        record.repaired = 0;
     }
     let facts = Facts { repair_valid: valid, ..NO_FACTS };
     match deliver(writes, record, answer.block, Event::AnswerOrRepairApplied, facts)? {

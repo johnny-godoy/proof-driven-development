@@ -3,6 +3,7 @@
 # Usage: stub-claude.sh NOTES "a=MODE b=MODE" PROMPT. NOTES is a directory outside the repository. Each session writes
 # The mode of every reviewer is review=MODE: pass, slow, hang, or finds-N, which has a finding until the owner decided N
 # findings of a task that is no postponed problem, or finds-any, which always has one.
+# The mode of every planner is plan=MODE, see below.
 # "+operation position" to NOTES/sessions when it starts and "-operation position" when it ends.
 notes=$1
 modes=$2
@@ -14,6 +15,7 @@ result=$(field result_file)
 mode=pass
 who=$op
 [ "$position" = reviewer ] && who=review
+[ "$position" = planner ] && who=plan
 for m in $modes; do case $m in "$who="*) mode=${m#*=} ;; esac; done
 findings=
 write() {
@@ -30,9 +32,37 @@ if [ "$position" = reviewer ]; then
             decided=$(grep -o 'Decision: ' "$brief" | wc -l)
             case $op in *-later-*) ;; *) [ "$decided" -ge "${mode#finds-}" ] || findings="\"$op.txt:1: problem $((decided + 1)).\"" ;; esac ;;
     esac
+elif [ "$position" = planner ]; then
+    # What the planner could read, for the tests.
+    { cat block.md limits.md; find . -type f; cat files.txt; } > "$notes/planner-saw"
+    new() { printf '[[task]]\nid = "%s"\nkind = "%s"\ntask = "Write %s."\ninputs = []\noutputs = ["%s"]\n' "$1" "${3:-code}" "$1" "${2:-$1.txt}"; }
+    say() { printf 'repair = "%s"\nwhy = "It needs other work first."\n' "$1"; }
+    case $mode in
+        add) { say add-task; new first; } > repair.toml ;;
+        nested) { say add-task; new "for-$op"; } > repair.toml ;;
+        # `one` comes first, although it stands second.
+        split) { say split; new two; echo 'after = ["one"]'; new one; } > repair.toml ;;
+        many) { say split; new p1; new p2; new p3; new p4; new p5; } > repair.toml ;;
+        two-as-one) { say add-task; new p1; new p2; } > repair.toml ;;
+        protected) { say add-task; new gates .pdd/gates/no-no.toml; } > repair.toml ;;
+        above-protected) { say add-task; new gates .pdd/; } > repair.toml ;;
+        taken) { say add-task; new b; } > repair.toml ;;
+        kind) { say add-task; new first first.txt nothing; } > repair.toml ;;
+        form) echo 'repair = "remove-task"' > repair.toml ;;
+        none) ;;
+        link) echo x > "$notes/x"; ln -s "$notes/x" repair.toml ;;
+        question) findings=; mkdir -p "$(dirname "$result")"
+            printf '{"status":"need-info","outputs":[],"events":[],"notes":[],"concerns":[],"deviations":[],"findings":[],"open_questions":["With tax?"]}\n' > "$result"
+            echo "-$op $position" >> "$notes/sessions"; exit 0 ;;
+        slow) sleep 2; { say add-task; new first; } > repair.toml ;;
+        hang) echo $$ >> "$notes/pids"; sleep 60 ;;
+    esac
 else
     case $mode in
         pass) echo yes >> "$op.txt" ;;
+        # Stuck until the file of another task is there.
+        needs-*) if [ -e "${mode#needs-}.txt" ]; then cat "${mode#needs-}.txt" >> "$op.txt"
+            else write need-info; echo "-$op $position" >> "$notes/sessions"; exit 0; fi ;;
         # Go on only when the session of the other operation is there too.
         meet)
             : > "$notes/$op.here"

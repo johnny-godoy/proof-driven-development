@@ -8,6 +8,7 @@ use crate::config::{check_toml, Config};
 use crate::operation::OpRecord;
 use crate::postponed::share;
 use crate::questions::{is_outside, waiting};
+use crate::repair::parent_of;
 use crate::run::load_records;
 use crate::unit_branch::directories;
 use crate::unit_state::{file_text, parse_unit, unit_ids, unit_states, unit_text};
@@ -57,7 +58,7 @@ pub struct Node {
     pub id: String,
     pub title: String,
     pub about: String,
-    /// "step", "task", "unit" or "postponed problem".
+    /// "step", "task", "unit", "postponed problem" or "task that pdd added".
     pub kind: &'static str,
     pub state: State,
     pub after: Vec<String>,
@@ -124,12 +125,16 @@ pub fn picture(repo: &Path, config: &Config) -> Result<Picture, String> {
     for op in &plan.operations {
         let state = match records.get(&op.id) {
             Some(r) if is_merged(repo, r, base) || r.state == "Cancelled" => State::Done,
-            Some(r) if r.state == "Done" && r.last_commit == r.base => State::Done,
+            Some(r) if r.state == "Done" && (r.last_commit == r.base || parent_of(&records, &op.id).is_some()) => State::Done,
             Some(r) if r.state == "Done" || r.state == "Blocked" => State::You,
             Some(r) if r.base.is_some() => State::Now,
             _ => State::Next,
         };
-        let kind = if op.due.is_some() { "postponed problem" } else { "task" };
+        let kind = match (&op.due, &op.repairs) {
+            (Some(_), _) => "postponed problem",
+            (None, Some(_)) => "task that pdd added",
+            _ => "task",
+        };
         let about = op.due.as_ref().map_or(op.task.clone(), |due| format!("Until {due}. {}", op.task));
         nodes.push(node(&op.id, words_of(&op.id), &about, kind, state, &op.after, &op.outputs));
     }

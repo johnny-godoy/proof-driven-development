@@ -102,7 +102,7 @@ partly = "The driver pushes nothing and starts no CI."
 [[check]]
 by = ["statements/machine/running_blocks_on_need_info_or_timeout.rs"]
 rules = ["R-0427"]
-partly = "There is no orchestrator session, so the owner gets each question."
+partly = "The planner gets the first block only of a task. The block of a unit goes to the owner."
 
 [[check]]
 by = [
@@ -187,9 +187,19 @@ by = ["driver/tests/operation.rs::a_failed_gate_with_a_retry_left_starts_a_new_s
 rules = ["R-0242", "R-0318", "R-0436"]
 
 [[check]]
-by = ["statements/machine/failed_gate_retries_or_blocks.rs"]
-rules = ["R-0437", "R-0438"]
-partly = "There is no orchestrator session: the owner decides at once."
+by = [
+    "statements/machine/failed_gate_retries_or_blocks.rs",
+    "driver/tests/plan.rs::pdd_repairs_once_and_then_asks_and_an_answer_allows_one_more",
+]
+rules = ["R-0437"]
+partly = "A planner decides for a task. The owner decides at once for the step of a unit."
+
+[[check]]
+by = [
+    "statements/plan_repair/accepted_repair_is_the_first_since_the_last_answer_and_inside_the_limit.rs",
+    "driver/tests/plan.rs::pdd_repairs_once_and_then_asks_and_an_answer_allows_one_more",
+]
+rules = ["R-0438"]
 
 [[check]]
 by = ["statements/machine/failed_gate_retries_or_blocks.rs"]
@@ -213,7 +223,7 @@ rules = ["R-0420"]
 [[check]]
 by = ["driver/tests/worker.rs::a_listed_deviation_goes_to_the_orchestrator_not_to_the_gates"]
 rules = ["R-0391"]
-partly = "It goes to the owner, because there is no orchestrator session."
+partly = "It starts the planner only for a task, and not for the step of a unit."
 
 [[check]]
 by = ["driver/src/worker.rs::every_brief_control_behaves_as_expected"]
@@ -241,7 +251,7 @@ rules = ["R-0497"]
 [[check]]
 by = ["driver/tests/operation.rs::a_passing_attempt_with_a_clean_review_is_done_after_four_phases"]
 rules = ["R-0405", "R-0421", "R-0491", "R-0884"]
-partly = "Without an orchestrator, a solver, a push or a merge by the driver."
+partly = "Without a solver, a push or a merge by the driver."
 
 [[check]]
 by = ["driver/tests/operation.rs::a_change_outside_the_outputs_makes_the_result_invalid"]
@@ -459,7 +469,7 @@ rules = ["R-0435"]
 [[check]]
 by = ["driver/tests/start_controls.rs::every_start_control_behaves_as_expected"]
 rules = ["R-0452", "R-0455", "R-0461", "R-0468", "R-0480", "R-0908", "R-0909"]
-partly = "Gates, limits and time zones are data files. The state machine, the repairs, the verifiers and the working hours are not."
+partly = "Gates, limits and time zones are data files. The state machine, the verifiers and the working hours are not."
 
 # Receipts
 
@@ -565,7 +575,60 @@ partly = "A change that can be seen needs a recording. Nothing checks its captio
 [[check]]
 by = ["statements/ready/accepted_plan_lists_each_predecessor_earlier.rs"]
 rules = ["R-0386"]
-partly = "The order is checked. There are no estimates and no automatic changes of the plan."
+partly = "The order is checked. There are no estimates."
+
+[[check]]
+by = [
+    "statements/plan_repair/accepted_repair_removes_nothing_and_makes_no_circle.rs",
+    "statements/plan_repair/old_tasks_are_kept_only_with_their_files_and_all_their_waits.rs",
+]
+rules = ["R-0392", "R-0399"]
+
+[[check]]
+by = [
+    "statements/plan_repair/accepted_repair_adds_only_needed_tasks_with_gates_and_away_from_protected_files.rs",
+    "driver/tests/plan.rs::what_the_check_refuses_goes_to_the_owner_with_the_reason",
+]
+rules = ["R-0400"]
+
+[[check]]
+by = ["driver/tests/plan.rs::a_stuck_task_gets_another_task_before_it_and_comes_back_as_one_change"]
+rules = ["R-0388"]
+
+[[check]]
+by = ["driver/tests/plan.rs::a_stuck_task_gets_another_task_before_it_and_comes_back_as_one_change"]
+rules = ["R-0398"]
+partly = "A repair adds tasks and waits. It adds no gate."
+
+[[check]]
+by = ["driver/tests/plan.rs::the_parts_of_a_split_build_on_each_other_in_their_order"]
+rules = ["R-0121", "R-0377"]
+partly = "Only a task is split, and not the step of a unit. The whole stays and runs last."
+
+[[check]]
+by = ["driver/tests/plan.rs::the_planner_sees_the_reason_and_the_limits_and_no_code"]
+rules = ["R-0389", "R-0414"]
+partly = "The planner gets no code, and nothing yet stops a session that looks for it on the computer."
+
+[[check]]
+by = [
+    "driver/tests/plan.rs::a_stuck_task_gets_another_task_before_it_and_comes_back_as_one_change",
+    "driver/tests/plan.rs::without_a_planner_a_stuck_task_goes_to_the_owner",
+]
+rules = ["R-0413"]
+partly = "The driver starts it only for the first block of a task."
+
+[[check]]
+by = [
+    "driver/tests/plan.rs::a_repair_that_the_file_does_not_allow_is_refused",
+    ".pdd/controls/repairs/reject-unknown-repair",
+]
+rules = ["R-0458"]
+
+[[check]]
+by = ["statements/plan_repair/accepted_repair_removes_nothing_and_makes_no_circle.rs"]
+rules = ["R-0481"]
+partly = "One proved function checks the repairs. Nothing checks that a new line in the file has a function."
 
 # Guarantee levels (scripts/claims.py)
 

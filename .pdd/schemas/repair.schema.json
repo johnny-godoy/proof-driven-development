@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "repair.schema.json",
+  "title": "The repair that a planner proposes for a stuck task, repair.toml",
+  "description": "The planner can add tasks before the stuck one, and nothing else (proposal 0023, section 2). The driver checks it with the proved check before it counts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repair", "why", "task"],
+  "properties": {
+    "repair": { "description": "split: the task is too big, and these are parts of it. add-task: other work is missing before it.", "enum": ["split", "add-task"] },
+    "why": { "description": "Why the task is stuck, and why this helps. The owner reads it in the pull request.", "type": "string", "pattern": "[^\\s]" },
+    "task": {
+      "description": "The new tasks. The stuck task waits for each one, and pdd runs them one after the other.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "task", "inputs", "outputs"],
+        "properties": {
+          "id": { "description": "A new name, which no task had before.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "kind": { "description": "A kind that has gates.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "task": { "description": "What must be true at the end, with everything that a session without context needs.", "type": "string", "pattern": "[^\\s]" },
+          "inputs": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "outputs": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+          "after": { "description": "Other new tasks of this repair that come first.", "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" } }
+        }
+      }
+    }
+  }
+}

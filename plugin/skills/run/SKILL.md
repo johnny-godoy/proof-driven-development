@@ -41,6 +41,7 @@ The user asked for: $ARGUMENTS (one task id, one unit id, or nothing for the who
 | `done` | The gates passed, and the reviewer has no finding | Read the `commit`, then merge it, here or as a pull request. Show them `git diff <base branch>...<commit>` and `git merge <commit>` |
 | `done` with no `commit` | The task changed nothing, and `next` says so | Nothing to merge. Ask whether that is right |
 | `done` with a `warning` | The gates passed, but NOBODY REVIEWED it | Say this first. They review it themselves with more care |
+| `part` | pdd added this task for the stuck one that `of` names, and it is done | Nothing. Its work comes with that one |
 | `merged` | It is in the base branch | Nothing |
 | `waiting` | `waits` says for what: often for a merge or an answer | Do that, then run again |
 | `blocked` | pdd needs a decision: a question, a finding, a gate that still fails, or a file that changed during the run | `/pdd:answer` |
@@ -81,6 +82,10 @@ of the remote one, tell them first: the pull request would show those commits to
 
 A merge must keep the commit in the history of the branch that is checked out here. After a squash or a rebase, pdd does
 not see the merge, and the next tasks wait for ever. After a merge there, the user pulls before the next run.
+
+When a task gets stuck, a planner session looks at it once and can add tasks before it. Tell the user which tasks pdd added and for which
+one: each is in `operations`, and `pdd plan` marks it as "task that pdd added". The pull request says why. When no repair helped, the
+task is `blocked`, and the question says what the planner found.
 
 For the whole plan, `end` is `plan`, and `operations` has one entry for each task. `wait_for_each_other` lists tasks
 that wait for each other in a circle, which only a change of the task files solves. When the answer has `start` with the

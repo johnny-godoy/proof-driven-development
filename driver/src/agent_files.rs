@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub(crate) const REVIEWER: &str = "reviewer";
+pub(crate) const PLANNER: &str = "planner";
 /// The plugin and its marketplace, so a plugin of someone else with the same short name does not count.
 const PLUGIN: &str = "pdd@proof-driven-development";
 /// The driver works with the plugin versions 0.1.*. Change it when a new driver needs new agent files.
@@ -89,17 +90,26 @@ impl AgentFiles {
         }
         let (mut by_position, mut outside) = (BTreeMap::new(), Vec::new());
         let mut plugin = None;
-        for position in wanted {
+        // Without a planner, a stuck task goes to the owner. So a project whose agent files have none can still run.
+        let may_plan = project.plan.has_planner() && !wanted.contains(PLANNER);
+        let wanted = wanted.into_iter().map(|p| (p, true)).chain(may_plan.then(|| (PLANNER.to_string(), false)));
+        for (position, is_needed) in wanted {
             let own = format!(".claude/agents/{position}.md");
             let (text, from) = if let Some(text) = in_commit(repo, commit, &own)? {
                 (text, None)
             } else {
+                if !is_needed && plugin.is_none() && project.plugin.directory.is_none() {
+                    continue;
+                }
                 if plugin.is_none() {
                     plugin = Some(Plugin::find(repo, commit, &project, worker)?);
                 }
                 let plugin = plugin.as_ref().ok_or("no plugin")?;
                 let path = format!("agents/{position}.md");
                 let text = plugin.file(repo, commit, &path)?;
+                if text.is_none() && !is_needed {
+                    continue;
+                }
                 if let Place::Installed(dir) = &plugin.place {
                     outside.push(dir.join(&path));
                 }

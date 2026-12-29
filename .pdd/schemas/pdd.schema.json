@@ -125,6 +125,15 @@
         }
       }
     },
+    "plan": {
+      "description": "What pdd may do with the plan by itself (proposal 0023).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "planner": { "description": "Whether a planner session looks at a task that gets stuck, before pdd asks the owner. Default: true.", "type": "boolean" },
+        "max_new_tasks": { "description": "The most tasks that one repair may add. Default: 4.", "type": "integer", "minimum": 1, "maximum": 100 }
+      }
+    },
     "worker": {
       "description": "How the driver starts a worker session (proposal 0009, step 2).",
       "type": "object",

@@ -14,6 +14,7 @@ use crate::operation::{
     check_log, deliver, now, reserve, valid_operation, Lock, OpRecord, Stepped, NO_FACTS,
 };
 use crate::own_writes::OwnWrites;
+use crate::repair::{all_new_below, parent_of};
 use crate::run::{fill_in_held_files, load_records, remove_worktrees_of_cancelled, stop_old_processes};
 use crate::waits::{all_finished, is_merged, read_plan, Plan, Records};
 use pdd_core::machine::spec::{Event, Facts};
@@ -90,6 +91,24 @@ impl Stored {
         }
     }
 
+    /// Add each unmerged operation that pdd added for one of these.
+    fn cancel_what_was_added(&self, cancelled: &mut BTreeSet<String>) {
+        let is_open = |n: &String| self.records.get(n).is_none_or(|r| !is_merged(&self.repo, r, &self.plan.commit));
+        for name in cancelled.clone() {
+            cancelled.extend(all_new_below(&self.records, &name).into_iter().filter(is_open));
+        }
+    }
+
+    /// A part has no life of its own: the operation that it was added for would wait for it for ever.
+    fn refuse_part(&self, name: &str) -> Result<(), String> {
+        match parent_of(&self.records, name) {
+            Some(p) if !is_merged(&self.repo, p, &self.plan.commit) => {
+                Err(format!("pdd added '{name}' for '{}': cancel or reopen that one", p.operation))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn cancel_one(&mut self, name: &str) -> Result<(), String> {
         if !self.records.contains_key(name) {
             // It never ran, so it has no record yet. It never runs now, so its number of retries does not matter.
@@ -117,6 +136,7 @@ impl Stored {
         }
         let text = format!("'{target}' is reopened, so the earlier work was dropped: start again from its new version.");
         record.forget_work();
+        record.repairs.clear();
         // The owner's last answer stays, because it may still hold. This tells the next session that it is about old work.
         record.failure_log = Some(text.clone());
         record.findings.clear();
@@ -187,8 +207,10 @@ pub fn cancel(repo: &Path, names: &[String]) -> Result<Change, String> {
         }
         _ => {}
     }
+    all.refuse_part(target)?;
     let mut cancelled = BTreeSet::from([target.clone()]);
     all.cancel_what_waits(&mut cancelled, &BTreeSet::new());
+    all.cancel_what_was_added(&mut cancelled);
     let reach = Reach { reopened: vec![], cancelled: all.in_order(&cancelled), start_over: vec![] };
     if !names_all(names, &reach, |n| all.state(n) == "Cancelled") {
         return Ok(Change::MustName(reach));
@@ -215,6 +237,7 @@ pub fn reopen(repo: &Path, names: &[String], why: &str) -> Result<Change, String
     if all.state(target) != "Done" {
         return Err(format!("'{target}' is {}, and only an operation that is Done can reopen", all.state(target)));
     }
+    all.refuse_part(target)?;
     let was_cancelled = |n: &String| all.state(n) == "Cancelled";
     if let Some(p) = op.after.iter().find(|p| was_cancelled(p)) {
         return Err(format!("'{target}' waits for '{p}', which is Cancelled: change its operation file first"));
@@ -245,6 +268,12 @@ pub fn reopen(repo: &Path, names: &[String], why: &str) -> Result<Change, String
     let has_all = |base: &String| all_finished(&all.repo, &all.plan, &all.records, &op, base);
     let starts_over = merged || !record.base.as_ref().is_some_and(has_all);
     let may_reserve = has_all(&head);
+    // What pdd added for an operation that starts over stands on the old work.
+    let mut of_old_work: BTreeSet<String> = reopened.iter().filter(|n| *n != target || (starts_over && !merged)).cloned().collect();
+    let itself = of_old_work.clone();
+    all.cancel_what_was_added(&mut of_old_work);
+    cancelled.extend(of_old_work.difference(&itself).cloned());
+    all.cancel_what_was_added(&mut cancelled);
     let mut start_over = all.in_order(&reopened);
     start_over.retain(|n| n != target || starts_over);
     let reach = Reach { reopened: all.in_order(&reopened), cancelled: all.in_order(&cancelled), start_over };
@@ -273,6 +302,7 @@ pub fn reopen(repo: &Path, names: &[String], why: &str) -> Result<Change, String
     record.no_reviewer = None;
     if starts_over {
         record.reopened = true;
+        record.repairs.clear();
         record.forget_work();
     }
     step(&mut all.writes, record, phase, Event::UpstreamStatementReopens, NO_FACTS, "Planned")?;

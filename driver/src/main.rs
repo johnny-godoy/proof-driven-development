@@ -198,6 +198,9 @@ fn end_as_json(end: RunEnd) -> (Value, u8) {
             }
             (json, if no_reviewer.is_some() { 3 } else { 0 })
         }
+        RunEnd::Part { of, commit } => {
+            (json!({ "end": "part", "of": of, "commit": commit, "next": format!("nothing: it comes with {of}") }), 0)
+        }
         RunEnd::Merged { commit } => (json!({ "end": "merged", "commit": commit }), 0),
         RunEnd::Blocked { phase } => (json!({ "end": "blocked", "phase": phase, "pending": "plan/pending.jsonl" }), 1),
         RunEnd::Waiting(waits) => (json!({ "end": "waiting", "waits": waits }), 1),

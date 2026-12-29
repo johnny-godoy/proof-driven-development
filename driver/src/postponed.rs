@@ -14,6 +14,7 @@ use crate::config::{read_operation, Operation};
 use crate::git::entry_type;
 use crate::operation::OpRecord;
 use crate::pull_request::plain;
+use crate::repair::new_tasks;
 use crate::unit_branch::commit_with_files;
 use crate::unit_state::file_text;
 use serde::{Deserialize, Serialize};
@@ -103,8 +104,8 @@ fn without_date(path: &str, text: &str) -> Result<String, String> {
     }
 }
 
-/// The files that only the driver writes on the branch of this operation: a task for each problem that the owner postponed, and
-/// the operation's own file without its date, when the operation is such a task itself.
+/// The files that only the driver writes on the branch of this operation: a task for each problem that the owner postponed,
+/// each task that repaired the plan for this one, and the operation's own file without its date, when the operation is such a task itself.
 pub(crate) fn driver_files(repo: &Path, op: &Operation, record: &OpRecord, base: &str) -> Result<BTreeMap<String, String>, String> {
     let mut files = BTreeMap::new();
     if op.step.is_some() {
@@ -115,6 +116,9 @@ pub(crate) fn driver_files(repo: &Path, op: &Operation, record: &OpRecord, base:
         if entry_type(repo, base, &path_of(&p.id))?.is_none() {
             files.insert(path_of(&p.id), task_file(op, p)?);
         }
+    }
+    for new in new_tasks(record) {
+        files.insert(path_of(&new.id), new.text.clone());
     }
     if op.due.is_some() {
         let own = path_of(&op.id);
@@ -130,7 +134,7 @@ pub(crate) fn commit_driver_files(repo: &Path, op: &str, commit: &str, files: &B
     if files.is_empty() {
         return Ok(commit.into());
     }
-    commit_with_files(repo, commit, files, &format!("pdd: the postponed problems of {op}"))
+    commit_with_files(repo, commit, files, &format!("pdd: the new task files of {op}"))
 }
 
 /// Why the owner cannot postpone a problem until these tasks are finished.

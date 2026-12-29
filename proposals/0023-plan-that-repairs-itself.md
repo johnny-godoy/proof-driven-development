@@ -8,7 +8,7 @@
 | Method | `docs/method/` at `3b2667cac305cf2dc1ac3c3b2d0af5a861fcb7f9`, "Repairing the plan" and "Checking the orchestrator" in `parallel-work.md`, "Where a block goes" in `running-on-claude-code.md`, and "The review loop" in `talking-to-people.md` |
 | Requires | Proposals 0011, 0012 and 0014 (accepted) |
 | Questionnaire | `questionnaires/0016-plan-that-repairs-itself.toml`, answered in `decisions/0015-plan-that-repairs-itself.md` |
-| Touches the trust root | Yes: `.pdd/schemas/`, `.pdd/gates/`, `.pdd/controls/` and a new file `.pdd/repairs.toml`. Not stage 0, not the workflows, not the method |
+| Touches the trust root | Yes: `.pdd/schemas/`, `.pdd/gates/`, `.pdd/controls/` and a new file `.pdd/repairs.toml`. In stage 0, only one name in the list of the files of a new project. Not the workflows, not the method |
 
 ## Abstract
 
@@ -142,3 +142,9 @@ Each one comes with a video, and with its part for the users of pdd: `pdd init` 
 - 2026-12-29: Part 2 is built. Section 5 differs from the text in one point: "nothing is late" is a part of `pdd ci`, as the size of a
   commit is, and no file in `.pdd/gates/`. So each project has it without a new file, and no run of a task fails because another
   problem is late. Its examples of bad work are in `.pdd/controls/nothing-is-late/`.
+- 2026-12-29: Part 3 is built. The switch and the limit are in a table `[plan]` of `pdd.toml`. Until isolation is built, the list of paths
+  that a new task may not change is longer than the method asks for: it also has the directory of each unit, `.claude/`, `CLAUDE.md`
+  and the CI files. The new tasks run one after the other, not at once, because they are on one branch. The findings of a reviewer
+  still wait for you. So does each block of a unit.
+- 2026-12-29: The owner approved one change in `stage0/` in chat ("yes, add the file to the list"): `.pdd/repairs.toml` is on the list
+  of the files of a new project in `stage0/try_template.py`, because `pdd init` writes it.

@@ -16,12 +16,13 @@
 //! - When something outside a session changed, the driver cannot tell who did it. It stops every live session, no result
 //!   of a session or a gate that ran at that time counts, and nothing new starts in this run.
 //! - `pdd answer` leaves an answer in `plan/answers/` during a run. The run takes it, and the blocked operation goes on.
+//! - A task that gets stuck in this run goes to a planner first (proposal 0023). Its new tasks run at once.
 //! - The units of `plan/units/` run too: `run/units.rs` adds the next step of each one as an operation.
 //! - Sessions outlive a crash of the driver. The next run stops them before it starts anything.
 
 mod units;
 
-use crate::agent_files::AgentFiles;
+use crate::agent_files::{AgentFiles, PLANNER};
 use crate::answer::{today, OwnerRules};
 use crate::changes::allowed_outputs;
 use crate::config::{Config, Operation, Problem};
@@ -32,7 +33,9 @@ use crate::operation::{
     write_pending, GateJob, GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped, TakenAnswer, NO_FACTS,
 };
 use crate::own_writes::OwnWrites;
+use crate::planner::{self, Planning};
 use crate::postponed::{turn, Turn};
+use crate::repair::{self, all_new_below, is_above, new_tasks, parent_of, start_of, Checked};
 use crate::review::{begin_review, finish_review, Review};
 use crate::start::{check, KindPlan};
 use crate::unit_branch::Position;
@@ -164,6 +167,10 @@ enum Doing {
     /// The gates passed. The reviewer waits for a place under the limit.
     NeedsReview,
     Review(Review),
+    /// It got stuck in this run. A planner looks at it before the owner is asked.
+    NeedsPlanner,
+    /// The session is in `planning`.
+    Planning,
     Ended(RunEnd),
 }
 
@@ -184,7 +191,16 @@ struct Run<'a> {
     answers: Vec<TakenAnswer>,
     units: BTreeMap<String, UnitRun>,
     decisions: Vec<TakenDecision>,
+    kinds: Vec<KindPlan>,
+    /// The operations that got stuck in this run, with the block. An older block has a question for the owner already.
+    stuck_now: BTreeMap<String, u32>,
+    planning: BTreeMap<String, Planning>,
 }
+
+/// What the question for the owner says after a planner looked at the block.
+pub(crate) const TRIED: &str = "pdd tried to repair the plan by itself first, and this came of it";
+/// The job of a planner has another name than the session of its task, because an answer of the owner can start that one first.
+const OF_PLANNER: &str = " planner";
 
 impl Run<'_> {
     fn go(&mut self) {
@@ -192,8 +208,13 @@ impl Run<'_> {
             self.take_decisions();
             while self.start_something() {}
             if let Some((name, end)) = self.live.next() {
-                let done = self.finish(&name, end);
-                self.keep(&name, done);
+                if let Some(stuck) = name.strip_suffix(OF_PLANNER) {
+                    let done = self.finish_planner(stuck, end);
+                    self.keep_planned(stuck, done);
+                } else {
+                    let done = self.finish(&name, end);
+                    self.keep(&name, done);
+                }
             } else if !self.take_answers() && !self.take_decisions() && self.live.jobs.is_empty() {
                 return;
             }
@@ -219,6 +240,8 @@ impl Run<'_> {
             if let Some(doing) = self.doing.get_mut(&t.operation) {
                 *doing = Doing::Nothing;
             }
+            // The answer is there, so nobody needs the repair.
+            self.live.stop_session(&format!("{}{OF_PLANNER}", t.operation));
         }
         let any = !taken.is_empty();
         self.answers.extend(taken);
@@ -245,7 +268,7 @@ impl Run<'_> {
         if self.closed.is_some() {
             return false;
         }
-        for pick in [Self::next_gates, Self::next_review, Self::next_session] {
+        for pick in [Self::next_gates, Self::next_review, Self::next_planner, Self::next_session] {
             for name in &names {
                 match pick(self, name) {
                     Ok(None) => {}
@@ -298,6 +321,10 @@ impl Run<'_> {
 
     /// The steps that start nothing: Planned to Ready, and the ends.
     fn advance(&mut self, name: &str) -> Result<Option<Doing>, String> {
+        if matches!(self.doing[name], Doing::NeedsPlanner) && self.closed.is_some() {
+            self.stuck_now.remove(name);
+            return Ok(Some(Doing::Nothing));
+        }
         if !matches!(self.doing[name], Doing::Nothing) {
             return Ok(None);
         }
@@ -306,13 +333,15 @@ impl Run<'_> {
         Ok(Some(match record.state.as_str() {
             "Planned" => {
                 let op = self.plan.get(name).ok_or("the operation is not in the plan")?;
-                if self.closed.is_some() || !all_finished(&repo, &self.plan, &self.records, op, &self.plan.commit) {
+                let Some(start) = self.start_of(name).filter(|_| self.closed.is_none()) else { return Ok(None) };
+                if !all_finished(&repo, &self.plan, &self.records, op, &start) {
                     return Ok(None);
                 }
                 let facts = Facts { all_predecessors_done: true, ..NO_FACTS };
                 self.step(name, record.phase, Event::PredecessorFinished, facts)?
             }
             "Ready" | "Running" | "Gating" => return Ok(None),
+            "Blocked" if self.may_plan(name) => Doing::NeedsPlanner,
             "Blocked" => {
                 // A crash may have come between the step and the pending entry: write it if it is missing.
                 write_pending(&mut self.writes, record)?;
@@ -325,6 +354,8 @@ impl Run<'_> {
                     RunEnd::NoChange { no_reviewer }
                 } else if is_merged(&repo, record, &self.plan.commit) {
                     RunEnd::Merged { commit }
+                } else if let Some(parent) = parent_of(&self.records, name) {
+                    RunEnd::Part { of: parent.operation.clone(), commit }
                 } else {
                     RunEnd::Done { commit, no_reviewer }
                 })
@@ -351,7 +382,12 @@ impl Run<'_> {
                 Doing::Ended(RunEnd::Stopped(format!("the machine ignored '{event}' in {}", record.state)))
             }
             // The next turn does what the new state asks.
-            Stepped::Moved(_) => Doing::Nothing,
+            Stepped::Moved(_) => {
+                if record.state == "Blocked" {
+                    self.stuck_now.insert(name.into(), record.phase);
+                }
+                Doing::Nothing
+            }
         })
     }
 
@@ -359,6 +395,7 @@ impl Run<'_> {
     /// because the owner changed the plan (decision 0010). It frees its files at once: the other operation may need them.
     fn drop_outdated_work(&mut self) -> Result<(), String> {
         let repo = self.writes.repo().to_path_buf();
+        self.drop_outdated_repairs()?;
         for op in self.plan.operations.clone() {
             let record = &self.records[&op.id];
             let Some(base) = record.base.clone().filter(|_| !matches!(record.state.as_str(), "Done" | "Cancelled")) else {
@@ -477,11 +514,11 @@ impl Run<'_> {
         if !resumed && !self.is_idle_in(name, "Ready") {
             return Ok(None);
         }
-        let head = self.plan.commit.clone();
         let op = self.plan.get(name).ok_or("the operation is not in the plan")?.clone();
         if let Some(step) = &op.step {
             return self.next_step_session(name, &op, step, resumed);
         }
+        let Some(head) = self.start_of(name) else { return Ok(None) };
         let record = &self.records[name];
         let files = Files::of(&op).and(record.held.as_ref());
         let base = record.base.clone().unwrap_or_else(|| head.clone());
@@ -525,6 +562,150 @@ impl Run<'_> {
         let copy = start.clone();
         self.start_session(name, copy);
         Ok(Some(Doing::Session(start)))
+    }
+
+    /// The commit that a new session of this operation starts from. `None` while a task that must come first is not finished.
+    fn start_of(&self, name: &str) -> Option<String> {
+        start_of(self.writes.repo(), &self.records, name, &self.plan.commit).unwrap_or_else(|| Some(self.plan.commit.clone()))
+    }
+
+    /// Whether a planner may look at the open block. The findings of a reviewer always wait for the owner, and so does each block of a
+    /// unit.
+    fn may_plan(&self, name: &str) -> bool {
+        let record = &self.records[name];
+        let is_review = record.pending.as_ref().is_none_or(|p| p.event == "AllGatesPass");
+        self.closed.is_none()
+            && self.stuck_now.get(name) == Some(&record.phase)
+            && self.agents.get(PLANNER).is_some()
+            && record.unit.is_none()
+            && record.repaired == 0
+            && !is_review
+    }
+
+    fn next_planner(&mut self, name: &str) -> Result<Option<Doing>, String> {
+        // The owner can answer a block while its planner still ends, and then the task can get stuck again.
+        let is_busy = self.planning.contains_key(name);
+        if !matches!(self.doing[name], Doing::NeedsPlanner) || is_busy || self.live.sessions() >= self.limit || !self.nothing_changed()? {
+            return Ok(None);
+        }
+        // Whatever happens now, this block gets no second planner.
+        self.stuck_now.remove(name);
+        let record = self.records.get_mut(name).ok_or("the operation has no record")?;
+        let agent = self.agents.get(PLANNER).ok_or("the run read no agent file for the planner")?;
+        match planner::begin(&mut self.writes, self.config, &self.kinds, &self.plan, record, self.s, agent) {
+            Ok(Some(planning)) => {
+                self.start_session(&format!("{name}{OF_PLANNER}"), planning.start());
+                self.planning.insert(name.into(), planning);
+                Ok(Some(Doing::Planning))
+            }
+            Ok(None) => Ok(Some(Doing::Nothing)),
+            Err(why) => self.not_repaired(name, &why).map(Some),
+        }
+    }
+
+    /// The end of a planner. `None` when the owner answered the block first.
+    fn finish_planner(&mut self, name: &str, end: JobEnd) -> Result<Option<Doing>, String> {
+        self.look_for_changes()?;
+        let planning = self.planning.remove(name).ok_or("no planner ran for this operation")?;
+        let record = self.records.get_mut(name).ok_or("the operation has no record")?;
+        if record.running.as_ref() == Some(&planning.mark) {
+            record.running = None;
+            self.writes.store(record)?;
+        }
+        if record.state != "Blocked" || record.phase != planning.phase {
+            return Ok(None);
+        }
+        let end = match (end, &self.closed) {
+            (_, Some(why)) => Err(why.clone()),
+            (JobEnd::Session(end), None) => planner::proposal(&planning, end),
+            _ => Err("the thread of its session failed".into()),
+        };
+        let repo = self.writes.repo().to_path_buf();
+        let checked = end.and_then(|p| repair::check(&repo, self.config, &self.kinds, &self.plan, &self.records, name, &p)).and_then(|c| {
+            // The check of the start, for the new tasks. It gives them records.
+            check_operations(&repo, &c.plan, &self.kinds, &mut self.records).map(|()| c)
+        });
+        match checked {
+            Ok(checked) => self.apply_repair(name, checked).map(Some),
+            Err(why) => self.not_repaired(name, &why).map(Some),
+        }
+    }
+
+    fn keep_planned(&mut self, name: &str, done: Result<Option<Doing>, String>) {
+        match done {
+            Ok(None) => {}
+            Ok(Some(doing)) => self.keep(name, Ok(doing)),
+            Err(why) => self.keep(name, Err(why)),
+        }
+    }
+
+    /// The block goes to the owner, as the block that it is (duty G12), with what came of the planner.
+    fn not_repaired(&mut self, name: &str, why: &str) -> Result<Doing, String> {
+        let record = self.records.get_mut(name).ok_or("the operation has no record")?;
+        self.writes.log(&json!({ "type": "not-repaired", "operation": name, "phase": record.phase, "why": why, "time": now() }))?;
+        if let Some(pending) = &mut record.pending {
+            pending.why = format!("{}\n\n{TRIED}: {why}", pending.why.trim_end());
+        }
+        self.writes.store(record)?;
+        Ok(Doing::Nothing)
+    }
+
+    /// Use the new plan. The log has the repair before anything uses it (duty G9), and one write of the record has the new tasks, the
+    /// count and the new state.
+    fn apply_repair(&mut self, name: &str, checked: Checked) -> Result<Doing, String> {
+        let Checked { plan, repair } = checked;
+        let record = self.records.get_mut(name).ok_or("the operation has no record")?;
+        let phase = record.phase;
+        self.writes.log(&json!({ "type": "repair", "operation": name, "phase": phase, "repair": repair, "time": now() }))?;
+        let ids: Vec<String> = repair.tasks.iter().map(|t| t.id.clone()).collect();
+        let kept = (record.held.clone(), record.held_since);
+        record.forget_work();
+        (record.held, record.held_since) = kept;
+        record.failure_log = Some(format!(
+            "This task was stuck, so pdd put these tasks before it: {}. They are finished, and their work is in your folder. Do what is \
+             left of your task, and check the whole of it. When nothing is left, change nothing, and say so in your notes.\n\nWhy it was \
+             stuck:\n{}",
+            ids.join(", "),
+            repair.cause
+        ));
+        record.repairs.push(repair);
+        record.repaired += 1;
+        let done = self.step(name, phase, Event::AnswerOrRepairApplied, Facts { repair_valid: true, ..NO_FACTS })?;
+        self.plan = plan;
+        for id in ids {
+            self.doing.insert(id, Doing::Nothing);
+        }
+        Ok(done)
+    }
+
+    /// The new tasks of a repair stand on the commit where the stuck task started. When the owner put something else before the stuck
+    /// task since then, they stand on old work: cancel them, and let the stuck task start again.
+    fn drop_outdated_repairs(&mut self) -> Result<(), String> {
+        let repo = self.writes.repo().to_path_buf();
+        for op in self.plan.operations.clone() {
+            let record = &self.records[&op.id];
+            let Some(first) = record.repairs.first().filter(|_| !is_merged(&repo, record, &self.plan.commit)) else { continue };
+            let own: Vec<String> = new_tasks(record).map(|t| t.id.clone()).collect();
+            let mut without = op.clone();
+            without.after.retain(|a| !own.contains(a));
+            if all_finished(&repo, &self.plan, &self.records, &without, &first.base) {
+                continue;
+            }
+            for id in all_new_below(&self.records, &op.id) {
+                let phase = self.records[&id].phase;
+                self.step(&id, phase, Event::RepairRemovesNode, NO_FACTS)?;
+                self.records.get_mut(&id).ok_or("a new task has no record")?.held = None;
+                self.plan.operations.retain(|o| o.id != id);
+                self.doing.remove(&id);
+            }
+            if let Some(o) = self.plan.operations.iter_mut().find(|o| o.id == op.id) {
+                o.after = without.after;
+            }
+            let record = self.records.get_mut(&op.id).ok_or("the operation has no record")?;
+            record.repairs.clear();
+            start_again(&mut self.writes, record)?;
+        }
+        Ok(())
     }
 
     fn start_session(&mut self, name: &str, start: Start) {
@@ -759,14 +940,20 @@ fn run(repo: &Path, config: &Config, only: Only, s: &Settings) -> Result<PlanEnd
     let units = units::read_units(repo, &plan, only, &kinds)?;
     let is_chosen = |o: &&Operation| match only {
         Only::Everything => true,
-        Only::Operation(name) => name == o.id,
+        Only::Operation(name) => name == o.id || is_above(&records, name, &o.id),
         Only::Unit(_) => false,
     };
     let chosen: Vec<_> = plan.operations.iter().filter(is_chosen).collect();
     // Without a session, a run needs no agent file. It can still say what waits for the owner.
     let is = |o: &Operation, states: &[&str]| states.contains(&records[&o.id].state.as_str());
     let may_work = |o: &&&Operation| {
-        !is(o, &["Done", "Cancelled", "Blocked"]) && all_finished(repo, &plan, &records, o, &plan.commit)
+        !is(o, &["Done", "Cancelled", "Blocked"]) && {
+            // A repaired task can drop its repairs at the start of this run, so it counts also when it waits for them.
+            !records[&o.id].repairs.is_empty()
+                || start_of(repo, &records, &o.id, &plan.commit)
+                    .unwrap_or_else(|| Some(plan.commit.clone()))
+                    .is_some_and(|start| all_finished(repo, &plan, &records, o, &start))
+        }
     };
     // While something runs, an answer can come for a blocked one.
     let works = chosen.iter().any(|o| may_work(&o));
@@ -789,6 +976,9 @@ fn run(repo: &Path, config: &Config, only: Only, s: &Settings) -> Result<PlanEnd
         answers,
         units,
         decisions: vec![],
+        kinds,
+        stuck_now: BTreeMap::new(),
+        planning: BTreeMap::new(),
     };
     run.drop_outdated_work()?;
     run.reserve_for_reopened()?;

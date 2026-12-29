@@ -16,13 +16,14 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 const TEST: &str = "if grep -n bad data/*.txt; then echo 'a bad line'; exit 101; fi; echo 'all good'";
-const FILES: [&str; 9] = [
+const FILES: [&str; 10] = [
     ".gitignore",
     ".pdd/controls/tests/broken-file/content",
     ".pdd/controls/tests/broken-file/expect",
     ".pdd/controls/tests/broken-file/path",
     ".pdd/files.toml",
     ".pdd/gates/tests.toml",
+    ".pdd/repairs.toml",
     ".pdd/rules.md",
     ".pdd/run_tests.sh",
     "pdd.toml",
@@ -215,7 +216,7 @@ fn a_file_that_exists_stays_and_its_new_content_is_printed() {
     let done = prepare(&dir, &wanted()).unwrap();
     let after = content(&dir);
     assert!(before.iter().all(|(file, text)| after[file] == *text));
-    assert!(done.has_gate && done.written.len() == 7, "{done:?}");
+    assert!(done.has_gate && done.written.len() == 8, "{done:?}");
     let not_written: BTreeMap<_, _> = done.not_written.iter().map(|n| (n.file.as_str(), n.content.as_str())).collect();
     assert_eq!(not_written[".gitignore"], "# Files of pdd that nobody commits\n.pdd/work/\n!plan/operations/\n!plan/units/\n!plan/steps.toml\n");
     assert!(not_written["pdd.toml"].contains("code = 2"));
@@ -229,7 +230,7 @@ fn a_file_that_exists_stays_and_its_new_content_is_printed() {
         commit(&dir);
         let done = prepare(&dir, &wanted()).unwrap();
         assert_eq!((done.has_gate, done.not_written.len()), (false, 5), "{file}: {done:?}");
-        assert_eq!(done.written, ["pdd.toml", ".gitignore", ".pdd/rules.md", ".pdd/files.toml"]);
+        assert_eq!(done.written, ["pdd.toml", ".gitignore", ".pdd/repairs.toml", ".pdd/rules.md", ".pdd/files.toml"]);
         assert_eq!(content(&dir)[file], b"name = \"mine\"\n");
         assert_eq!(done.report().0["init"], "not complete");
     }
