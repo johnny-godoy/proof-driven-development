@@ -218,6 +218,12 @@ pub struct Operation {
     pub reason: Option<String>,
     /// Without a date: the stuck operation that the planner made this one for.
     pub repairs: Option<String>,
+    /// Of `after`: the tasks that a planner made this one wait for (proposal 0023). The operation file does not name them.
+    #[serde(skip)]
+    pub added_waits: Vec<String>,
+    /// The units that a planner made this one wait for.
+    #[serde(skip)]
+    pub after_units: Vec<String>,
     /// For a step of a unit, which the driver makes itself. An operation file has none.
     #[serde(skip)]
     pub step: Option<Box<crate::unit_state::UnitStep>>,

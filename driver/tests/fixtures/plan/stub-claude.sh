@@ -35,11 +35,14 @@ if [ "$position" = reviewer ]; then
     esac
 elif [ "$position" = planner ]; then
     # What the planner could read, for the tests.
-    { cat block.md limits.md; find . -type f; cat files.txt; } > "$notes/planner-saw"
+    { cat block.md limits.md plan.md; find . -type f; cat files.txt; } > "$notes/planner-saw"
     new() { printf '[[task]]\nid = "%s"\nkind = "%s"\ntask = "Write %s."\ninputs = []\noutputs = ["%s"]\n' "$1" "${3:-code}" "$1" "${2:-$1.txt}"; }
     say() { printf 'repair = "%s"\nwhy = "It needs other work first."\n' "$1"; }
     case $mode in
         add) { say add-task; new first; } > repair.toml ;;
+        wait-*) printf 'repair = "wait"\nwhy = "That work is in the plan."\nwait_for = ["%s"]\n' "${mode#wait-}" > repair.toml ;;
+        first-then-wait-*) if [ "$op" = first ]; then printf 'repair = "wait"\nwhy = "W."\nwait_for = ["%s"]\n' "${mode#first-then-wait-}"
+            else say add-task; new first; fi > repair.toml ;;
         answer-*)
             file=decisions/tax.md quote='Prices always include\ntax.'
             case ${mode#answer-} in

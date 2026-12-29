@@ -1521,3 +1521,98 @@ fn when_the_earlier_words_do_not_help_the_owner_gets_the_question_with_both() {
     let page = f.questions("page").2;
     assert!(page.contains("pdd answered an earlier question with your words") && page.contains("Prices always include tax."), "{page}");
 }
+
+#[test]
+fn a_stuck_task_waits_for_a_task_that_is_in_the_plan_and_starts_again_after_its_merge() {
+    // Both change the same file, so `b` can work only when `a` gives it up.
+    let f = with_planner("wait", 1, &[("a", &[], &[], &["a.txt", "both.txt"]), ("b", &[], &[], &["b.txt", "both.txt"])]);
+    let waits = "a waits for b: it is Done and waits for your merge";
+    let ends = f.run("a=needs-b plan=wait-b");
+    assert!(ends[0] == "b done" && ends[1].starts_with(waits), "{ends:?}");
+    assert!(f.run("a=needs-b")[1].starts_with(waits), "the wait counts in the next run too");
+    f.merge("b");
+    assert_eq!(f.run("a=needs-b"), ["b merged", "a done"]);
+    assert_eq!((f.workers().join(" "), f.planners()), ("a b a".into(), 1));
+    assert_eq!(f.commits("a").len(), 1);
+    assert!(f.brief("a").contains("so pdd let it wait for other work: b."), "{}", f.brief("a"));
+    let text = f.pull_request("a");
+    assert!(text.contains("**pdd let `a` wait for `b`**, because it was stuck. The planner says: That work is in the plan."), "{text}");
+    f.merge("a");
+    assert_eq!(f.run(""), ["a merged", "b merged"]);
+}
+
+#[test]
+fn a_wait_that_cannot_help_is_refused() {
+    for (target, why) in [
+        ("a", "the task cannot wait for itself"),
+        ("behind", "'behind' waits for this task, so both would wait for ever"),
+        ("merged", "'merged' is finished and merged already"),
+        ("before", "the task waits for 'before' already"),
+        ("cancelled", "'cancelled' is Cancelled, so the task would wait for ever"),
+        ("unknown", "the plan has no task or unit 'unknown'"),
+    ] {
+        let plan: [Op; 5] = [
+            ("a", &["before"], &[], &["a.txt"]),
+            ("behind", &["a"], &[], &["behind.txt"]),
+            ("before", &[], &[], &["before.txt"]),
+            ("merged", &[], &[], &["merged.txt"]),
+            ("cancelled", &[], &[], &["cancelled.txt"]),
+        ];
+        let f = with_planner(&format!("wait-{target}"), 1, &plan);
+        f.cancel(&["cancelled"]).unwrap();
+        f.run("");
+        f.merge("before");
+        f.merge("merged");
+        let ends = f.run(&format!("a=block plan=wait-{target}"));
+        assert!(f.why("a").contains(why), "{target}: {ends:?} {}", f.why("a"));
+    }
+}
+
+#[test]
+fn a_task_on_work_that_pdd_added_gets_no_wait() {
+    let f = with_planner("wait-part", 1, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    f.run("a=needs-first first=needs-b plan=first-then-wait-b");
+    assert!(f.why("first").contains("this task stands on work that pdd added"), "{}", f.why("first"));
+}
+
+#[test]
+fn a_wait_ends_when_the_owner_takes_the_other_task_out_or_puts_it_behind() {
+    let plan: [Op; 2] = [("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])];
+    let stuck = |test: &str| {
+        let f = with_planner(test, 1, &plan);
+        let ends = f.run("a=needs-b b=block plan=wait-b");
+        assert!(ends[1].starts_with("a waits for b"), "{ends:?}");
+        f
+    };
+    // The owner never said that `a` needs `b`, so a cancel of `b` leaves `a` in the plan.
+    let f = stuck("wait-cancelled");
+    assert!(matches!(f.cancel(&["b"]).unwrap(), Change::Made(_)));
+    assert_eq!(f.state("a").as_deref(), Some("Ready"));
+    assert!(f.run("a=pass").contains(&"a done".to_string()));
+
+    let f = stuck("wait-turned");
+    f.edit(&[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"])]);
+    assert!(f.run("a=pass").contains(&"a done".to_string()));
+}
+
+#[test]
+fn a_task_that_is_stuck_again_after_its_wait_goes_to_the_owner() {
+    let f = with_planner("wait-once", 1, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
+    f.run("a=block plan=wait-b");
+    f.merge("b");
+    assert_eq!(f.run("a=block plan=add"), ["b merged", "a blocked"]);
+    assert_eq!(f.planners(), 1);
+}
+
+#[test]
+fn the_planner_sees_how_far_the_other_work_is() {
+    let f = with_planner("planner-sees-plan", 1, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("c", &[], &[], &["c.txt"])]);
+    f.run("a=pass b=pass c=no plan=none");
+    f.merge("b");
+    f.answer("c");
+    f.run("c=block plan=none");
+    let saw = fs::read_to_string(f.notes.join("planner-saw")).unwrap();
+    for part in ["- the task `a` is Done and waits for your merge", "- the task `b` is finished and merged"] {
+        assert!(saw.contains(part), "{part}: {saw}");
+    }
+}

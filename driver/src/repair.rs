@@ -13,11 +13,12 @@ use crate::git::{git_bytes, git_line};
 use crate::operation::{load_record, OpRecord};
 use crate::postponed::path_of;
 use crate::start::KindPlan;
-use crate::unit_state::{file_text, parse_unit, unit_ids, unit_text, KINDS};
+use crate::unit_state::{file_text, is_unit_merged, parse_unit, unit_ids, unit_text, KINDS};
 use crate::waits::{in_order, is_merged, Plan, Records};
 use pdd_core::facts::decide::ExecAllowedOutput;
 use pdd_core::plan_repair::decide::{repair_counts, ExecTask};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -25,7 +26,7 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Repair {
-    /// "split" or "add-task".
+    /// "split", "add-task" or "wait".
     pub repair: String,
     /// The words of the planner.
     pub why: String,
@@ -35,6 +36,11 @@ pub struct Repair {
     pub base: String,
     /// In the order in which they run.
     pub tasks: Vec<NewTask>,
+    /// For a "wait": the tasks and the units of the plan that must be finished and merged first.
+    #[serde(default)]
+    pub waits: Vec<String>,
+    #[serde(default)]
+    pub units: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +70,8 @@ pub(crate) struct Proposed {
     pub(crate) why: String,
     #[serde(default)]
     pub(crate) task: Vec<ProposedTask>,
+    #[serde(default)]
+    pub(crate) wait_for: Vec<String>,
     pub(crate) file: Option<String>,
     pub(crate) quote: Option<String>,
 }
@@ -82,6 +90,16 @@ pub(crate) struct ProposedTask {
 /// Every task that the repairs of this record added, in the order in which they run.
 pub(crate) fn new_tasks(record: &OpRecord) -> impl Iterator<Item = &NewTask> {
     record.repairs.iter().flat_map(|r| &r.tasks)
+}
+
+/// The commit that the first task of the open repairs starts from, when they added one.
+pub(crate) fn base_of_new_tasks(record: &OpRecord) -> Option<&String> {
+    record.repairs.iter().find(|r| !r.tasks.is_empty()).map(|r| &r.base)
+}
+
+/// Forget the new tasks. A wait stays, because it is about work of the owner's plan and not about the old work.
+pub(crate) fn forget_new_tasks(record: &mut OpRecord) {
+    record.repairs.retain(|r| r.tasks.is_empty());
 }
 
 /// The stuck task that this one was added for.
@@ -119,10 +137,10 @@ pub(crate) fn all_new_below(records: &Records, name: &str) -> Vec<String> {
 /// The commit that `name` starts from, when a repair decides it: `Some(None)` while the task before it is not finished, and `None`
 /// when no repair is about it.
 pub(crate) fn start_of(repo: &Path, records: &Records, name: &str, head: &str) -> Option<Option<String>> {
-    let open = |r: &&OpRecord| !r.repairs.is_empty() && !is_merged(repo, r, head);
+    let open = |r: &&OpRecord| base_of_new_tasks(r).is_some() && !is_merged(repo, r, head);
     let own = records.get(name).filter(open);
     let stuck = own.or_else(|| parent_of(records, name).filter(open))?;
-    let first = stuck.repairs.first()?.base.clone();
+    let first = base_of_new_tasks(stuck)?.clone();
     let before = new_tasks(stuck).take_while(|t| own.is_some() || t.id != name).last();
     Some(match before {
         None => Some(first),
@@ -130,7 +148,8 @@ pub(crate) fn start_of(repo: &Path, records: &Records, name: &str, head: &str) -
     })
 }
 
-/// Add the tasks of each accepted repair that `commit` does not have yet, and let the stuck task wait for them.
+/// Add the tasks of each accepted repair that `commit` does not have yet, and let the stuck task wait for them. Then add the waits
+/// for other work of the plan.
 pub(crate) fn add_repairs(repo: &Path, commit: &str, operations: &mut Vec<Operation>) -> Result<(), String> {
     let mut repaired = Vec::new();
     for path in fs::read_dir(repo.join("plan/ops")).into_iter().flatten().flatten().map(|e| e.path()) {
@@ -139,14 +158,60 @@ pub(crate) fn add_repairs(repo: &Path, commit: &str, operations: &mut Vec<Operat
             repaired.push(record);
         }
     }
+    repaired.retain(|r| !is_merged(repo, r, commit));
+    repaired.sort_by(|a, b| a.operation.cmp(&b.operation));
+    let waits: Vec<(String, Vec<Repair>)> = repaired.iter().map(|r| (r.operation.clone(), r.repairs.clone())).collect();
     // A new task can be a stuck one too, and it is in the list only after the repair that added it.
     while let Some(i) = repaired.iter().position(|r| operations.iter().any(|o| o.id == r.operation)) {
         let record = repaired.remove(i);
-        if !is_merged(repo, &record, commit) {
-            add_one(operations, &record.operation, new_tasks(&record))?;
+        add_one(operations, &record.operation, new_tasks(&record))?;
+    }
+    for (stuck, repair) in waits.iter().flat_map(|(name, repairs)| repairs.iter().map(move |r| (name, r))) {
+        // What the owner did to the plan since then counts more. A wait that has no end any more, because the other work left the
+        // plan, is Cancelled or waits for this task now, is over.
+        let mut tasks = Vec::new();
+        for t in &repair.waits {
+            let is_cancelled = load_record(repo, t)?.is_some_and(|r| r.state == "Cancelled");
+            if operations.iter().any(|o| o.id == *t) && !is_cancelled && !reaches(operations, t, stuck) {
+                tasks.push(t.clone());
+            }
         }
+        let mut units = Vec::new();
+        for u in &repair.units {
+            if unit_text(repo, commit, u)?.is_some() {
+                units.push(u.clone());
+            }
+        }
+        add_waits(operations, stuck, &tasks, &units);
     }
     Ok(())
+}
+
+/// Whether `from` is `to`, or waits for it, directly or through others.
+fn reaches(operations: &[Operation], from: &str, to: &str) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut next = vec![from];
+    while let Some(at) = next.pop() {
+        if at == to {
+            return true;
+        }
+        if seen.insert(at) {
+            next.extend(operations.iter().filter(|o| o.id == at).flat_map(|o| &o.after).map(String::as_str));
+        }
+    }
+    false
+}
+
+/// Let `stuck` wait for these tasks and units. New waits go at the end (duty G4).
+fn add_waits(operations: &mut [Operation], stuck: &str, tasks: &[String], units: &[String]) {
+    let Some(op) = operations.iter_mut().find(|o| o.id == stuck) else { return };
+    for t in tasks.iter().filter(|t| !op.after.contains(t)).cloned().collect::<Vec<_>>() {
+        op.after.push(t.clone());
+        op.added_waits.push(t);
+    }
+    for u in units.iter().filter(|u| !op.after_units.contains(u)).cloned().collect::<Vec<_>>() {
+        op.after_units.push(u);
+    }
 }
 
 /// Add these tasks, and let `stuck` wait for them. New waits go at the end (duty G4).
@@ -201,7 +266,15 @@ impl Question {
     fn counts(&self, before: &Plan, after: &Plan, stuck: &str, repaired: u32) -> Result<bool, String> {
         let list = self.protected.iter().map(|p| entry_parts(p).map(ExecAllowedOutput::Directory)).collect::<Result<Vec<_>, _>>()?;
         let kinds = self.kinds.iter().map(|k| bytes(k)).collect();
-        Ok(repair_counts(&self.exec(before)?, &self.exec(after)?, &bytes(stuck), &kinds, &list, self.most, repaired))
+        let (before, mut after) = (self.exec(before)?, self.exec(after)?);
+        // The driver keeps tasks and units in two lists, so a new wait for a task can stand before an old one for a unit. The order says
+        // nothing, and the core wants the new ones at the end (duty G4).
+        let old = |t: &ExecTask| before.iter().find(|b| b.name == t.name).map(|b| b.waits.clone()).unwrap_or_default();
+        for task in after.iter_mut().filter(|t| t.name == bytes(stuck)) {
+            let old = old(task);
+            task.waits.sort_by_key(|w| old.iter().position(|o| o == w).unwrap_or(old.len()));
+        }
+        Ok(repair_counts(&before, &after, &bytes(stuck), &kinds, &list, self.most, repaired))
     }
 }
 
@@ -262,6 +335,9 @@ pub(crate) fn check(
     stuck: &str,
     proposed: &Proposed,
 ) -> Result<Checked, String> {
+    if proposed.repair == "wait" {
+        return check_wait(repo, config, kinds, plan, records, stuck, proposed);
+    }
     let (op, record) = (plan.get(stuck).ok_or("the stuck task is not in the plan")?, &records[stuck]);
     if proposed.repair == "add-task" && proposed.task.len() != 1 {
         return Err("'add-task' adds one task, and this repair has more".into());
@@ -293,7 +369,67 @@ pub(crate) fn check(
     }
     let base = record.base.clone().ok_or("the stuck task has no commit that it started from")?;
     let cause = record.pending.as_ref().map(|p| p.why.clone()).unwrap_or_default();
-    Ok(Checked { plan: after, repair: Repair { repair: proposed.repair.clone(), why: proposed.why.trim().into(), cause, base, tasks } })
+    Ok(Checked { plan: after, repair: Repair { repair: proposed.repair.clone(), why: proposed.why.trim().into(), cause, base, tasks, waits: vec![], units: vec![] } })
+}
+
+/// Check a wait for other work of the plan.
+fn check_wait(
+    repo: &Path,
+    config: &Config,
+    kinds: &[KindPlan],
+    plan: &Plan,
+    records: &Records,
+    stuck: &str,
+    proposed: &Proposed,
+) -> Result<Checked, String> {
+    let record = &records[stuck];
+    if parent_of(records, stuck).is_some_and(|p| !is_merged(repo, p, &plan.commit)) || base_of_new_tasks(record).is_some() {
+        return Err("a wait needs a new start from your main branch, and this task stands on work that pdd added and you did not merge yet".into());
+    }
+    let (mut tasks, mut units) = (Vec::new(), Vec::new());
+    for name in &proposed.wait_for {
+        if name == stuck {
+            return Err("the task cannot wait for itself".into());
+        }
+        let is_finished = if let Some(op) = plan.get(name) {
+            if records.get(name).is_some_and(|r| r.state == "Cancelled") {
+                return Err(format!("'{name}' is Cancelled, so the task would wait for ever"));
+            }
+            if reaches(&plan.operations, name, stuck) {
+                return Err(format!("'{name}' waits for this task, so both would wait for ever"));
+            }
+            if reaches(&plan.operations, stuck, name) {
+                return Err(format!("the task waits for '{name}' already"));
+            }
+            tasks.push(name.clone());
+            records.get(&op.id).is_some_and(|r| is_merged(repo, r, &plan.commit))
+        } else if unit_text(repo, &plan.commit, name)?.is_some() {
+            units.push(name.clone());
+            is_unit_merged(repo, name, &plan.commit)?
+        } else {
+            return Err(format!("the plan has no task or unit '{name}'"));
+        };
+        // The stuck task can have started before that merge. Then a new start could help, but a person should look.
+        if is_finished {
+            return Err(format!("'{name}' is finished and merged already, so there is nothing to wait for"));
+        }
+    }
+    let mut operations = plan.operations.clone();
+    add_waits(&mut operations, stuck, &tasks, &units);
+    let after = Plan { commit: plan.commit.clone(), operations: in_order(operations)? };
+    if !Question::new(repo, config, kinds, plan)?.counts(plan, &after, stuck, record.repaired)? {
+        return Err(why_refused(&[], &[], &[], 0, record.repaired));
+    }
+    let repair = Repair {
+        repair: proposed.repair.clone(),
+        why: proposed.why.trim().into(),
+        cause: record.pending.as_ref().map(|p| p.why.clone()).unwrap_or_default(),
+        base: record.base.clone().unwrap_or_default(),
+        tasks: vec![],
+        waits: tasks,
+        units,
+    };
+    Ok(Checked { plan: after, repair })
 }
 
 /// The words for a repair that the core refused. The core gives only a no, so this looks for the rule.
@@ -356,7 +492,7 @@ fn exec_task(op: &Operation) -> Result<ExecTask, String> {
     Ok(ExecTask {
         name: bytes(&op.id),
         kind: bytes(&op.kind),
-        waits: op.after.iter().map(|a| bytes(a)).collect(),
+        waits: op.after.iter().map(|a| bytes(a)).chain(op.after_units.iter().map(|u| name_of_unit(u))).collect(),
         inputs: list(&op.inputs)?,
         outputs: list(&op.outputs)?,
         text: serde_json::to_vec(&rest).map_err(|e| e.to_string())?,
@@ -380,10 +516,14 @@ fn units_as_tasks(repo: &Path, commit: &str) -> Result<Vec<(String, Vec<String>)
     Ok(placed)
 }
 
+/// No task can have this name.
+fn name_of_unit(name: &str) -> Vec<u8> {
+    bytes(&format!("unit {name}"))
+}
+
 fn unit_task(name: &str, waits: &[String]) -> ExecTask {
-    let named = |n: &str| bytes(&format!("unit {n}"));
-    let waits = waits.iter().map(|w| named(w)).collect();
-    ExecTask { name: named(name), kind: vec![], waits, inputs: vec![], outputs: vec![], text: vec![] }
+    let waits = waits.iter().map(|w| name_of_unit(w)).collect();
+    ExecTask { name: name_of_unit(name), kind: vec![], waits, inputs: vec![], outputs: vec![], text: vec![] }
 }
 
 /// Every path that no new task may change (duty G7). It has more than the method asks for: the text of every unit, also of one that is

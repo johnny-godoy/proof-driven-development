@@ -14,7 +14,7 @@ use crate::operation::{
     check_log, deliver, now, reserve, valid_operation, Lock, OpRecord, Stepped, NO_FACTS,
 };
 use crate::own_writes::OwnWrites;
-use crate::repair::{all_new_below, parent_of};
+use crate::repair::{all_new_below, forget_new_tasks, parent_of};
 use crate::run::{fill_in_held_files, load_records, remove_worktrees_of_cancelled, stop_old_processes};
 use crate::waits::{all_finished, is_merged, read_plan, Plan, Records};
 use pdd_core::machine::spec::{Event, Facts};
@@ -77,7 +77,7 @@ impl Stored {
     }
 
     /// Add to `cancelled` each unfinished operation that waits for one of them, and what waits for those. An operation of
-    /// `reopened` is unfinished from now on. The plan has each operation after its predecessors, so one pass finds all.
+    /// `reopened` is unfinished from now on. One that waits only because a planner said so goes on without the wait. The plan has each operation after its predecessors, so one pass finds all.
     fn cancel_what_waits(&self, cancelled: &mut BTreeSet<String>, reopened: &BTreeSet<String>) {
         for op in &self.plan.operations {
             let open = match self.state(&op.id) {
@@ -85,7 +85,7 @@ impl Stored {
                 "Done" => reopened.contains(&op.id),
                 _ => true,
             };
-            if open && op.after.iter().any(|p| cancelled.contains(p)) {
+            if open && op.after.iter().any(|p| cancelled.contains(p) && !op.added_waits.contains(p)) {
                 cancelled.insert(op.id.clone());
             }
         }
@@ -136,7 +136,7 @@ impl Stored {
         }
         let text = format!("'{target}' is reopened, so the earlier work was dropped: start again from its new version.");
         record.forget_work();
-        record.repairs.clear();
+        forget_new_tasks(record);
         // The owner's last answer stays, because it may still hold. This tells the next session that it is about old work.
         record.failure_log = Some(text.clone());
         record.findings.clear();
@@ -302,7 +302,7 @@ pub fn reopen(repo: &Path, names: &[String], why: &str) -> Result<Change, String
     record.no_reviewer = None;
     if starts_over {
         record.reopened = true;
-        record.repairs.clear();
+        forget_new_tasks(record);
         record.forget_work();
     }
     step(&mut all.writes, record, phase, Event::UpstreamStatementReopens, NO_FACTS, "Planned")?;

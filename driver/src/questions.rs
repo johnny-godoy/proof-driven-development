@@ -182,6 +182,8 @@ fn who_waits(repo: &Path, plan: &Plan, records: &Records, units: &Units) -> Resu
             due: None,
             reason: None,
             repairs: None,
+            added_waits: vec![],
+            after_units: vec![],
             step: None,
         };
         let mut of: BTreeSet<String> = unit.after.iter().filter(|u| !units.is_finished(repo, u, base)).cloned().collect();

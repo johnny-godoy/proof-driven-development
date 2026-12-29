@@ -2,7 +2,7 @@
 //! `unit_loop`. The gates are small scripts here (fixtures/unit/gate.sh); `scripts/test_loop.py` tests the real ones.
 
 use pdd_driver::config::load;
-use pdd_driver::operation::{load_record, Settings};
+use pdd_driver::operation::{load_record, RunEnd, Settings};
 use pdd_driver::receipts::{append_record, read_log, verify_log};
 use pdd_driver::run::{run_plan, PlanEnd, UnitEnd};
 use serde_json::{json, Value};
@@ -870,4 +870,25 @@ fn a_unit_has_one_pull_request_for_its_statements_and_one_for_its_code() {
     }
     f.merge("pdd/unit/holders");
     assert!(pull_request(&f).0["reason"].as_str().unwrap().contains("already"));
+}
+
+#[test]
+fn a_stuck_task_waits_for_a_unit_until_its_code_is_merged() {
+    let sessions = json!({ "red-team": [KILLED], "reviewer": [[]], "implementer": ["ask", "work"], "planner": ["holders"] });
+    let f = Fixture::new("planner", sessions);
+    f.with_one_session_and_the_operation("report");
+    f.commit(".claude/agents/planner.md", "You are the planner.\n");
+    let waits = |end: &PlanEnd| matches!(&end.operations[0].1, RunEnd::Waiting(w) if w.len() == 1 && w[0].operation == "holders");
+    let end = f.run_all();
+    assert!(waits(&end), "{:?}", end.operations);
+    f.decide(&["1", "approve"]);
+    f.merge("pdd/statements/holders");
+    let end = f.run_all();
+    assert!(waits(&end), "the code is not merged yet: {:?}", end.operations);
+    f.merge("pdd/unit/holders");
+    let end = f.run_all();
+    assert!(matches!(end.operations[0].1, RunEnd::Done { .. }), "{:?}", end.operations);
+    assert!(f.session("5-code", 1)["brief"]["operation"] == "holders.5-code");
+    let last: Value = serde_json::from_slice(&fs::read(f.notes.join("report.3.json")).unwrap()).unwrap();
+    assert!(last["found"].as_array().unwrap().contains(&json!("core/src/holders/decide.rs")), "it starts on top of the unit: {last}");
 }

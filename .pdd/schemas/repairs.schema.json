@@ -13,7 +13,7 @@
         "additionalProperties": false,
         "required": ["name", "does"],
         "properties": {
-          "name": { "enum": ["split", "add-task", "answer"] },
+          "name": { "enum": ["split", "add-task", "wait", "answer"] },
           "does": { "description": "What it does, for the planner and for people.", "type": "string", "pattern": "[^\\s]" }
         }
       }

@@ -136,7 +136,7 @@ pub fn picture(repo: &Path, config: &Config) -> Result<Picture, String> {
             _ => "task",
         };
         let about = op.due.as_ref().map_or(op.task.clone(), |due| format!("Until {due}. {}", op.task));
-        nodes.push(node(&op.id, words_of(&op.id), &about, kind, state, &op.after, &op.outputs));
+        nodes.push(node(&op.id, words_of(&op.id), &about, kind, state, &[&op.after[..], &op.after_units].concat(), &op.outputs));
     }
     let states = unit_states(repo)?;
     for id in unit_ids(repo, base)? {

@@ -9,6 +9,7 @@ use crate::config::{read_operation, Operation};
 use crate::git::{entry_type, git, git_bytes, git_line};
 use crate::operation::{state_of, OpRecord};
 use crate::repair::{add_repairs, is_above};
+use crate::unit_state::{is_unit_merged, unit_ids};
 use pdd_core::facts::decide::ExecAllowedOutput;
 use pdd_core::machine::spec::OpState;
 use pdd_core::ready::decide::{
@@ -170,7 +171,9 @@ pub(crate) fn all_finished(repo: &Path, plan: &Plan, records: &Records, op: &Ope
             commit_in_base: record.is_some_and(|r| is_merged(repo, r, base)),
         }
     };
-    predecessors_done(&op.after.iter().map(|p| bytes(p)).collect(), &plan.operations.iter().map(status).collect())
+    // The state of a unit that nobody can read counts as not finished.
+    op.after_units.iter().all(|u| is_unit_merged(repo, u, base).unwrap_or(false))
+        && predecessors_done(&op.after.iter().map(|p| bytes(p)).collect(), &plan.operations.iter().map(status).collect())
 }
 
 /// The operations that hold their files, seen from a worktree that starts from `base`. An operation holds them from its
@@ -226,6 +229,26 @@ fn how_far(repo: &Path, records: &Records, name: &str, base: &str) -> String {
     }
 }
 
+/// How far each task and unit is, for a planner that looks for work to wait for.
+pub(crate) fn how_far_each_is(repo: &Path, plan: &Plan, records: &Records, stuck: &str) -> Result<String, String> {
+    let finished = "is finished and merged";
+    let mut lines = Vec::new();
+    for op in plan.operations.iter().filter(|o| o.id != stuck) {
+        let far = match records.get(&op.id) {
+            Some(r) if is_merged(repo, r, &plan.commit) => finished.into(),
+            // This is during a run, so a session can work on it.
+            Some(r) if matches!(r.state.as_str(), "Ready" | "Running" | "Gating") && r.held.is_some() => "is in work".into(),
+            _ => how_far(repo, records, &op.id, &plan.commit),
+        };
+        lines.push(format!("- the task `{}` {far}", op.id));
+    }
+    for id in unit_ids(repo, &plan.commit)? {
+        let far = if is_unit_merged(repo, &id, &plan.commit)? { finished } else { "is not finished" };
+        lines.push(format!("- the unit `{id}` {far}"));
+    }
+    Ok(lines.join("\n"))
+}
+
 /// The first two entries, one of each operation, that conflict, in plain words.
 fn shared_file(name: &str, mine: &Files, other: &str, theirs: &Files) -> Result<String, String> {
     let one = |inputs: &[&String], outputs: &[&String]| Files {
@@ -255,9 +278,14 @@ pub(crate) fn waits_for(repo: &Path, plan: &Plan, records: &Records, op: &Operat
     let base = &plan.commit;
     let mut waits = Vec::new();
     for name in op.after.iter().collect::<BTreeSet<_>>() {
-        let only = Operation { after: vec![name.clone()], ..op.clone() };
+        let only = Operation { after: vec![name.clone()], after_units: vec![], ..op.clone() };
         if !all_finished(repo, plan, records, &only, base) {
             waits.push(Wait { operation: name.clone(), why: format!("it {}", how_far(repo, records, name, base)) });
+        }
+    }
+    for name in &op.after_units {
+        if !is_unit_merged(repo, name, base)? {
+            waits.push(Wait { operation: name.clone(), why: "it is a unit that is not finished and merged".into() });
         }
     }
     let files = Files::of(op).and(records.get(&op.id).and_then(|r| r.held.as_ref()));

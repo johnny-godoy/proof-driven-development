@@ -11,7 +11,7 @@ use crate::git::{entry_type, git_bytes, git_line};
 use crate::operation::log_path;
 use crate::receipts::log_contents;
 use crate::unit_branch::{directories, may_change_paths, Position};
-use crate::waits::Files;
+use crate::waits::{is_in, Files};
 use pdd_core::unit_loop::spec::{LoopUnit, Stage, Work};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -129,6 +129,11 @@ pub(crate) fn unit_states(repo: &Path) -> Result<BTreeMap<String, UnitState>, St
         }
     }
     Ok(states)
+}
+
+/// Whether the unit is finished, and its code is in `base`.
+pub(crate) fn is_unit_merged(repo: &Path, id: &str, base: &str) -> Result<bool, String> {
+    Ok(unit_states(repo)?.get(id).is_some_and(|s| s.at.stage == "Done" && is_in(repo, &s.commit, base)))
 }
 
 /// The text of `plan/units/<id>.toml` in a commit, or `None` when it is not there.
@@ -249,6 +254,8 @@ pub(crate) fn operation_of(repo: &Path, unit: &Unit, state: &UnitState, work: &W
         due: None,
         reason: None,
         repairs: None,
+        added_waits: vec![],
+        after_units: vec![],
         step: Some(Box::new(step)),
     }))
 }
