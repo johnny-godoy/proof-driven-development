@@ -1,0 +1,21 @@
+{
+  "agent_file": ".pdd/agent.md",
+  "budget_seconds": 3600,
+  "change": ".pdd/change.diff",
+  "inputs": [
+    "driver/src/waits.rs",
+    "driver/src/start.rs",
+    "driver/tests/plan.rs"
+  ],
+  "kind": "driver-code",
+  "operation": "check-reads-the-plan",
+  "outputs": [
+    "driver/src/main.rs",
+    "driver/tests/check_command.rs"
+  ],
+  "phase": 6,
+  "position": "reviewer",
+  "result_file": ".pdd/result-6-1798544288172640685.json",
+  "result_schema": ".pdd/result-schema.json",
+  "task": "Make `pdd check` also check the plan. Today it reads only the configuration, so a mistake in an operation file shows\nonly when `pdd run` starts. Call read_plan (driver/src/waits.rs) from the check in driver/src/main.rs. When the plan is\ngood, add the field \"plan\" to the JSON, with the ids of the operations in the order that read_plan gives. When it is\nnot, print the reason in \"problems\", in the form that the other problems have, and exit with code 1. A repository with no\noperation files is good, and its list is empty. Update the comment at the top of driver/src/main.rs. Test the command\nitself in a new file, driver/tests/check_command.rs, with small git repositories that a test makes: a good plan, no\nplan, an operation that waits for an unknown one, and two that wait for each other.\n"
+}

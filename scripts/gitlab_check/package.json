@@ -1,0 +1,8 @@
+{
+  "name": "gitlab-check",
+  "private": true,
+  "description": "Runs the jobs that pdd writes for GitLab, without GitLab",
+  "dependencies": {
+    "gitlab-ci-local": "4.76.1"
+  }
+}

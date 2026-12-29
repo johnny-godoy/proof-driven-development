@@ -1,0 +1,41 @@
+# The configuration of pdd for this repository (proposal 0010, parts 3 and 8).
+
+[budgets.retries]
+driver-code = 2
+unit-spec = 2
+unit-statements = 2
+unit-attack = 2
+unit-kill = 2
+unit-code = 2
+
+# A due date in an answer counts in these days.
+[humans.owner]
+time_zone = "America/Santiago"
+
+[review]
+max_deferral_days = 30
+max_open_deferrals_per_area = 10
+
+# A change here changes what counts as checked, so the page of an approval lists it. pdd adds its own files to this list.
+[protected]
+paths = ["docs/method.md", "docs/method/", "stage0/"]
+
+# This repository has the plugin itself, so a change of an agent file is tried here first (proposal 0012, part 1).
+[plugin]
+directory = "plugin"
+
+# Worker and reviewer sessions together (proposal 0011, part 3). Each one uses the limits of your subscription.
+[pool]
+sessions = 2
+
+[worker]
+# `dontAsk` denies every tool that the list does not name. The option that takes a list must not come last: the driver
+# adds the prompt as the last argument, and the list would take it.
+# This is not a sandbox: `cargo` and `python3` run any code with your rights. Run only tasks that you wrote.
+command = [
+    "claude", "-p",
+    "--output-format", "json",
+    "--allowedTools", "Read,Grep,Glob,Edit,Write,Bash(cargo:*),Bash(python3:*)",
+    "--permission-mode", "dontAsk",
+]
+timeout_seconds = 3600

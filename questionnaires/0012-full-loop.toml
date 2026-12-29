@@ -1,0 +1,89 @@
+# Questionnaire 0012: the choices in the proposal for the full loop.
+# The source of questionnaires/0012-full-loop.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0012-full-loop.toml
+# `must_choose` shows the recommendation without preselecting it (scripts/render_questionnaire.py).
+
+id = "0012"
+title = "Questionnaire 0012"
+subtitle = "The full loop: what the driver does alone, and when it needs you"
+method_commit = "f0cddff61fa0960351b840cf38e5a6e3c682df2e"
+source = "proposals/0014-full-loop-in-the-driver.md"
+intro = "The driver will do the whole loop for one unit: the spec, the statements, the attack with wrong versions, the code with its proof, and the reviews. A unit is one small part of a program with at most ten statements. These questions decide how much it does before it needs you. Three questions have no answer chosen yet, because they change what you must do: click one. The others take the recommended answer when you leave them."
+
+[[section]]
+id = "you"
+title = "When the driver needs you"
+
+[[section]]
+id = "loop"
+title = "How the loop runs"
+
+[[section]]
+id = "accept"
+title = "The proposal"
+
+[[question]]
+id = "merge-once"
+section = "you"
+must_choose = true
+title = "You merge a unit once, when it is finished"
+question = "Should the driver collect the steps of a unit on a branch of its own, so that you merge only the finished unit?"
+example = "The spec is ready on Monday morning. The driver puts it on the unit's own branch and goes on with the statements. Your main branch does not change until you merge the finished unit on Tuesday. Today you would merge about nine times, and each step would wait for you."
+default = "Yes. One branch for each unit, and one merge."
+alternatives = ["No. I merge the spec and the statements first, and the code later.", "No. I merge each step."]
+
+[[question]]
+id = "code-before-approval"
+section = "you"
+must_choose = true
+title = "The code starts while you read the statements"
+question = "Can the driver start to write the code before you approved the statements?"
+example = "The attack ends at 18:00 and you read the statements the next morning. The code is written in the night. You reject one statement: the code that was built on it starts again, and that night was partly wasted. Nothing reaches your branch before you approved every statement."
+default = "Yes. Start at once. My approval is needed for the merge."
+alternatives = ["No. Wait for my approval, so that no session is wasted."]
+
+[[question]]
+id = "answer-during-run"
+section = "you"
+title = "You can answer while other work runs"
+question = "Should the driver take your answer during a run, and start the blocked task again at once?"
+example = "Two units run, and one asks you a question at 10:00. You answer at 10:05. Today the answer has to wait until the other unit ends, maybe hours later."
+default = "Yes. Take it during the run."
+alternatives = ["No. Apply answers only between two runs."]
+
+[[question]]
+id = "review-twice"
+section = "loop"
+title = "The reviewer reads a unit twice"
+question = "Should the reviewer read the statements once and the code once, and not each single step?"
+example = "The spec, the statements and the attack are read together, just before you get them. The code is read at the end. A review after every step would add about four sessions for each unit, and most of those steps are already judged by a program."
+default = "Yes. Twice for each unit."
+alternatives = ["No. After every step."]
+
+[[question]]
+id = "five-rounds"
+section = "loop"
+title = "After five attack rounds, the driver asks you"
+question = "Should the driver stop and ask you when the red team still finds a gap in the fifth round?"
+example = "Round one finds six wrong versions that the statements accept. They are fixed, round two finds two more, and so on. If round five still finds one, the unit is probably too big, and the driver proposes to split it. The number is in pdd.toml."
+default = "Yes. Five rounds, then ask."
+alternatives = ["No. Three rounds, then ask.", "No. Go on until no gap is left."]
+
+[[question]]
+id = "first-unit"
+section = "loop"
+title = "The first real unit: who holds which files"
+question = "Should the first unit that the driver does alone be the rules that say which tasks may use which files?"
+example = "Two tasks both want to change the same file. The rules let one start and make the other wait. A review found three ways in which the first version could make two tasks wait for each other for ever. Today tests cover these rules, but no proof does. It needs a run on your computer with your subscription."
+default = "Yes. Take these rules."
+alternatives = ["No. Take something smaller first."]
+
+[[question]]
+id = "accept-the-proposal"
+section = "accept"
+must_choose = true
+title = "Accept the proposal"
+question = "Do you accept the proposal, together with its changes to the protected files?"
+example = "The changes are: the file formats for a unit, the requirements and the glossary; one new setting for the number of attack rounds; a corrected text about failed attempts in the format of the brief; and the new gates, each with a test that it must reject. Stage 0 and the CI workflow do not change."
+default = "Yes. Accept it, with my answers above."
+alternatives = ["No. I have remarks first."]

@@ -1,0 +1,7 @@
+name = "stage0-verify"
+kinds = ["driver-code"]
+when = "every-commit"
+cost_rank = 20
+command = ["python3", "{base}/scripts/local_gate.py", "stage0", "verify"]
+inputs = ["core", "statements"]
+negative_controls = ["reject-admit", "reject-proof-fails"]

@@ -1,0 +1,209 @@
+diff --git a/driver/src/main.rs b/driver/src/main.rs
+index 2f5d96c..e439a20 100644
+--- a/driver/src/main.rs
++++ b/driver/src/main.rs
+@@ -7,8 +7,9 @@
+ //! - `pdd update`: bring the files of this version of pdd into the project in this directory, and keep the changes of the owner
+ //!   (proposal 0022). It starts only when every change is in a commit. Print what it did as JSON.
+ //! - `pdd --version`: print the version, for example "pdd 0.1.0". The plugin and this program must fit.
+-//! - `pdd check [REPO]`: read and check the configuration, and print the plan and the retry budget of every kind as
+-//!   JSON.
++//! - `pdd check [REPO]`: read and check the configuration and the plan. Print as JSON the gates and the retry budget of every
++//!   kind, and the operations in an order in which they can run. It reads the operation files from the last commit, as `pdd run`
++//!   does.
+ //! - `pdd run`: run every operation of `plan/operations/` that may start, at most `[pool] sessions` sessions at once,
+ //!   until nothing runs and nothing can start (proposal 0011). Print how each operation ended as JSON.
+ //! - `pdd run OPERATION [REPO]`: run one operation until it is Done, Blocked or Cancelled (proposal 0009), and print how
+@@ -54,7 +55,7 @@
+ 
+ use pdd_driver::answer::{read_answer, Answer, OwnerRules};
+ use pdd_driver::cancel_and_reopen::{cancel, reopen, Change};
+-use pdd_driver::config::Config;
++use pdd_driver::config::{Config, Problem};
+ use pdd_driver::gates::BASE;
+ use pdd_driver::init::{init, Refused, Wanted};
+ use pdd_driver::interview::{check_files, make_round, Round};
+@@ -64,6 +65,7 @@ use pdd_driver::run::{run_operation, run_plan, run_unit, OpenApproval, PlanEnd,
+ use pdd_driver::template::{Ci, Parts};
+ use pdd_driver::unit_decision::{leave_decision, UnitDecision, Wish};
+ use pdd_driver::update::update;
++use pdd_driver::waits::read_plan;
+ use serde_json::{json, Value};
+ use std::path::{Path, PathBuf};
+ use std::process::ExitCode;
+@@ -80,13 +82,18 @@ const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --sa
+                      pdd plan [NEW-DIRECTORY] | pdd plan --near ID... | \
+                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
+ 
++/// Check the configuration and the plan. The problems of both are printed together, so one does not hide the other.
+ fn check(repo: &Path) -> ExitCode {
+-    match pdd_driver::config::load(repo).and_then(|c| pdd_driver::start::check(&c)) {
+-        Ok(plans) => {
+-            println!("{}", json!({ "start": "ok", "kinds": plans }));
++    let kinds = pdd_driver::config::load(repo).and_then(|c| pdd_driver::start::check(&c));
++    let plan = read_plan(repo).map_err(|reason| vec![Problem { file: "plan/operations".into(), reason }]);
++    match (kinds, plan) {
++        (Ok(kinds), Ok(plan)) => {
++            let ids: Vec<&str> = plan.operations.iter().map(|o| o.id.as_str()).collect();
++            println!("{}", json!({ "start": "ok", "kinds": kinds, "plan": ids }));
+             ExitCode::SUCCESS
+         }
+-        Err(problems) => {
++        (kinds, plan) => {
++            let problems: Vec<Problem> = kinds.err().into_iter().chain(plan.err()).flatten().collect();
+             println!("{}", json!({ "start": "stop", "problems": problems }));
+             ExitCode::from(1)
+         }
+diff --git a/driver/tests/check_command.rs b/driver/tests/check_command.rs
+new file mode 100644
+index 0000000..88a42da
+--- /dev/null
++++ b/driver/tests/check_command.rs
+@@ -0,0 +1,99 @@
++//! `pdd check` as a person runs it: the program itself, in a small git repository that each test makes. The configuration is
++//! always good, so what differs is the plan.
++
++use serde_json::{json, Value};
++use std::fs;
++use std::path::{Path, PathBuf};
++use std::process::Command;
++
++fn git(dir: &Path, args: &[&str]) {
++    let ok = Command::new("git")
++        .args(["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main"])
++        .args(args)
++        .current_dir(dir)
++        .status()
++        .unwrap()
++        .success();
++    assert!(ok, "git {args:?}");
++}
++
++/// A repository with one gate and these operations, each one with the ids that it waits for. Everything is in one commit.
++fn repository(test: &str, operations: &[(&str, &[&str])]) -> PathBuf {
++    let repo = std::env::temp_dir().join(format!("pdd-check-{}-{test}", std::process::id()));
++    let _ = fs::remove_dir_all(&repo);
++    fs::create_dir_all(repo.join(".pdd/gates")).unwrap();
++    fs::create_dir_all(repo.join(".pdd/controls/no-no/says-no")).unwrap();
++    fs::write(
++        repo.join("pdd.toml"),
++        "[budgets.retries]\ncode = 0\n[humans.owner]\ntime_zone = \"UTC\"\n[review]\nmax_deferral_days = 30\n\
++         [worker]\ncommand = [\"true\"]\ntimeout_seconds = 60\n",
++    ).unwrap();
++    fs::write(
++        repo.join(".pdd/gates/no-no.toml"),
++        "name = \"no-no\"\nkinds = [\"code\"]\nwhen = \"every-commit\"\ncost_rank = 1\n\
++         command = [\"sh\", \"-c\", \"if grep -qx no *.txt; then exit 1; fi\"]\ninputs = []\n\
++         negative_controls = [\"says-no\"]\n",
++    ).unwrap();
++    fs::write(repo.join(".pdd/controls/no-no/says-no/x.txt"), "no\n").unwrap();
++    for (id, after) in operations {
++        fs::create_dir_all(repo.join("plan/operations")).unwrap();
++        let text = format!(
++            "id = \"{id}\"\nkind = \"code\"\nposition = \"implementer\"\ntask = \"Write yes.\"\n\
++             inputs = []\noutputs = [\"{id}.txt\"]\nafter = {after:?}\n"
++        );
++        fs::write(repo.join(format!("plan/operations/{id}.toml")), text).unwrap();
++    }
++    git(&repo, &["init", "-q"]);
++    git(&repo, &["add", "-A"]);
++    git(&repo, &["commit", "-qm", "fixture"]);
++    repo
++}
++
++/// Run `pdd check` in the repository, and give its exit code and the JSON that it printed.
++fn check(repo: &Path) -> (Option<i32>, Value) {
++    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("check").current_dir(repo).output().unwrap();
++    let text = String::from_utf8(out.stdout).unwrap();
++    (out.status.code(), serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}")))
++}
++
++fn stops_with(plan_problem: &str) -> (Option<i32>, Value) {
++    (Some(1), json!({ "start": "stop", "problems": [{ "file": "plan/operations", "reason": plan_problem }] }))
++}
++
++#[test]
++fn a_good_plan_is_printed_in_the_order_in_which_it_can_run() {
++    let repo = repository("good", &[("a", &["b", "c"]), ("b", &[]), ("c", &[])]);
++    let kinds = json!([{ "kind": "code", "gates": ["no-no"], "retries": 0 }]);
++    assert_eq!(check(&repo), (Some(0), json!({ "start": "ok", "kinds": kinds, "plan": ["b", "c", "a"] })));
++}
++
++#[test]
++fn a_repository_without_operation_files_is_good() {
++    let (code, printed) = check(&repository("no-plan", &[]));
++    assert_eq!((code, &printed["start"], &printed["plan"]), (Some(0), &json!("ok"), &json!([])));
++}
++
++#[test]
++fn an_operation_that_waits_for_an_unknown_one_is_a_problem() {
++    let repo = repository("unknown", &[("a", &["x"])]);
++    let reason = "the plan has no order in which it can run: 'a' waits for 'x', which is not in the plan";
++    assert_eq!(check(&repo), stops_with(reason));
++}
++
++#[test]
++fn two_operations_that_wait_for_each_other_are_a_problem() {
++    let repo = repository("circle", &[("a", &["b"]), ("b", &["a"])]);
++    let reason = "the plan has no order in which it can run: 'a' is in or behind a circle: it waits for b; \
++                  'b' is in or behind a circle: it waits for a";
++    assert_eq!(check(&repo), stops_with(reason));
++}
++
++#[test]
++fn a_wrong_configuration_does_not_hide_a_problem_of_the_plan() {
++    let repo = repository("both", &[("a", &["x"])]);
++    fs::write(repo.join("pdd.toml"), "not_a_field = 1\n").unwrap();
++    let (code, printed) = check(&repo);
++    let files: Vec<&str> = printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
++    assert_eq!(code, Some(1));
++    assert!(files.iter().any(|f| f.ends_with("pdd.toml")) && files.contains(&"plan/operations"), "{printed}");
++}
+diff --git a/plan/operations/script-for-check-of-the-plan.toml b/plan/operations/script-for-check-of-the-plan.toml
+new file mode 100644
+index 0000000..4f185ca
+--- /dev/null
++++ b/plan/operations/script-for-check-of-the-plan.toml
+@@ -0,0 +1,42 @@
++# pdd added this task, because the task check-reads-the-plan was stuck. It is done when this file is on your main branch.
++id = "script-for-check-of-the-plan"
++kind = "driver-code"
++position = "implementer"
++repairs = "check-reads-the-plan"
++task = """
++A new script, evidence/check-of-the-plan.sh, shows what `pdd check` prints for a good plan and for a plan with a circle.
++
++Why: the task check-reads-the-plan runs after this one. It makes `pdd check` read the files in plan/operations/ too. A
++change in driver/src/ that a person can see must name a script in evidence/ that shows it, and that task may not write
++one. It will name this script, so the path must be exactly evidence/check-of-the-plan.sh. Do not change `pdd check`
++yourself.
++
++The script builds pdd from this repository, or finds it, in the way that the other scripts in evidence/ do. In a
++temporary folder, which it removes at the end, it makes two small git repositories. Each has a configuration that
++`pdd check` accepts and complete operation files, and everything is committed, because pdd reads the plan from the last
++commit. driver/tests/plan.rs shows the form of an operation file.
++1. A good plan: the operations "a", "b" and "c", where "a" has after = ["b", "c"].
++2. A circle: "a" has after = ["b"], and "b" has after = ["a"].
++For each repository the script prints a heading that says which plan it is, then the output of `pdd check`, and then
++its exit code.
++
++The script must work before and after the change to `pdd check`. Today the command does not read the plan, so both
++repositories give exit code 0 and no field "plan". After the change, the good plan gives "plan": ["b", "c", "a"] and exit
++code 0, and the circle gives a reason in "problems" and exit code 1. So the script prints what it gets and does not
++require one of the two results: it ends with exit code 0 in both cases. It ends with another code when it cannot build
++pdd or cannot make a repository. A comment at the top says what it shows and how to run it.
++
++The test is to run the script twice from the root of this repository. Each time it must end with exit code 0, print
++both headings, both outputs and both exit codes, and leave `git status` without a new file. Check that neither output
++has a problem of the configuration, because that would hide what the script is for. Add no Rust test: the task
++check-reads-the-plan tests the command.
++"""
++inputs = [
++    "evidence/setup-of-a-project.sh",
++    "evidence/repair-of-a-plan.sh",
++    "evidence/picture-of-the-plan.sh",
++    "driver/src/waits.rs",
++    "driver/tests/plan.rs",
++]
++outputs = ["evidence/check-of-the-plan.sh"]
++after = []
