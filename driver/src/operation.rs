@@ -34,7 +34,7 @@ use crate::gates::{clone_at, input_sha256, result_name, run_kind, KindRun, Place
 use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
 use crate::postponed::{commit_driver_files, driver_files, new_id, wrong_after, Postponed};
-use crate::repair::Repair;
+use crate::repair::{Answered, Repair};
 use crate::receipts::{log_contents, verify_log, Receipt};
 use crate::unit_branch::{session_folder, same_files_with_message, take_changes, NotTaken};
 use crate::unit_state::{UnitStep, CHECK};
@@ -115,6 +115,9 @@ pub struct OpRecord {
     /// files go on the branch of this operation.
     #[serde(default)]
     pub repairs: Vec<Repair>,
+    /// Each question that pdd answered with a decision of the owner, the oldest first.
+    #[serde(default)]
+    pub answered: Vec<Answered>,
     /// How many repairs since the last answer of the owner. The core refuses a second one.
     #[serde(default)]
     pub repaired: u32,
@@ -183,6 +186,7 @@ impl OpRecord {
             decided: vec![],
             postponed: vec![],
             repairs: vec![],
+            answered: vec![],
             repaired: 0,
             held: None,
             held_since: None,

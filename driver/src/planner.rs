@@ -136,7 +136,7 @@ pub(crate) fn begin(
         position: crate::agent_files::PLANNER.into(),
         agent_file: AGENT_COPY.into(),
         task: format!(
-            "The task {} is stuck. Propose one repair of the plan in {PROPOSAL}, in the form of repair-schema.json. Its file is {}. \
+            "The task {} is stuck. Propose one repair in {PROPOSAL}, in the form of repair-schema.json. Its file is {}. \
              When no allowed repair helps, end with the status need-info, and write the question for the owner in open_questions.",
             record.operation,
             path_of(&record.operation)
@@ -193,9 +193,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_project_without_the_file_allows_both_repairs() {
+    fn a_project_without_the_file_allows_every_repair() {
         let names: Vec<String> = read_allowed(REPAIRS).unwrap().repair.into_iter().map(|r| r.name).collect();
-        assert_eq!(names, ["split", "add-task"]);
+        assert_eq!(names, ["split", "add-task", "answer"]);
     }
 
     /// Each control has the file and, when it is wrong, words of the reason in `expect`.

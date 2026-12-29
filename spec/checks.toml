@@ -550,7 +550,7 @@ partly = "A finding blocks until the owner decides. That is stricter than the ru
 [[check]]
 by = ["driver/tests/plan.rs::an_answer_during_a_run_starts_the_blocked_operation_again_in_the_same_run"]
 rules = ["R-0534"]
-partly = "No orchestrator changes the plan after an answer."
+partly = "An answer changes the plan only when the owner edits it."
 
 [[check]]
 by = ["driver/tests/plan.rs::a_page_has_at_most_seven_questions"]

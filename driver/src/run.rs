@@ -35,7 +35,7 @@ use crate::operation::{
 use crate::own_writes::OwnWrites;
 use crate::planner::{self, Planning};
 use crate::postponed::{turn, Turn};
-use crate::repair::{self, all_new_below, is_above, new_tasks, parent_of, start_of, Checked};
+use crate::repair::{self, all_new_below, is_above, new_tasks, parent_of, start_of, Answered, Checked};
 use crate::review::{begin_review, finish_review, Review};
 use crate::start::{check, KindPlan};
 use crate::unit_branch::Position;
@@ -621,6 +621,13 @@ impl Run<'_> {
             _ => Err("the thread of its session failed".into()),
         };
         let repo = self.writes.repo().to_path_buf();
+        if let Some(p) = end.as_ref().ok().filter(|p| p.repair == "answer") {
+            let checked = repair::check_answer(&repo, self.config, &self.kinds, &self.plan, &self.records[name], p);
+            return match checked {
+                Ok(answered) => self.apply_answer_from_a_decision(name, answered).map(Some),
+                Err(why) => self.not_repaired(name, &why).map(Some),
+            };
+        }
         let checked = end.and_then(|p| repair::check(&repo, self.config, &self.kinds, &self.plan, &self.records, name, &p)).and_then(|c| {
             // The check of the start, for the new tasks. It gives them records.
             check_operations(&repo, &c.plan, &self.kinds, &mut self.records).map(|()| c)
@@ -629,6 +636,23 @@ impl Run<'_> {
             Ok(checked) => self.apply_repair(name, checked).map(Some),
             Err(why) => self.not_repaired(name, &why).map(Some),
         }
+    }
+
+    /// Let the task go on with words that the owner wrote before. The log first, as for every repair (duty G9). The work stays, as after
+    /// an answer that the owner gives now.
+    fn apply_answer_from_a_decision(&mut self, name: &str, answered: Answered) -> Result<Doing, String> {
+        let record = self.records.get_mut(name).ok_or("the operation has no record")?;
+        let phase = record.phase;
+        self.writes.log(&json!({ "type": "answer-from-a-decision", "operation": name, "phase": phase, "answered": answered, "time": now() }))?;
+        record.answer = Some(format!(
+            "pdd answers your question with words that the owner wrote before, in {}:\n\n\"{}\"\n\nThe owner did not see your question yet. \
+             If these words are about another case, do not stretch them: end with need-info again, and say what differs. Then the owner \
+             answers.",
+            answered.file, answered.quote
+        ));
+        record.answered.push(answered);
+        record.repaired += 1;
+        self.step(name, phase, Event::AnswerOrRepairApplied, Facts { repair_valid: true, ..NO_FACTS })
     }
 
     fn keep_planned(&mut self, name: &str, done: Result<Option<Doing>, String>) {

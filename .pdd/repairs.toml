@@ -8,3 +8,7 @@ does = "Adds smaller tasks before the stuck one. The stuck task stays, runs last
 [[repair]]
 name = "add-task"
 does = "Adds one task with work that is missing before the stuck one, for example in a file that the stuck one may not change."
+
+[[repair]]
+name = "answer"
+does = "Answers a question of the stuck task with your exact words from decisions/ or requirements/. The pull request shows both."

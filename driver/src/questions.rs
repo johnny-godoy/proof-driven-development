@@ -232,6 +232,10 @@ fn of_block(name: &str, r: &OpRecord, what: &str, stops: BTreeSet<String>, owner
     let event = r.pending.as_ref().map_or("", |p| p.event.as_str());
     let is_question = r.findings.is_empty() && event == "NeedInfo";
     let why = r.pending.as_ref().map_or("", |p| p.why.as_str());
+    let earlier = r.answered.last().filter(|_| r.repaired > 0).map_or(String::new(), |a| {
+        let (asked, quote) = (shortened(&a.question, LONGEST), shortened(&a.quote, LONGEST));
+        format!("\n\npdd answered an earlier question with your words, and the task is stuck again. The question: {asked}\nYour words, in {}: \"{quote}\"", a.file)
+    });
     // A long log must not push out what the planner found.
     let (why, planner) = why.find(TRIED).map_or((why, String::new()), |i| (why[..i].trim_end(), format!("\n\n{}", shortened(&why[i..], LONGEST))));
     let questions = if !r.findings.is_empty() {
@@ -240,14 +244,14 @@ fn of_block(name: &str, r: &OpRecord, what: &str, stops: BTreeSet<String>, owner
         vec![json!({
             "id": id, "section": of, "kind": "open", "title": format!("A question from {name}"),
             "question": "What is your answer to the session?",
-            "said": shortened(r.failure_log.as_deref().unwrap_or("The session did not say what it needs."), LONGEST) + &planner,
+            "said": shortened(r.failure_log.as_deref().unwrap_or("The session did not say what it needs."), LONGEST) + &planner + &earlier,
             "no_picture": "a question of a session has no answers to compare",
         })]
     } else {
         vec![json!({
             "id": id, "section": of, "kind": "decision", "title": format!("{name} did not get through"),
             "question": "What should the next session do?",
-            "said": shortened(if why.is_empty() { "The record gives no reason." } else { why }, LONGEST) + &planner,
+            "said": shortened(if why.is_empty() { "The record gives no reason." } else { why }, LONGEST) + &planner + &earlier,
             "alternatives": [TRY_AGAIN, "Try again, and follow this:"],
             "asks": { "2": [{ "name": "text", "label": "What should it know or change?" }] },
             "path": {

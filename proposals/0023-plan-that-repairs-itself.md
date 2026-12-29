@@ -148,3 +148,6 @@ Each one comes with a video, and with its part for the users of pdd: `pdd init` 
   still wait for you. So does each block of a unit.
 - 2026-12-29: The owner approved one change in `stage0/` in chat ("yes, add the file to the list"): `.pdd/repairs.toml` is on the list
   of the files of a new project in `stage0/try_template.py`, because `pdd init` writes it.
+- 2026-12-29: "Answer from a decision" is built, the second half of part 4. The quote comes from `decisions/` or `requirements/`, has at
+  least three words, and the file does not say that it is superseded. The answer uses the one repair, and it is only for a question. "Wait
+  for another" is not built yet.
