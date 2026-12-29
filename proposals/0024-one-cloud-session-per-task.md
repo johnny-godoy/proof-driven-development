@@ -79,8 +79,10 @@ In a public repository, everybody can read this branch. The records have the que
 ### 3. Checks at the same time
 
 The driver starts the checks of each task on the computers of GitHub, by a workflow that runs `pdd` on one branch. The driver
-reads the result for the exact commit. The workflow file comes from the main branch, so a task cannot change its own checks. The checks of
-one task still count one by one, with their receipts. `"here"` stays possible for projects without GitHub.
+reads the result for the exact commit. The checks need the whole history of the repository: a cloud session gets only its last
+part, and one check failed there in the test for that reason. The workflow file comes from the main branch, so a task cannot
+change its own checks. The checks of one task still count one by one, with their receipts. `"here"` stays possible for projects
+without GitHub.
 
 ### 4. For every project
 
