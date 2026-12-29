@@ -1,0 +1,15 @@
+{
+  "status": "done",
+  "outputs": [
+    "repair.toml"
+  ],
+  "events": [],
+  "notes": [],
+  "concerns": [
+    "The brief of the stuck task may not name the new script. Its next session must put evidence/check-of-the-plan.sh into shown_by.",
+    "The stuck session also reported that `pdd check` will read the last commit, so step 5 of plugin/skills/task/SKILL.md, which runs it before the commit, does not find a mistake in a new operation file. No new task may change plugin/, so this repair leaves that to the owner."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": []
+}
