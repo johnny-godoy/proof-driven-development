@@ -116,8 +116,16 @@ after = ["repair-check", "postponed-problems"]
 state = "done"
 
 [[step]]
-id = "planner-waits-and-answers"
-title = "The planner: wait, or answer from a decision"
+id = "planner-answers"
+title = "The planner: answer from a decision"
+about = "A question that you decided before gets your exact words as its answer."
+after = ["planner"]
+state = "done"
+
+[[step]]
+id = "planner-waits"
+title = "The planner: wait for another task"
+about = "A stuck task that needs work which is in the plan already waits for it."
 after = ["planner"]
 
 [[step]]
@@ -187,7 +195,7 @@ after = ["plugin-skills"]
 [[step]]
 id = "method-text"
 title = "The method text follows the decisions"
-after = ["planner-waits-and-answers"]
+after = ["planner-waits"]
 
 [[step]]
 id = "release"
