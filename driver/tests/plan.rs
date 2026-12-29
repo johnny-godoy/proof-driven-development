@@ -1453,3 +1453,71 @@ fn the_next_run_goes_on_with_a_repair_after_an_answer() {
     let ends = f.run("a=needs-first plan=none");
     assert!(ends.contains(&"a done".to_string()), "{ends:?}");
 }
+
+/// `a` asks once. `decisions/tax.md` answers it, and `decisions/old.md` counts no more.
+fn with_decisions(test: &str) -> Fixture {
+    let f = with_planner(test, 1, &[("a", &[], &[], &["a.txt"])]);
+    fs::create_dir_all(f.repo.join("decisions")).unwrap();
+    fs::write(f.repo.join("decisions/tax.md"), "# Tax\n\n| Status | Accepted |\n\nPrices always\ninclude tax. A gift card has none.\n").unwrap();
+    fs::write(f.repo.join("decisions/old.md"), "| Status | Superseded |\n\nPrices always include tax.\n").unwrap();
+    git(&f.repo, &["add", "-A"]);
+    git(&f.repo, &["commit", "-qm", "decisions"]);
+    f
+}
+
+#[test]
+fn a_question_that_the_owner_decided_before_gets_the_exact_words_as_its_answer() {
+    let f = with_decisions("answered");
+    assert_eq!(f.run("a=ask-once plan=answer-right"), ["a done"]);
+    assert_eq!((f.workers().join(" "), f.planners()), ("a a".into(), 1));
+    let record = load_record(&f.repo, "a").unwrap().unwrap();
+    let told = record.answer.unwrap();
+    assert!(told.contains("in decisions/tax.md:\n\n\"Prices always include tax.\"") && told.contains("end with need-info again"), "{told}");
+    let text = f.pull_request("a");
+    assert!(text.contains("**pdd answered a question of `a` with your earlier words.** It asked: "), "{text}");
+    assert!(text.contains("You wrote in `decisions/tax.md`: \"Prices always include tax.\""), "{text}");
+    assert!(text.contains("| **You decide** | Whether your earlier words fit the question"), "{text}");
+    assert!(f.log_types().contains(&"answer-from-a-decision".to_string()));
+}
+
+#[test]
+fn the_reviewer_sees_the_question_and_the_words_that_answered_it() {
+    let f = with_decisions("answered-reviewer");
+    f.run("a=ask-once plan=answer-right review=keep-brief");
+    let brief = fs::read_to_string(f.notes.join("reviewer-brief")).unwrap();
+    assert!(brief.contains("Prices always include tax.") && brief.contains("Report a finding when these words are about another case"), "{brief}");
+}
+
+#[test]
+fn an_answer_that_is_not_in_the_words_of_the_owner_is_refused() {
+    for (mode, why) in [
+        ("wrong", "the quote is not in decisions/tax.md: \"Prices never include tax.\""),
+        ("short", "is too short to show what you decided"),
+        ("old", "decisions/old.md, and its status is not Accepted"),
+        ("task", "repair.toml: schema:"),
+        ("gone", "decisions/gone.md, which is no file with decisions of yours"),
+        ("out", "which is no file with decisions of yours"),
+    ] {
+        let f = with_decisions(&format!("answer-{mode}"));
+        assert_eq!(f.run(&format!("a=ask-once plan=answer-{mode}")), ["a blocked"], "{mode}");
+        assert!(f.why("a").contains(why), "{mode}: {}", f.why("a"));
+        assert!(load_record(&f.repo, "a").unwrap().unwrap().answered.is_empty());
+    }
+}
+
+#[test]
+fn a_task_that_asked_nothing_gets_no_answer_from_a_decision() {
+    let f = with_decisions("answer-to-nothing");
+    // The gate refuses the work, and no attempt is left.
+    assert_eq!(f.run("a=no plan=answer-right"), ["a blocked"]);
+    assert!(f.why("a").contains("the task asked no question"), "{}", f.why("a"));
+}
+
+#[test]
+fn when_the_earlier_words_do_not_help_the_owner_gets_the_question_with_both() {
+    let f = with_decisions("answer-does-not-help");
+    assert_eq!(f.run("a=block plan=answer-right"), ["a blocked"]);
+    assert_eq!((f.workers().join(" "), f.planners()), ("a a".into(), 1));
+    let page = f.questions("page").2;
+    assert!(page.contains("pdd answered an earlier question with your words") && page.contains("Prices always include tax."), "{page}");
+}

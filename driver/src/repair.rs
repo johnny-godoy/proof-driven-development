@@ -13,7 +13,7 @@ use crate::git::{git_bytes, git_line};
 use crate::operation::{load_record, OpRecord};
 use crate::postponed::path_of;
 use crate::start::KindPlan;
-use crate::unit_state::{parse_unit, unit_ids, unit_text, KINDS};
+use crate::unit_state::{file_text, parse_unit, unit_ids, unit_text, KINDS};
 use crate::waits::{in_order, is_merged, Plan, Records};
 use pdd_core::facts::decide::ExecAllowedOutput;
 use pdd_core::plan_repair::decide::{repair_counts, ExecTask};
@@ -45,12 +45,27 @@ pub struct NewTask {
     pub text: String,
 }
 
+/// A question of a session that pdd answered with words that the owner wrote before (decision 0015).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answered {
+    pub question: String,
+    /// The file that has the words, in the commit that the run started from.
+    pub file: String,
+    pub quote: String,
+    /// The words of the planner: why the quote settles the question.
+    pub why: String,
+}
+
 /// What a planner proposes, `repair.toml` in its folder, after its schema check.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Proposed {
     pub(crate) repair: String,
     pub(crate) why: String,
+    #[serde(default)]
     pub(crate) task: Vec<ProposedTask>,
+    pub(crate) file: Option<String>,
+    pub(crate) quote: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,6 +174,84 @@ pub(crate) struct Checked {
     pub(crate) repair: Repair,
 }
 
+/// What the core needs to check a repair, beside the two plans.
+struct Question {
+    units: Vec<(String, Vec<String>)>,
+    kinds: Vec<String>,
+    protected: Vec<String>,
+    most: u64,
+}
+
+impl Question {
+    fn new(repo: &Path, config: &Config, kinds: &[KindPlan], plan: &Plan) -> Result<Question, String> {
+        Ok(Question {
+            units: units_as_tasks(repo, &plan.commit)?,
+            kinds: kinds.iter().filter(|k| !k.gates.is_empty() && !is_of_a_unit(&k.kind)).map(|k| k.kind.clone()).collect(),
+            protected: protected_paths(repo, config, &plan.commit)?,
+            most: config.project.plan.most_new_tasks(),
+        })
+    }
+
+    fn exec(&self, plan: &Plan) -> Result<Vec<ExecTask>, String> {
+        let units = self.units.iter().map(|(name, waits)| Ok(unit_task(name, waits)));
+        units.chain(plan.operations.iter().map(exec_task)).collect()
+    }
+
+    /// Ask the core.
+    fn counts(&self, before: &Plan, after: &Plan, stuck: &str, repaired: u32) -> Result<bool, String> {
+        let list = self.protected.iter().map(|p| entry_parts(p).map(ExecAllowedOutput::Directory)).collect::<Result<Vec<_>, _>>()?;
+        let kinds = self.kinds.iter().map(|k| bytes(k)).collect();
+        Ok(repair_counts(&self.exec(before)?, &self.exec(after)?, &bytes(stuck), &kinds, &list, self.most, repaired))
+    }
+}
+
+/// The words of a text without its line breaks and other space, so a quote may be broken into lines in another way.
+fn words(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a decision says in its header that it counts no more, or not yet. A file without such a header counts.
+fn is_out_of_force(text: &str) -> bool {
+    let status = text.lines().find_map(|l| l.trim().strip_prefix("| Status |"));
+    status.is_some_and(|s| !s.trim().trim_end_matches('|').trim().eq_ignore_ascii_case("accepted"))
+}
+
+/// Check an answer from a decision. The core gets the same plan twice, because the answer changes no plan, and it says whether a
+/// repair may still happen (duties G9 and G11).
+pub(crate) fn check_answer(
+    repo: &Path,
+    config: &Config,
+    kinds: &[KindPlan],
+    plan: &Plan,
+    record: &OpRecord,
+    proposed: &Proposed,
+) -> Result<Answered, String> {
+    let (Some(file), Some(quote)) = (&proposed.file, &proposed.quote) else { return Err("the answer names no file or no words".into()) };
+    if record.pending.as_ref().is_none_or(|p| p.event != "NeedInfo") {
+        return Err("the task asked no question, so no decision can answer it".into());
+    }
+    let is_there = file_names(repo, &plan.commit)?.lines().any(|f| f == file);
+    // The schema has the same rule. A planner must not take the words of a task or of the code for yours.
+    let is_of_the_owner = ["decisions/", "requirements/"].iter().any(|d| file.starts_with(d));
+    let text = if is_there && is_of_the_owner { file_text(repo, &plan.commit, file)? } else { None };
+    let text = text.ok_or_else(|| format!("the answer quotes {file}, which is no file with decisions of yours"))?;
+    if is_out_of_force(&text) {
+        return Err(format!("the answer quotes {file}, and its status is not Accepted"));
+    }
+    let quote = words(quote);
+    if quote.split(' ').count() < 3 {
+        return Err(format!("the quote \"{quote}\" is too short to show what you decided"));
+    }
+    if !words(&text).contains(&quote) {
+        return Err(format!("the quote is not in {file}: \"{quote}\""));
+    }
+    if !Question::new(repo, config, kinds, plan)?.counts(plan, plan, &record.operation, record.repaired)? {
+        return Err(why_refused(&[], &[], &[], 0, record.repaired));
+    }
+    let question = record.failure_log.clone().unwrap_or_default();
+    Ok(Answered { question, file: file.clone(), quote, why: proposed.why.trim().into() })
+}
+
 /// Build the plan after this repair, and ask the core whether it counts. An error says why not, in plain words.
 pub(crate) fn check(
     repo: &Path,
@@ -193,22 +286,10 @@ pub(crate) fn check(
     add_one(&mut operations, stuck, tasks.iter())?;
     let after = Plan { commit: plan.commit.clone(), operations: in_order(operations)? };
 
-    let units = units_as_tasks(repo, &plan.commit)?;
-    let exec = |plan: &Plan| -> Result<Vec<ExecTask>, String> {
-        let mut all: Vec<ExecTask> = units.iter().map(|(name, waits)| unit_task(name, waits)).collect();
-        for op in &plan.operations {
-            all.push(exec_task(op)?);
-        }
-        Ok(all)
-    };
     let new: Vec<&Operation> = after.operations.iter().filter(|o| plan.get(&o.id).is_none()).collect();
-    let known: Vec<&str> = kinds.iter().filter(|k| !k.gates.is_empty() && !is_of_a_unit(&k.kind)).map(|k| k.kind.as_str()).collect();
-    let protected = protected_paths(repo, config, &plan.commit)?;
-    let list = protected.iter().map(|p| entry_parts(p).map(ExecAllowedOutput::Directory)).collect::<Result<Vec<_>, _>>()?;
-    let most = config.project.plan.most_new_tasks();
-    let known_bytes = known.iter().map(|k| bytes(k)).collect();
-    if !repair_counts(&exec(plan)?, &exec(&after)?, &bytes(stuck), &known_bytes, &list, most, record.repaired) {
-        return Err(why_refused(&new, &known, &protected, most, record.repaired));
+    let question = Question::new(repo, config, kinds, plan)?;
+    if !question.counts(plan, &after, stuck, record.repaired)? {
+        return Err(why_refused(&new, &question.kinds, &question.protected, question.most, record.repaired));
     }
     let base = record.base.clone().ok_or("the stuck task has no commit that it started from")?;
     let cause = record.pending.as_ref().map(|p| p.why.clone()).unwrap_or_default();
@@ -216,7 +297,7 @@ pub(crate) fn check(
 }
 
 /// The words for a repair that the core refused. The core gives only a no, so this looks for the rule.
-fn why_refused(new: &[&Operation], kinds: &[&str], protected: &[String], most: u64, repaired: u32) -> String {
+fn why_refused(new: &[&Operation], kinds: &[String], protected: &[String], most: u64, repaired: u32) -> String {
     if repaired > 0 {
         return "pdd repaired the plan for this task once already, and nobody answered since".into();
     }
@@ -224,7 +305,7 @@ fn why_refused(new: &[&Operation], kinds: &[&str], protected: &[String], most: u
         return format!("it adds {} tasks, and the limit is {most}", new.len());
     }
     for op in new {
-        if !kinds.contains(&op.kind.as_str()) {
+        if !kinds.contains(&op.kind) {
             return format!("the new task '{}' has the kind '{}', which has no gate", op.id, op.kind);
         }
         for out in &op.outputs {

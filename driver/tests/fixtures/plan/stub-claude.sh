@@ -26,6 +26,7 @@ echo "+$op $position" >> "$notes/sessions"
 if [ "$position" = reviewer ]; then
     case $mode in
         slow) sleep 0.5 ;;
+        keep-brief) cp "$brief" "$notes/reviewer-brief" ;;
         hang) echo $$ >> "$notes/pids"; sleep 60 ;;
         finds-any) findings="\"$op.txt:1: a problem.\"" ;;
         finds-*)
@@ -39,6 +40,13 @@ elif [ "$position" = planner ]; then
     say() { printf 'repair = "%s"\nwhy = "It needs other work first."\n' "$1"; }
     case $mode in
         add) { say add-task; new first; } > repair.toml ;;
+        answer-*)
+            file=decisions/tax.md quote='Prices always include\ntax.'
+            case ${mode#answer-} in
+                wrong) quote='Prices never include tax.' ;; short) quote='Prices always' ;; old) file=decisions/old.md ;;
+                task) file=plan/operations/a.toml quote='Write yes.' ;; gone) file=decisions/gone.md ;; out) file=decisions/../start.txt ;;
+            esac
+            printf 'repair = "answer"\nwhy = "You decided it."\nfile = "%s"\nquote = "%s"\n' "$file" "$quote" > repair.toml ;;
         nested) { say add-task; new "for-$op"; } > repair.toml ;;
         # `one` comes first, although it stands second.
         split) { say split; new two; echo 'after = ["one"]'; new one; } > repair.toml ;;
@@ -60,6 +68,7 @@ elif [ "$position" = planner ]; then
 else
     case $mode in
         pass) echo yes >> "$op.txt" ;;
+        no) echo no > "$op.txt" ;;
         # Stuck until the file of another task is there.
         needs-*) if [ -e "${mode#needs-}.txt" ]; then cat "${mode#needs-}.txt" >> "$op.txt"
             else write need-info; echo "-$op $position" >> "$notes/sessions"; exit 0; fi ;;

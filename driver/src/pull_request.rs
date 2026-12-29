@@ -91,9 +91,12 @@ fn of_task(repo: &Path, config: &Config, head: &str, record: &OpRecord) -> Resul
         limits.extend(not_reviewed(&part.no_reviewer.iter().cloned().collect::<Vec<_>>()).into_iter().chain(concerns(part)).map(of));
     }
     limits.push("A test looks at examples, and not at every case.".into());
+    let any = |is: fn(&OpRecord) -> bool| is(record) || parts.iter().any(|p| is(p));
+    let quoted =
+        if any(|r| !r.answered.is_empty()) { "Whether your earlier words fit the question that pdd answered with them. " } else { "" };
     let parts = Parts {
         lead: format!("The task: {}", plain(&task.task)),
-        decide: decide_merge(record.no_reviewer.is_some() || parts.iter().any(|p| p.no_reviewer.is_some())),
+        decide: format!("{quoted}{}", decide_merge(any(|r| r.no_reviewer.is_some()))),
         approved: format!("The task file `{path}`"),
         changes: [repaired(repo, &records, record, &parts)?, words_of_session(record), postponed(&task, record)].concat(),
         strength,
@@ -177,12 +180,20 @@ fn words_of_session(record: &OpRecord) -> Vec<String> {
 
 /// How pdd changed the plan for this work, and what each new task did. First of all, the files that no task of the owner names.
 fn repaired(repo: &Path, records: &Records, record: &OpRecord, parts: &[&OpRecord]) -> Result<Vec<String>, String> {
+    let of: Vec<&OpRecord> = std::iter::once(record).chain(parts.iter().copied()).collect();
+    let mut lines = Vec::new();
+    for r in &of {
+        lines.extend(r.answered.iter().map(|a| {
+            format!(
+                "**pdd answered a question of `{}` with your earlier words.** It asked: {} You wrote in `{}`: \"{}\" The planner says: {}",
+                r.operation, plain(&a.question), a.file.replace('`', ""), plain(&a.quote), plain(&a.why)
+            )
+        }));
+    }
     if record.repairs.is_empty() {
-        return Ok(vec![]);
+        return Ok(lines);
     }
     let plan = read_plan(repo)?;
-    let mut lines = Vec::new();
-    let of: Vec<&OpRecord> = std::iter::once(record).chain(parts.iter().copied()).collect();
     for r in &of {
         let files = files_nobody_named(&plan, r)?;
         if !files.is_empty() {

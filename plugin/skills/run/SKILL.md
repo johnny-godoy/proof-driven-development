@@ -84,7 +84,9 @@ A merge must keep the commit in the history of the branch that is checked out he
 not see the merge, and the next tasks wait for ever. After a merge there, the user pulls before the next run.
 
 When a task gets stuck, a planner session looks at it once and can add tasks before it. Tell the user which tasks pdd added and for which
-one: each is in `operations`, and `pdd plan` marks it as "task that pdd added". The pull request says why. When no repair helped, the
+one: each is in `operations`, and `pdd plan` marks it as "task that pdd added". The pull request says why. The planner can also
+answer a question with words that the user wrote before in `decisions/` or `requirements/`. The pull request shows the question and the
+words: ask the user to check that they fit. When no repair helped, the
 task is `blocked`, and the question says what the planner found.
 
 For the whole plan, `end` is `plan`, and `operations` has one entry for each task. `wait_for_each_other` lists tasks

@@ -14,6 +14,7 @@ use crate::gates::{checkout, TempDir};
 use crate::git::git_bytes;
 use crate::operation::{new_mark, nonce, now, Finding, OpRecord, Settings, Start};
 use crate::own_writes::OwnWrites;
+use crate::repair::Answered;
 use crate::unit_branch::{session_folder, visible_change};
 use crate::worker::{real_parents, write_session_files, Brief, WorkerEnd, AGENT_COPY, SCHEMA_COPY};
 use pdd_core::facts::decide::ExecReviewEnd;
@@ -115,7 +116,7 @@ pub(crate) fn begin_review(
         failure_log: None,
         answer: None,
         change: Some(CHANGE.into()),
-        decided: record.decided.clone(),
+        decided: [record.decided.clone(), answers_from_decisions(record)].concat(),
     };
     let brief_path = write_session_files(dir.path(), &brief, &agent.text)
         .map_err(|ps| ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "))?;
@@ -191,4 +192,15 @@ fn finish(
     record.failure_log = why;
     writes.store(record)?;
     Ok(end)
+}
+/// The reviewer looks at each one with fresh eyes, because no program can see whether a quote fits a question.
+fn answers_from_decisions(record: &OpRecord) -> Vec<String> {
+    let line = |a: &Answered| {
+        format!(
+            "No finding, but an answer that pdd took from an earlier decision. The session asked: {} pdd answered with the owner's words in \
+             {}: \"{}\" Report a finding when these words are about another case.",
+            a.question, a.file, a.quote
+        )
+    };
+    record.answered.iter().map(line).collect()
 }
