@@ -16,8 +16,9 @@ The user asked for: $ARGUMENTS (one task id, one unit id, or nothing for the who
   checked it.
 - Do not change any file of the repository while pdd runs, and tell the user the same. pdd cannot tell their change from
   one of a session, and it throws its results away.
-- Never change a file in `plan/` other than `plan/operations/` and `plan/units/`. They are pdd's records, and it stops when they do not
-  fit.
+- Never change a file in `plan/` other than `plan/operations/`, `plan/units/` and `plan/steps.toml`. They are pdd's records, and it stops
+  when they do not fit.
+- When the user asks what is done or what comes next, run `pdd plan`. It draws the whole plan on a page. Give them the path of the page.
 - The user reads and merges. Push only what they said yes to. Merge only when they ask for it, and never tell them that a change is good because the
   gates passed.
 </rules>
