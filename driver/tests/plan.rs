@@ -1179,3 +1179,67 @@ fn every_control_of_the_check_that_nothing_is_late_behaves_as_expected() {
     }
     assert!(seen.0 >= 5 && seen.1 >= 9, "{seen:?}");
 }
+
+const STEPS: &str = r#"
+title = "A shop"
+[[step]]
+id = "sell"
+title = "People can buy"
+after = ["b"]
+[[step]]
+id = "open-the-shop"
+title = "The shop is open"
+after = ["sell"]
+"#;
+
+/// The boxes of the page that `pdd plan` writes, as "id state".
+fn boxes(f: &Fixture, name: &str) -> Vec<String> {
+    let directory = f.repo.parent().unwrap().join(format!("{}-{name}", f.repo.file_name().unwrap().to_str().unwrap()));
+    let _ = fs::remove_dir_all(&directory);
+    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("plan").arg(&directory).current_dir(&f.repo).output().unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let page = fs::read_to_string(directory.join("plan.html")).unwrap();
+    let data = page.lines().find_map(|l| l.strip_prefix("const D = ")).unwrap().trim_end_matches(';');
+    let json: serde_json::Value = serde_json::from_str(data).unwrap();
+    let text = |n: &serde_json::Value, k: &str| n[k].as_str().unwrap().to_string();
+    json["nodes"].as_array().unwrap().iter().map(|n| format!("{} {}", text(n, "id"), text(n, "state"))).collect()
+}
+
+#[test]
+fn the_picture_of_the_plan_shows_what_each_task_does_and_the_steps_after_it() {
+    let f = fixture("picture", 1, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"]), ("c", &[], &[], &["c.txt"])]);
+    fs::write(f.repo.join("plan/steps.toml"), STEPS).unwrap();
+    git(&f.repo, &["add", "-Af", "plan/steps.toml"]);
+    git(&f.repo, &["commit", "-qm", "the steps"]);
+    assert_eq!(boxes(&f, "new"), ["a next", "c next", "b waits", "sell waits", "open-the-shop waits"]);
+    f.run("c=block");
+    assert_eq!(boxes(&f, "run"), ["a you", "c you", "b waits", "sell waits", "open-the-shop waits"]);
+    f.merge("a");
+    assert_eq!(boxes(&f, "merged"), ["a done", "c you", "b next", "sell waits", "open-the-shop waits"]);
+}
+
+#[test]
+fn a_pull_request_shows_only_the_part_of_the_plan_around_its_work() {
+    let f = fixture("neighbourhood", 1, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"]), ("c", &["b"], &[], &["c.txt"]), ("d", &[], &[], &["d.txt"])]);
+    f.run("");
+    let text = |op: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(["pull-request", op]).current_dir(&f.repo).output().unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        fs::read_to_string(json["text"].as_str().unwrap_or_else(|| panic!("{json}"))).unwrap()
+    };
+    let a = text("a");
+    assert!(a.contains("**This pull request:** A. **After it:** B (waits).\n\n## What changes"), "{a}");
+    assert!(a.contains("n0[\"A\"]:::here") && a.contains("n0 --> n1") && !a.contains("\"… C\""), "{a}");
+    assert!(!text("d").contains("in the plan"), "work that stands alone has no picture");
+    fs::write(f.repo.join("plan/steps.toml"), STEPS.replace("\"b\"", "\"gone\"")).unwrap();
+    git(&f.repo, &["add", "-Af", "plan/steps.toml"]);
+    git(&f.repo, &["commit", "-qm", "a wrong step"]);
+    assert!(text("a").contains("pdd cannot draw the plan: 'sell' comes after 'gone'"), "{}", text("a"));
+}
+
+#[test]
+fn the_plan_of_this_repository_can_be_drawn() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let config = pdd_driver::config::load(repo).unwrap();
+    pdd_driver::plan_picture::picture(repo, &config).unwrap().near(&strings(&["release"])).unwrap();
+}

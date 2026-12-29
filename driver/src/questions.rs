@@ -414,6 +414,16 @@ impl Waiting {
         self.groups.iter().map(|g| g.questions.len()).sum()
     }
 
+    /// Each operation and unit with an open question.
+    pub(crate) fn waits_for_owner(&self) -> BTreeSet<String> {
+        let name = |g: &Group| match &g.about {
+            // A step of a unit has the name of the unit before its dot.
+            About::Block { operation, .. } => operation.split('.').next().unwrap_or_default().to_string(),
+            About::Unit { unit, .. } => unit.clone(),
+        };
+        self.groups.iter().map(name).collect()
+    }
+
     /// The groups of the first page. The order stays, and a block with more than seven findings gets a page of its own.
     fn first_page(&self) -> &[Group] {
         let mut sum = 0;

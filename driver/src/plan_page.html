@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The plan</title>
+<style>
+:root{--bg:#f7f9fb;--ink:#10223a;--soft:#4a5d73;--line:#8fa0b0;--card:#fff;--done:#dff0df;--done-l:#2c6b2f;--now:#d9eefb;--now-l:#1c6f9e;--you:#ffe6d1;--you-l:#a84300;--waits:#eef1f4;--waits-l:#66798c;--hot:#a84300}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1824;--ink:#e8eef6;--soft:#b3c0ce;--line:#5b6e82;--card:#17263a;--done:#17351f;--done-l:#7cc383;--now:#12354a;--now-l:#6cc0ee;--you:#46260f;--you-l:#ffb27a;--waits:#1a2735;--waits-l:#8496a8;--hot:#ffb27a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Inter,system-ui,"DejaVu Sans",sans-serif}
+header,main{max-width:1240px;margin:auto;padding:20px 24px}h1{font-size:28px;margin:0 0 4px;text-wrap:balance}#sum{color:var(--soft);margin:0 0 14px;max-width:75ch}
+#bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--waits);border:1px solid var(--line);margin-bottom:14px}#bar span{display:block}
+#keys{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:0;padding:0;list-style:none;font-size:15px}
+.key{display:inline-block;width:22px;height:18px;border-radius:5px;border:2px solid;margin-right:6px;vertical-align:-3px}
+label{display:inline-flex;gap:8px;align-items:center;min-height:32px;cursor:pointer}input{width:20px;height:20px}
+#map{position:relative;padding-bottom:60px}#lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#lines path{fill:none;stroke:var(--line);stroke-width:1.5;opacity:.55}#lines path.hot{stroke:var(--hot);stroke-width:3;opacity:1}
+.picked #lines path:not(.hot){opacity:.12}
+.row{display:flex;flex-wrap:wrap;gap:16px;margin:0 0 44px;padding:0;list-style:none;justify-content:center;position:relative}
+.box{font:inherit;color:var(--ink);text-align:left;width:216px;min-height:72px;height:100%;border:2px solid var(--waits-l);border-radius:10px;background:var(--card);padding:9px 12px;cursor:pointer;display:block}
+.box b{display:block;line-height:1.3;overflow-wrap:anywhere}.box small{display:block;color:var(--soft);font-size:13.5px;margin-top:4px}
+.done{background:var(--done);border-color:var(--done-l)}.now{background:var(--now);border-color:var(--now-l)}.you{background:var(--you);border-color:var(--you-l);border-width:3px}.next{background:var(--card);border-color:var(--ink)}.waits{background:var(--waits);border-color:var(--waits-l);border-style:dashed}
+.picked .box:not(.near){opacity:.45}.box[aria-pressed=true]{outline:4px solid var(--hot);outline-offset:2px}
+:focus-visible{outline:3px solid var(--hot);outline-offset:3px}
+#more{position:sticky;bottom:0;background:var(--card);border-top:2px solid var(--line);padding:14px 24px}#more[hidden]{display:none}#more div{max-width:1190px;margin:auto}#more h2{font-size:19px;margin:0 0 4px}#more p{margin:0 0 4px;max-width:90ch;overflow-wrap:anywhere}
+@media (max-width:560px){header,main{padding:14px 12px}.row{gap:10px;margin-bottom:34px}.row li{width:calc(50% - 5px)}.box{width:100%;padding:8px 9px;font-size:14.5px}#more{padding:12px}}
+</style>
+</head>
+<body>
+<header>
+<h1 id="title"></h1>
+<p id="sum"></p>
+<div id="bar" aria-hidden="true"></div>
+<ul id="keys"></ul>
+</header>
+<main>
+<div id="map"><svg id="lines" aria-hidden="true"></svg><div id="rows"></div></div>
+</main>
+<section id="more" aria-live="polite" aria-label="The part that you chose" hidden><div><h2></h2><p></p><p></p><p></p></div></section>
+<script>
+const D = {{DATA}};
+const $ = i => document.getElementById(i), el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const STATES = { done: ['✓', 'done'], now: ['▶', 'in work'], you: ['●', 'waits for you'], next: ['○', 'can start'], waits: ['…', 'waits for others'] };
+const by = new Map(D.nodes.map(n => [n.id, n])), of = s => D.nodes.filter(n => n.state === s);
+let picked = null, hide = false;
+document.title = $('title').textContent = D.title;
+$('sum').textContent = `${of('done').length} of ${D.nodes.length} parts are done. Work goes from the top to the bottom. Choose a box to see what comes before and after it.`;
+for (const [s, [sign, word]] of Object.entries(STATES)) {
+  const part = el('span', s); part.style.flex = of(s).length; $('bar').append(part);
+  const li = el('li'); li.append(el('span', 'key ' + s), `${sign} ${word}: ${of(s).length}`); $('keys').append(li);
+}
+const li = el('li'), label = el('label'), box = el('input'); box.type = 'checkbox'; box.id = 'hide';
+label.append(box, 'Hide what is done'); li.append(label); $('keys').append(li);
+box.addEventListener('change', () => { hide = box.checked; build(); });
+const names = ids => ids.map(i => by.get(i).title).join(', ') || 'nothing';
+const followers = n => D.nodes.filter(o => o.after.includes(n.id)).map(o => o.id);
+function build() {
+  const rows = $('rows'); rows.replaceChildren();
+  const shown = D.nodes.filter(n => !(hide && n.state === 'done'));
+  for (const r of [...new Set(shown.map(n => n.row))].sort((a, b) => a - b)) {
+    const ul = el('ul', 'row');
+    for (const n of shown.filter(n => n.row === r)) {
+      const item = el('li'), b = el('button', 'box ' + n.state); b.id = 'box-' + n.id; b.type = 'button';
+      b.append(el('b', null, n.title), el('small', null, `${STATES[n.state].join(' ')} · ${n.kind}`));
+      b.addEventListener('click', () => { picked = picked === n.id ? null : n.id; mark(); });
+      item.append(b); ul.append(item);
+    }
+    rows.append(ul);
+  }
+  if (picked && !$('box-' + picked)) picked = null;
+  mark();
+}
+function mark() {
+  const n = by.get(picked), near = n ? new Set([n.id, ...n.after, ...followers(n)]) : new Set();
+  $('map').classList.toggle('picked', !!n);
+  for (const b of document.querySelectorAll('.box')) {
+    b.classList.toggle('near', near.has(b.id.slice(4)));
+    b.setAttribute('aria-pressed', String(b.id.slice(4) === picked));
+  }
+  $('more').hidden = !n;
+  if (n) {
+    const [h, ...p] = $('more').firstChild.children;
+    h.textContent = `${n.title} (${STATES[n.state][1]})`;
+    p[0].textContent = n.about; p[1].textContent = 'Before it: ' + names(n.after); p[2].textContent = 'After it: ' + names(followers(n));
+  }
+  lines();
+}
+function lines() {
+  const svg = $('lines'), m = $('map').getBoundingClientRect(); svg.replaceChildren();
+  for (const n of D.nodes) for (const a of n.after) {
+    const from = $('box-' + a), to = $('box-' + n.id); if (!from || !to) continue;
+    const f = from.getBoundingClientRect(), t = to.getBoundingClientRect();
+    const x1 = f.left + f.width / 2 - m.left, y1 = f.bottom - m.top, x2 = t.left + t.width / 2 - m.left, y2 = t.top - m.top, c = Math.max(24, (y2 - y1) / 2);
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', `M${x1} ${y1}C${x1} ${y1 + c} ${x2} ${y2 - c} ${x2} ${y2}`);
+    if (a === picked || n.id === picked) p.setAttribute('class', 'hot');
+    svg.append(p);
+  }
+}
+addEventListener('resize', lines); addEventListener('load', lines);
+build();
+</script>
+</body>
+</html>

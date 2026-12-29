@@ -25,6 +25,9 @@
 //!   (proposal 0021, section 3). Print one table. The gates come from REV.
 //! - `pdd pull-request NAME`: write the title and the text of a pull request for the finished task or the unit NAME (proposal
 //!   0021, section 5). The text goes to a new file outside the repository. Print its path and the branch to push as JSON.
+//! - `pdd plan [DIRECTORY]`: write a page with a picture of the whole plan, to a new directory outside the repository. Print its
+//!   path and how much is done as JSON.
+//! - `pdd plan --near ID...`: print the part of the plan around these steps, tasks or units, as Markdown for a pull request.
 //! - `pdd decide UNIT --text N approve`: the owner read text N of the statements, and each one is right. It counts when their
 //!   branch is merged too. `more-rounds` allows all attack rounds again. `change-statements`, `change-spec` and `redo-code`
 //!   send the unit back, and need `--why TEXT`. The run that is going on takes the decision, or the next one.
@@ -74,6 +77,7 @@ const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --sa
                      pdd questions [NEW-DIRECTORY] | pdd questions --take FILE | \
                      pdd interview FILE | pdd interview --check UNIT | pdd claims [REPO] | \
                      pdd ci --base REV [REPO] | pdd pull-request NAME | \
+                     pdd plan [NEW-DIRECTORY] | pdd plan --near ID... | \
                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
 
 fn check(repo: &Path) -> ExitCode {
@@ -146,6 +150,34 @@ fn pull_request(repo: &Path, name: &str) -> ExitCode {
     };
     println!("{json}");
     ExitCode::from(code)
+}
+
+/// Draw the whole plan on a page.
+fn plan(repo: &Path, config: &Config, directory: Option<&Path>) -> Result<(Value, u8), String> {
+    use pdd_driver::plan_picture::{picture, State};
+    let all = picture(repo, config)?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let page = all.write_page(repo, directory.unwrap_or(&std::env::temp_dir().join(format!("pdd-plan-{nanos}"))))?;
+    Ok((json!({
+        "plan": all.title, "page": page, "done": all.count(State::Done), "in_work": all.count(State::Now),
+        "waits_for_you": all.count(State::You), "can_start": all.count(State::Next), "waits": all.count(State::Waits),
+    }), 0))
+}
+
+/// Print the part of the plan around some of its boxes.
+fn plan_near(repo: &Path, ids: &[&str]) -> ExitCode {
+    let ids: Vec<String> = ids.iter().map(|i| i.to_string()).collect();
+    let config = pdd_driver::config::load(repo).map_err(|p| p.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "));
+    match config.and_then(|c| pdd_driver::plan_picture::picture(repo, &c)).and_then(|p| p.near(&ids)) {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(reason) => {
+            eprintln!("{reason}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 /// The end of one operation as JSON, and the exit code that it gives.
@@ -527,6 +559,11 @@ fn main() -> ExitCode {
         ["claims", repo] => claims(&PathBuf::from(repo)),
         ["ci", "--base", base] => ci(Path::new("."), base),
         ["ci", "--base", base, repo] => ci(&PathBuf::from(repo), base),
+        ["plan"] => questions(|repo, config| plan(repo, config, None)),
+        ["plan", "--near", ids @ ..] if !ids.is_empty() => plan_near(Path::new("."), ids),
+        ["plan", directory] if !directory.starts_with('-') => {
+            questions(|repo, config| plan(repo, config, Some(Path::new(directory))))
+        }
         ["pull-request", name] => pull_request(Path::new("."), name),
         ["run"] => run(Path::new("."), None),
         ["run", op] => run(Path::new("."), Some(op)),

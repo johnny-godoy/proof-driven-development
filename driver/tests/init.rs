@@ -217,7 +217,7 @@ fn a_file_that_exists_stays_and_its_new_content_is_printed() {
     assert!(before.iter().all(|(file, text)| after[file] == *text));
     assert!(done.has_gate && done.written.len() == 7, "{done:?}");
     let not_written: BTreeMap<_, _> = done.not_written.iter().map(|n| (n.file.as_str(), n.content.as_str())).collect();
-    assert_eq!(not_written[".gitignore"], "# Files of pdd that nobody commits\n.pdd/work/\n!plan/operations/\n!plan/units/\n");
+    assert_eq!(not_written[".gitignore"], "# Files of pdd that nobody commits\n.pdd/work/\n!plan/operations/\n!plan/units/\n!plan/steps.toml\n");
     assert!(not_written["pdd.toml"].contains("code = 2"));
     assert!(done.warnings[0].contains("files in plan/"));
     assert!(done.report().1);
