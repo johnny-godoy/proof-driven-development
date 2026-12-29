@@ -1,0 +1,103 @@
+# The trusted base: every construct in verified code that a proof does not cover.
+# The axiom audit (stage0/gate_axioms.py) fails on any trusted construct in core/
+# or statements/ that has no entry here. An entry allows one construct at one
+# place: the same path, kind and line text (comments removed).
+#
+# This file changes only through a proposal that the owner accepts (CLAUDE.md).
+#
+# [[allow]]
+# path = "core/src/io.rs"
+# kind = "verifier::external_body"
+# line = "#[verifier::external_body]"
+# reason = "Reads a file; the boundary is tested, not proved."
+# proposal = "proposals/NNNN-title.md"
+#
+# Trusted tools, pinned in stage0/pins.toml: the Verus verifier and its vstd
+# library, the Z3 solver shipped with it, and the Rust toolchain it requires.
+
+allow = []
+
+# The paths where a change could be visible to a person. A change there says in a commit how it is shown
+# (stage0/gate_shown.py). A path that ends in "/" is a directory.
+[shown]
+paths = ["driver/src/", "plugin/", "scripts/render_questionnaire.py"]
+proposal = "proposals/0015-visible-change-needs-a-recording.md"
+
+# The floor of mutants per unit (stage0/gate_mutant_count.py). CI generates the mutants before the gates run, so a
+# weakened generator would show as fewer mutants. Raise a floor when a unit gains mutants; lower one only through a
+# proposal that the owner accepts.
+# CI also reads from here which units there are, the file and the functions that it mutates, and how many jobs share the
+# spec mutants and the code mutants of a unit (proposal 0018).
+[[mutants]]
+unit = "machine"
+file = "core/src/machine/step.rs"
+functions = ["step"]
+spec = 121
+red_team = 39
+code = 80
+proposal = "proposals/0003-ci-generates-mutants.md"
+
+[[mutants]]
+unit = "receipts"
+file = "core/src/receipts/chain.rs"
+functions = ["append", "verify"]
+spec = 25
+red_team = 18
+code = 4
+proposal = "proposals/0005-receipt-hash-chain.md"
+
+[[mutants]]
+unit = "gate_plan"
+file = "core/src/gate_plan/plan.rs"
+functions = ["plan", "verdict", "gate_broken", "retry_budget"]
+spec = 51
+red_team = 18
+code = 10
+proposal = "proposals/0007-gate-plan.md"
+
+[[mutants]]
+unit = "events"
+file = "core/src/events/filter.rs"
+functions = ["phase_after", "filtered_step"]
+spec = 12
+red_team = 16
+code = 5
+proposal = "proposals/0009-driver-runs-one-operation.md"
+
+[[mutants]]
+unit = "facts"
+file = "core/src/facts/decide.rs"
+functions = ["every_finding_disposed", "disposition_complete", "repair_valid", "part_is_name", "path_allowed"]
+spec = 35
+red_team = 28
+code = 20
+proposal = "proposals/0010-driver-runs-a-real-operation.md"
+
+[[mutants]]
+unit = "ready"
+file = "core/src/ready/decide.rs"
+functions = ["plan_accepted", "predecessors_done", "outputs_overlap", "free_capacity"]
+spec = 21
+red_team = 26
+code = 2
+proposal = "proposals/0011-several-operations-at-once.md"
+
+[[mutants]]
+unit = "unit_loop"
+file = "core/src/unit_loop/decide.rs"
+functions = ["new_unit", "next_work", "after"]
+spec_parts = 2
+code_parts = 3
+spec = 351
+red_team = 46
+code = 281
+proposal = "proposals/0014-full-loop-in-the-driver.md"
+
+[[mutants]]
+unit = "plan_repair"
+file = "core/src/plan_repair/decide.rs"
+functions = ["tasks_kept", "all_listed", "repair_accepted"]
+spec = 20
+red_team = 19
+code = 9
+proposal = "proposals/0023-plan-that-repairs-itself.md"

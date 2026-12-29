@@ -1,0 +1,15 @@
+# Two parts with evidence, and nothing says how they fit together.
+expect = 'no link says how it fits together'
+[files]
+"claims/control.toml" = '''
+claim = "A claim."
+source = "requirements/library.toml"
+[[part]]
+name = "rule"
+says = "Something."
+proof = "statements/library/debt_refuses_every_book.rs"
+[[part]]
+name = "driver"
+says = "Something."
+missing = "Nobody wrote it yet."
+'''

@@ -1,0 +1,98 @@
+# Questionnaire 0016: what the plan may change without the owner.
+# The source of questionnaires/0016-plan-that-repairs-itself.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0016-plan-that-repairs-itself.toml
+
+id = "0016"
+title = "Questionnaire 0016"
+subtitle = "The plan repairs itself: what pdd may change without you"
+source = "proposals/0023-plan-that-repairs-itself.md"
+intro = "Today every task that gets stuck waits for you. In the next step, an agent called the planner may repair the plan the first time: split a task that is too big, or add a task that is missing. It can never remove a task, a check or a wait, and it can never touch protected files or approved statements. A proved function refuses that. When the same task gets stuck again, pdd asks you. These questions are about the rest. The last one has no answer chosen yet."
+
+[[section]]
+id = "stuck"
+title = "When a task gets stuck"
+
+[[section]]
+id = "later"
+title = "Problems that you postpone"
+
+[[section]]
+id = "accept"
+title = "Your approval"
+
+[[question]]
+id = "one-pull-request-for-a-split"
+section = "stuck"
+title = "A split task comes back as one pull request"
+question = "When pdd splits a task into smaller ones, should you get one pull request with one commit for each part?"
+example = "\"Add a search page\" failed three times. pdd splits it into \"search the titles\", \"show the results\" and the original task, which now only joins them and checks everything. You read three small commits, and merge once."
+default = "Yes. One pull request, one commit for each part."
+alternatives = ["No. One pull request for each part. The next part waits until I merge."]
+path.default = ["The task is split", "Part 1, part 2, the whole", "You: read three commits, merge once"]
+path.1 = ["The task is split", "Part 1", "You: merge", "Part 2", "You: merge", "The whole", "You: merge"]
+
+[[question]]
+id = "answer-from-your-decisions"
+section = "stuck"
+title = "pdd may use an answer that you already gave"
+question = "When a session asks something that you decided earlier, may pdd answer with a quote of your decision and go on?"
+example = "A session asks: \"Do prices include tax?\" In the interview you wrote: \"Prices always include tax.\" pdd checks that these words are in your file, gives them to the session, and shows the question and the quote in the pull request. The danger: the quote is real, but it was about another case."
+default = "Yes, with the exact quote. I see it in the pull request."
+alternatives = ["No. Every question comes to me."]
+path.default = ["A session asks", "pdd finds your words", "The work goes on", "You: see the quote before you merge"]
+path.1 = ["A session asks", "You: give the same answer again", "The work goes on"]
+
+[[question]]
+id = "new-task-for-another-file"
+section = "stuck"
+title = "A new task may change a file that you did not name"
+question = "May pdd add a task for a file that is in none of your tasks?"
+example = "Your task may change only \"search.py\". It turns out that \"database.py\" needs a new function first. pdd adds a small task for \"database.py\", with its own checks and review. Protected files and approved statements stay out of reach."
+default = "Yes. The pull request says so at the top."
+alternatives = ["No. It asks me first."]
+path.default = ["\"database.py\" must change too", "pdd adds a small task", "The work goes on", "You: read both changes"]
+path.1 = ["\"database.py\" must change too", "You: allow it", "The work goes on"]
+
+[[question]]
+id = "at-most-four-new-tasks"
+section = "stuck"
+title = "At most four new tasks for one stuck task"
+question = "Should pdd ask you when a repair needs more than four new tasks?"
+example = "Each new task uses sessions of your subscription. A task that needs six more was probably not clear, so your answer helps more than the sessions. You can change the number in \"pdd.toml\"."
+default = "Yes. Four, and then it asks me."
+alternatives = ["No. Two, and then it asks me."]
+path.default = ["A task gets stuck", "Up to four new tasks: the work goes on", "More: pdd asks you"]
+path.1 = ["A task gets stuck", "Up to two new tasks: the work goes on", "More: pdd asks you"]
+
+[[question]]
+id = "postponed-problem-starts-by-itself"
+section = "later"
+title = "A postponed problem comes back by itself"
+question = "Should pdd start the fix by itself when nothing else can start, and at the latest one week before its date?"
+example = "The reviewer finds that search is slow with many books. You postpone it to 30 January. If a session is free on 10 January, pdd fixes it then. Else it goes before other new work from 23 January. If you postponed it because it must wait for another task, it also waits for that task."
+default = "Yes. When a session is free, and at the latest a week before."
+alternatives = ["No. It starts only on its date."]
+path.default = ["You: postpone it to 30 January", "A session is free on 10 January", "pdd fixes it", "You: merge in time"]
+path.1 = ["You: postpone it to 30 January", "30 January: the fix starts", "It is late, so merges of the same files stop"]
+
+[[question]]
+id = "late-problem-stops-the-same-files"
+section = "later"
+title = "A late problem stops merges of the same files"
+question = "After the date, should pdd stop only the changes of files that the original task could change?"
+example = "The slow search was found in a task for \"search.py\" and is late now. A pull request that changes \"search.py\" does not pass until the problem is fixed or you set a new date. A pull request for the start page passes."
+default = "Yes. Only the same files."
+alternatives = ["No. Every merge stops until it is fixed or has a new date."]
+path.default = ["The date passes", "A change of \"search.py\" stops", "A change of the start page passes"]
+path.1 = ["The date passes", "Every change stops", "You: fix it or set a new date"]
+
+[[question]]
+id = "accept-the-proposal"
+section = "accept"
+must_choose = true
+title = "Build it"
+question = "Do you accept the proposal \"The plan repairs itself\", with your answers above and its changes to protected files?"
+example = "The protected changes are: the format of a repair and the list of the four repairs, new fields in the formats of a task and of \"pdd.toml\", a check that nothing is late, and an example of bad work for each. The files that run CI do not change. You approve the statements of the proved function separately."
+default = "Yes. Build it, with my answers above."
+alternatives = ["No. I wrote below what must change."]
+no_picture = "The question is about the whole proposal. The pictures above show what each part does."

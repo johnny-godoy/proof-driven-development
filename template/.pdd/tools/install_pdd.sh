@@ -1,0 +1,1 @@
+../../../plugin/skills/setup/install_pdd.sh

@@ -1,0 +1,7 @@
+name = "lint"
+kinds = ["docs"]
+when = "every-commit"
+cost_rank = 10
+command = ["python3", "stage0/run.py"]
+inputs = ["core/**/*.rs"]
+negative_controls = ["bad-format"]
