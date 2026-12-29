@@ -1,0 +1,15 @@
+{
+  "status": "done",
+  "outputs": [],
+  "events": [],
+  "notes": [
+    "Ran the script twice in a copy of the checkout: exit code 0 both times, both headings, outputs and exit codes, no configuration problem, no new file in git status.",
+    "Ran the same two projects through `pdd plan`, which already reads the plan: the good plan is accepted with exit code 0, and the circle is refused with its reason and exit code 1. So the operation files are valid for the later change.",
+    "Dropped candidate: the script accepts every exit code of `pdd check`. The task asks that it prints what it gets and does not judge it, and its captions claim no result.",
+    "Dropped candidate: the commit does not turn off commit.gpgsign. The other scripts in evidence/ commit in the same way, and the script then ends with an error, as the task asks when it cannot make a repository."
+  ],
+  "concerns": [],
+  "deviations": [],
+  "findings": [],
+  "open_questions": []
+}
