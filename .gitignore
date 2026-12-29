@@ -15,6 +15,7 @@ target/
 plan/*
 !plan/operations/
 !plan/units/
+!plan/steps.toml
 node_modules/
 # scripts/page_check/check.mjs --controls
 scripts/page_check/control*.html

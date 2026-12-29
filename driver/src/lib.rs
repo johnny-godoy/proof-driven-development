@@ -14,6 +14,7 @@ pub mod init;
 pub mod interview;
 pub mod operation;
 pub mod own_writes;
+pub mod plan_picture;
 pub mod postponed;
 mod protected_files;
 pub mod pull_request;

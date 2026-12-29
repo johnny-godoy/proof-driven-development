@@ -83,3 +83,21 @@ outputs = ["src/user.rs", "src/error.rs", "tests/user.rs"]
 `src/error.rs` is in `outputs` and not in `inputs`, because `UserError` is there and the task adds a value to it. A file
 that the task must change and that `outputs` does not name is the most common mistake.
 </example>
+
+<steps_without_a_task>
+`plan/steps.toml` holds the larger steps of the plan that have no task yet, for the picture that `pdd plan` draws. pdd starts nothing
+from it. Use it when the user plans further ahead than the next tasks:
+
+```toml
+title = "What the plan reaches at its end"
+
+[[step]]
+id = "sell-online"
+title = "People can buy online"
+about = "One or two sentences for the page."
+after = ["reject-empty-names"]
+```
+
+`after` names steps, tasks and units. `state` is `done`, `now` or `you` (it waits for the user), and an open step has none. When you
+write the tasks of a step, take the step out, or let it come after them.
+</steps_without_a_task>

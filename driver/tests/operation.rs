@@ -1018,7 +1018,9 @@ fn the_text_of_a_pull_request_has_each_row_and_heading_of_the_template() {
         let rows = text.lines().filter(|l| l.starts_with("| ") || l.starts_with("## "));
         rows.map(|l| l.split(" | ").next().unwrap().to_string()).collect()
     };
-    assert_eq!(marks(&made.text), marks(&template), "{}", made.text);
+    // Work that stands alone has no picture. A test in plan.rs reads the text of work with neighbours.
+    let without_picture: Vec<String> = marks(&template).into_iter().filter(|m| m != "## Where this is in the plan").collect();
+    assert_eq!(marks(&made.text), without_picture, "{}", made.text);
     assert_eq!(made.title, "Op1");
     assert!(made.branch.starts_with("pdd/op1/"));
     for part in ["The task: Write yes in answer.txt.", "Only the merge.", "the gate `has-answer` passed", "The session left no words", "| None |"] {

@@ -10,6 +10,7 @@ use crate::config::{read_operation, Operation, Config, GateFile, Unit};
 use crate::gates::{checkout, clone_at, BASE};
 use crate::git::{entry_type, git_bytes, git_line};
 use crate::operation::{load_record, OpRecord};
+use crate::plan_picture::in_pull_request;
 use crate::protected_files::changed_between;
 use crate::unit_branch::{header_words, statements_branch, statements_of, unit_branch};
 use crate::unit_state::{file_text, parse_unit, unit_states, unit_text, UnitState};
@@ -87,7 +88,8 @@ fn of_task(repo: &Path, config: &Config, head: &str, record: &OpRecord) -> Resul
         from: base,
         commit,
     };
-    Ok(PullRequest { title: sentence(&name.replace('-', " ")), text: write(repo, config, &parts)?, branch })
+    let text = with_picture(&write(repo, config, &parts)?, &in_pull_request(repo, config, name, Some(record)));
+    Ok(PullRequest { title: sentence(&name.replace('-', " ")), text, branch })
 }
 
 fn of_unit(repo: &Path, config: &Config, head: &str, unit: &Unit, state: &UnitState) -> Result<PullRequest, String> {
@@ -130,7 +132,13 @@ fn of_unit(repo: &Path, config: &Config, head: &str, unit: &Unit, state: &UnitSt
     };
     let lead = format!("The unit `{id}`: {}", plain(&unit.purpose));
     let parts = Parts { lead, decide, approved, changes, strength, limits, from: &from, commit };
-    Ok(PullRequest { title, text: write(repo, config, &parts)?, branch })
+    let text = with_picture(&write(repo, config, &parts)?, &in_pull_request(repo, config, id, None));
+    Ok(PullRequest { title, text, branch })
+}
+
+/// The place of the work in the plan comes right after the table, where a person sees it without scrolling.
+fn with_picture(text: &str, picture: &str) -> String {
+    text.replacen("\n## What changes", &format!("{picture}\n## What changes"), 1)
 }
 
 const NO_WORDS: &str = "The session left no words about its change.";

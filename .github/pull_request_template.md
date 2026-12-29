@@ -7,6 +7,10 @@
 | **Protected files** | <!-- "None", or the changed files that decide what counts as checked --> |
 | **See it** | <!-- What to look at, for example "The evidence below, made by CI", or "Nothing to see: REASON" --> |
 
+## Where this is in the plan
+
+<!-- What `pdd plan --near ID` prints: the steps right before and after this one. Leave it out for a change that is in no plan. -->
+
 ## What changes
 
 <!-- At most seven points. Start each with the behavior in bold, then an example. No list of files, because the page has one. -->

@@ -31,7 +31,7 @@ pub(crate) const SCRIPT: &str = ".pdd/run_tests.sh";
 pub(crate) const SCRIPT_TEXT: &str = include_str!("run_tests.sh");
 /// What the driver writes in a project and nobody commits.
 const PAGE_TOOLS: &str = ".pdd/tools/page_check/node_modules/";
-const IGNORED: [&str; 4] = [".pdd/work/", "plan/*", "!plan/operations/", "!plan/units/"];
+const IGNORED: [&str; 5] = [".pdd/work/", "plan/*", "!plan/operations/", "!plan/units/", "!plan/steps.toml"];
 
 /// What the owner says about the project.
 #[derive(Debug, Clone)]
@@ -526,7 +526,7 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
         }
     }
     let plan = git_bytes(repo, &["ls-files", "-z", "--", "plan"])?;
-    if String::from_utf8_lossy(&plan).split('\0').any(|p| !p.is_empty() && !["plan/operations/", "plan/units/"].iter().any(|own| p.starts_with(own))) {
+    if String::from_utf8_lossy(&plan).split('\0').any(|p| !p.is_empty() && !["plan/operations/", "plan/units/", "plan/steps.toml"].iter().any(|own| p.starts_with(own))) {
         warnings.push("your project has files in plan/, where the driver also writes its own".into());
     }
     // `plan/*` is a rule of pdd, and the line after it takes the operation files out again.

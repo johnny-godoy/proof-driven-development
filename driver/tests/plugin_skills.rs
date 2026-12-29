@@ -96,6 +96,13 @@ fn the_example_task_is_a_valid_operation_file() {
 }
 
 #[test]
+fn the_example_of_a_step_without_a_task_is_valid() {
+    let text = skill("task");
+    let part = &text[text.find("<steps_without_a_task>").unwrap()..];
+    pdd_driver::plan_picture::read_steps(&block(part, "toml")).unwrap();
+}
+
+#[test]
 fn the_example_answer_settles_a_block_with_its_findings() {
     let file = empty("answer").join("answer.toml");
     fs::write(&file, block(&skill("answer"), "toml")).unwrap();

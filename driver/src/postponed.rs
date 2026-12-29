@@ -150,7 +150,7 @@ fn covers(entry: &str, path: &str) -> bool {
 }
 
 /// Whether two lists of paths have a file in common.
-fn share(a: &[String], b: &[String]) -> bool {
+pub(crate) fn share(a: &[String], b: &[String]) -> bool {
     a.iter().any(|x| b.iter().any(|y| covers(x, y) || covers(y, x)))
 }
 
