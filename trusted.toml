@@ -92,3 +92,12 @@ spec = 351
 red_team = 46
 code = 281
 proposal = "proposals/0014-full-loop-in-the-driver.md"
+
+[[mutants]]
+unit = "plan_repair"
+file = "core/src/plan_repair/decide.rs"
+functions = ["tasks_kept", "all_listed", "repair_accepted"]
+spec = 20
+red_team = 19
+code = 9
+proposal = "proposals/0023-plan-that-repairs-itself.md"
