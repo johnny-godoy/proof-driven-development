@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "repairs.schema.json",
+  "title": "The repairs of the plan that pdd may make without the owner, .pdd/repairs.toml",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repair"],
+  "properties": {
+    "repair": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "does"],
+        "properties": {
+          "name": { "enum": ["split", "add-task"] },
+          "does": { "description": "What it does, for the planner and for people.", "type": "string", "pattern": "[^\\s]" }
+        }
+      }
+    }
+  }
+}

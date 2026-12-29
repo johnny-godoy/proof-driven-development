@@ -1,0 +1,10 @@
+# What pdd may do by itself when a task is stuck. Take an entry out, and pdd asks you instead.
+# A proved check refuses each repair that takes something away or changes a protected file.
+
+[[repair]]
+name = "split"
+does = "Adds smaller tasks before the stuck one. The stuck task stays, runs last, and must pass all its checks."
+
+[[repair]]
+name = "add-task"
+does = "Adds one task with work that is missing before the stuck one, for example in a file that the stuck one may not change."
