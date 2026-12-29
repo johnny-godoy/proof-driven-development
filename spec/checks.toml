@@ -447,7 +447,7 @@ partly = "The order follows the numbers in the gate files. No check says that th
 
 [[check]]
 by = ["driver/tests/start_controls.rs::every_start_control_behaves_as_expected"]
-rules = ["R-0457", "R-0474", "R-0487", "R-0470"]
+rules = ["R-0457", "R-0474", "R-0487", "R-0470", "R-0469"]
 
 [[check]]
 by = [
@@ -497,8 +497,40 @@ rules = ["R-0576", "R-0584", "R-0590", "R-0591"]
 
 [[check]]
 by = ["statements/facts/disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range.rs"]
-rules = ["R-0580", "R-0587"]
-partly = "The text must be there. No program tries the input or reads what a deferral waits for."
+rules = ["R-0580"]
+partly = "The text must be there. No program tries the input."
+
+[[check]]
+by = [
+    "statements/facts/disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range.rs",
+    "driver/tests/plan.rs::a_postponed_problem_waits_for_the_task_that_the_owner_names",
+]
+rules = ["R-0587"]
+
+[[check]]
+by = [
+    "driver/tests/plan.rs::a_postponed_problem_is_a_task_after_the_merge_and_the_work_that_solves_it_takes_its_date_out",
+    "driver/tests/plan.rs::a_postponed_problem_waits_for_the_task_that_the_owner_names",
+    "driver/tests/plan.rs::a_session_cannot_change_the_task_of_a_postponed_problem",
+]
+rules = ["R-0381", "R-0588"]
+partly = "A postponed problem of a unit is only a line in the log."
+
+[[check]]
+by = [
+    "driver/tests/plan.rs::every_control_of_the_check_that_nothing_is_late_behaves_as_expected",
+    "driver/tests/plan.rs::ci_refuses_a_change_of_the_files_of_a_late_problem_and_takes_the_one_that_solves_it",
+]
+rules = ["R-0592"]
+partly = "Not for a problem of a unit. The CI of pdd itself does not run it yet."
+
+[[check]]
+by = [
+    "driver/tests/plan.rs::the_page_says_when_a_problem_is_postponed_again_or_its_files_have_too_many",
+    "driver/tests/plan.rs::a_postponed_problem_goes_first_when_its_files_have_too_many",
+]
+rules = ["R-0593", "R-0594", "R-0595"]
+partly = "The page warns the owner, and the owner decides. No program can tell who hands in the answer, and none refuses above the limit."
 
 [[check]]
 by = ["driver/tests/operation.rs::a_review_with_findings_blocks_and_numbers_them"]
