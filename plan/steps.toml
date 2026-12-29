@@ -219,10 +219,17 @@ title = "The method text follows the decisions"
 after = ["planner-waits"]
 
 [[step]]
+id = "check-for-each-rule"
+title = "Every rule has its check"
+about = "577 of 686 rules have no whole check yet. First comes a list that says which step gives each one its check."
+after = ["rules-of-the-method"]
+
+[[step]]
 id = "release"
 title = "The first release"
 about = "The readme, the changelog, the marketplace file and the tag, with your approval. The whole method must be in it."
 after = [
-    "check-reads-the-plan", "checks-at-once", "fast-ci", "isolation", "level-of-a-unit", "method-text", "picture-of-the-plan", "postponed-problems-of-units",
-    "prompt-tests", "questions-that-come-to-you", "records-on-a-branch", "receipt-tool-versions", "set-up-any-repository", "signed-evidence", "skills-pack",
+    "check-for-each-rule", "check-reads-the-plan", "checks-at-once", "fast-ci", "isolation", "level-of-a-unit", "method-text",
+    "picture-of-the-plan", "postponed-problems-of-units", "prompt-tests", "questions-that-come-to-you", "receipt-tool-versions",
+    "records-on-a-branch", "set-up-any-repository", "signed-evidence", "skills-pack",
 ]
