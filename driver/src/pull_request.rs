@@ -11,10 +11,12 @@ use crate::gates::{checkout, clone_at, BASE};
 use crate::git::{entry_type, git_bytes, git_line};
 use crate::operation::{load_record, OpRecord};
 use crate::plan_picture::in_pull_request;
+use crate::repair::{all_new_below, files_nobody_named, parent_of};
+use crate::run::load_records;
 use crate::protected_files::changed_between;
 use crate::unit_branch::{header_words, statements_branch, statements_of, unit_branch};
 use crate::unit_state::{file_text, parse_unit, unit_states, unit_text, UnitState};
-use crate::waits::is_in;
+use crate::waits::{is_in, is_merged, read_plan, Records};
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
@@ -59,7 +61,13 @@ fn of_task(repo: &Path, config: &Config, head: &str, record: &OpRecord) -> Resul
     if record.state != "Done" {
         return Err(format!("the task '{name}' is {}, not Done", record.state));
     }
-    let (Some(base), Some(commit)) = (&record.base, &record.last_commit) else {
+    let records = load_records(repo)?;
+    if let Some(parent) = parent_of(&records, name).filter(|p| !is_merged(repo, p, head)) {
+        return Err(format!("pdd added the task '{name}' for '{}', and its work comes with that one: name '{}'", parent.operation, parent.operation));
+    }
+    // With what pdd added before it, the work starts where the first of those started.
+    let first = record.repairs.first().map(|r| &r.base).or(record.base.as_ref());
+    let (Some(base), Some(commit)) = (first, &record.last_commit) else {
         return Err(format!("the task '{name}' has no commit"));
     };
     if is_in(repo, commit, head) {
@@ -77,12 +85,17 @@ fn of_task(repo: &Path, config: &Config, head: &str, record: &OpRecord) -> Resul
     strength.extend(changed_claims(repo, config, head, base, commit)?);
     let mut limits = not_reviewed(&record.no_reviewer.iter().cloned().collect::<Vec<_>>());
     limits.extend(concerns(record));
+    let parts: Vec<&OpRecord> = all_new_below(&records, name).iter().rev().filter_map(|id| records.get(id)).collect();
+    for part in &parts {
+        let of = |l: String| format!("In `{}`: {l}", part.operation);
+        limits.extend(not_reviewed(&part.no_reviewer.iter().cloned().collect::<Vec<_>>()).into_iter().chain(concerns(part)).map(of));
+    }
     limits.push("A test looks at examples, and not at every case.".into());
     let parts = Parts {
         lead: format!("The task: {}", plain(&task.task)),
-        decide: decide_merge(record.no_reviewer.is_some()),
+        decide: decide_merge(record.no_reviewer.is_some() || parts.iter().any(|p| p.no_reviewer.is_some())),
         approved: format!("The task file `{path}`"),
-        changes: [words_of_session(record), postponed(&task, record)].concat(),
+        changes: [repaired(repo, &records, record, &parts)?, words_of_session(record), postponed(&task, record)].concat(),
         strength,
         limits,
         from: base,
@@ -160,6 +173,38 @@ fn words_of_session(record: &OpRecord) -> Vec<String> {
         return vec![NO_WORDS.into()];
     }
     [vec!["These are the words of the session that did the work. No program checked them:".into()], words].concat()
+}
+
+/// How pdd changed the plan for this work, and what each new task did. First of all, the files that no task of the owner names.
+fn repaired(repo: &Path, records: &Records, record: &OpRecord, parts: &[&OpRecord]) -> Result<Vec<String>, String> {
+    if record.repairs.is_empty() {
+        return Ok(vec![]);
+    }
+    let plan = read_plan(repo)?;
+    let mut lines = Vec::new();
+    let of: Vec<&OpRecord> = std::iter::once(record).chain(parts.iter().copied()).collect();
+    for r in &of {
+        let files = files_nobody_named(&plan, r)?;
+        if !files.is_empty() {
+            let files: Vec<String> = files.iter().map(|f| format!("`{}`", f.replace('`', ""))).collect();
+            lines.push(format!("**pdd let a new task change what no task of yours names:** {}.", files.join(", ")));
+        }
+    }
+    for r in &of {
+        for repair in &r.repairs {
+            let ids: Vec<String> = repair.tasks.iter().map(|t| format!("`{}`", t.id)).collect();
+            let did = if repair.repair == "split" { "pdd split the task" } else { "pdd added a task before" };
+            lines.push(format!("**{did} `{}`**, because it was stuck. New: {}. The planner says: {}", r.operation, ids.join(", "), plain(&repair.why)));
+        }
+    }
+    for part in parts {
+        let words: Vec<String> = records[&part.operation].notes.iter().map(|n| plain(n)).collect();
+        if !words.is_empty() {
+            lines.push(format!("Its session says about `{}`: {}", part.operation, words.join(" ")));
+        }
+        lines.extend(part.postponed.iter().map(|p| format!("pdd adds the task `{}` for a problem that you postponed until {}: {}", p.id, p.due, plain(&p.finding))));
+    }
+    Ok(lines)
 }
 
 /// What pdd itself wrote into the plan with this work.

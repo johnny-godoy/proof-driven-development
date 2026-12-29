@@ -8,6 +8,7 @@ use crate::changes::entry_parts;
 use crate::config::{read_operation, Operation};
 use crate::git::{entry_type, git, git_bytes, git_line};
 use crate::operation::{state_of, OpRecord};
+use crate::repair::{add_repairs, is_above};
 use pdd_core::facts::decide::ExecAllowedOutput;
 use pdd_core::machine::spec::OpState;
 use pdd_core::ready::decide::{
@@ -75,8 +76,9 @@ impl Plan {
     }
 }
 
-/// Read every `plan/operations/*.toml` of the commit `HEAD` of the main checkout. The working tree does not count, so a
-/// session cannot write its own task: a task becomes real only when someone commits it on the base branch.
+/// Read every `plan/operations/*.toml` of the commit `HEAD` of the main checkout, and add each accepted repair that this commit does
+/// not have yet. The working tree does not count, so a session cannot write its own task: a task becomes real only when someone
+/// commits it on the base branch, or when the core accepts it in a repair.
 pub fn read_plan(repo: &Path) -> Result<Plan, String> {
     let commit = git_line(repo, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     let list = git_bytes(repo, &["ls-tree", "-z", "--name-only", &commit, "--", "plan/operations/"])?;
@@ -96,12 +98,13 @@ pub fn read_plan(repo: &Path) -> Result<Plan, String> {
     if !problems.is_empty() {
         return Err(problems.join("; "));
     }
+    add_repairs(repo, &commit, &mut operations)?;
     Ok(Plan { commit, operations: in_order(operations)? })
 }
 
 /// Put each operation after its predecessors. When the plan has no such order, say which operations have no place and why.
 /// The core checks the order: a mistake here refuses a good plan, and never accepts a bad one.
-fn in_order(mut left: Vec<Operation>) -> Result<Vec<Operation>, String> {
+pub(crate) fn in_order(mut left: Vec<Operation>) -> Result<Vec<Operation>, String> {
     left.sort_by(|a, b| a.id.cmp(&b.id));
     let known: BTreeSet<String> = left.iter().map(|o| o.id.clone()).collect();
     let mut placed = BTreeSet::new();
@@ -171,7 +174,8 @@ pub(crate) fn all_finished(repo: &Path, plan: &Plan, records: &Records, op: &Ope
 }
 
 /// The operations that hold their files, seen from a worktree that starts from `base`. An operation holds them from its
-/// first session until it is Cancelled, or Done and merged. It holds them too when its file is no longer in the plan.
+/// first session until it is Cancelled, or Done and merged. It holds them too when its file is no longer in the plan. A stuck task holds them also while the tasks that repair
+/// it run, and it does not stop those (duty G14).
 ///
 /// A reopened operation reserves its files before its session starts. A reservation does not stop `asking` when `asking`
 /// took or reserved its own files earlier: else the two could wait for each other.
@@ -180,7 +184,8 @@ fn holders<'a>(repo: &Path, records: &'a Records, base: &str, asking: &str) -> V
     let is_later = |r: &OpRecord| r.reopened && mine.is_some_and(|m| m.held_since < r.held_since);
     // The steps of one unit come one after the other, on the same files.
     let unit = records.get(asking).and_then(|r| r.unit.as_ref());
-    let holds = |r: &OpRecord| (unit.is_none() || r.unit.as_ref() != unit) && r.state != "Cancelled" && !is_merged(repo, r, base) && !is_later(r);
+    let is_other = |r: &OpRecord| (unit.is_none() || r.unit.as_ref() != unit) && !is_above(records, &r.operation, asking);
+    let holds = |r: &OpRecord| is_other(r) && r.state != "Cancelled" && !is_merged(repo, r, base) && !is_later(r);
     let held = records.iter().filter_map(|(name, r)| r.held.as_ref().filter(|_| holds(r)).map(|h| (name.as_str(), h)));
     held.collect()
 }

@@ -38,7 +38,7 @@ fn last_approval(repo: &Path) -> Result<Option<String>, String> {
 }
 
 /// The scripts of the repository that the gate commands name.
-fn scripts(gates: &[GateFile]) -> Vec<&str> {
+pub(crate) fn scripts(gates: &[GateFile]) -> Vec<&str> {
     let words = gates.iter().flat_map(|g| &g.command).flat_map(|a| a.split(|c: char| c.is_whitespace() || "'\";|&()<>".contains(c)));
     words.filter_map(|w| w.strip_prefix(BASE)?.strip_prefix('/')).collect()
 }

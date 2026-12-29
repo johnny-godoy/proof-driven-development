@@ -15,7 +15,8 @@ use crate::gates::file_sha256;
 use crate::operation::{left_answer, Finding, OpRecord};
 use crate::postponed::open_near;
 use crate::protected_files::changed_since_the_last_approval;
-use crate::run::{fill_in_held_files, load_records};
+use crate::repair::parent_of;
+use crate::run::{fill_in_held_files, load_records, TRIED};
 use crate::unit_branch::{directories, header_words, statements_branch, statements_of, unit_branch};
 use crate::unit_decision::{left_decision, UnitDecision, Wish};
 use crate::unit_state::{file_text, parse_unit, unit_ids, unit_states, unit_text, UnitState};
@@ -95,7 +96,7 @@ pub fn waiting(repo: &Path, config: &Config) -> Result<Waiting, String> {
             groups.push(of_block(name, r, what, stopped_by(&who), &owner, &later)?);
         }
         let changed = r.last_commit != r.base;
-        if r.unit.is_none() && r.state == "Done" && changed && !is_merged(repo, r, &plan.commit) {
+        if r.unit.is_none() && r.state == "Done" && changed && !is_merged(repo, r, &plan.commit) && parent_of(&records, name).is_none() {
             let commit = r.last_commit.as_deref().unwrap_or_default();
             merges.push(format!("Read the finished work of {name}, and merge the commit {}.", commit.get(..10).unwrap_or(commit)));
         }
@@ -230,21 +231,23 @@ fn of_block(name: &str, r: &OpRecord, what: &str, stops: BTreeSet<String>, owner
     let of = section["id"].clone();
     let event = r.pending.as_ref().map_or("", |p| p.event.as_str());
     let is_question = r.findings.is_empty() && event == "NeedInfo";
+    let why = r.pending.as_ref().map_or("", |p| p.why.as_str());
+    // A long log must not push out what the planner found.
+    let (why, planner) = why.find(TRIED).map_or((why, String::new()), |i| (why[..i].trim_end(), format!("\n\n{}", shortened(&why[i..], LONGEST))));
     let questions = if !r.findings.is_empty() {
         r.findings.iter().map(|f| of_finding(&id, name, &of, f, r.unit.is_some(), owner, later)).collect()
     } else if is_question {
         vec![json!({
             "id": id, "section": of, "kind": "open", "title": format!("A question from {name}"),
             "question": "What is your answer to the session?",
-            "said": shortened(r.failure_log.as_deref().unwrap_or("The session did not say what it needs."), LONGEST),
+            "said": shortened(r.failure_log.as_deref().unwrap_or("The session did not say what it needs."), LONGEST) + &planner,
             "no_picture": "a question of a session has no answers to compare",
         })]
     } else {
-        let why = r.pending.as_ref().map(|p| p.why.as_str()).filter(|w| !w.is_empty());
         vec![json!({
             "id": id, "section": of, "kind": "decision", "title": format!("{name} did not get through"),
             "question": "What should the next session do?",
-            "said": shortened(why.unwrap_or("The record gives no reason."), LONGEST),
+            "said": shortened(if why.is_empty() { "The record gives no reason." } else { why }, LONGEST) + &planner,
             "alternatives": [TRY_AGAIN, "Try again, and follow this:"],
             "asks": { "2": [{ "name": "text", "label": "What should it know or change?" }] },
             "path": {

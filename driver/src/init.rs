@@ -143,7 +143,10 @@ fn project_file(test: &str, zone: &str, parts: &Parts) -> String {
          # A finding of a review can wait for at most this many days. Above this number of open ones with the same files, their fixes\n\
          # go before other new work.\n\
          [review]\nmax_deferral_days = 30\nmax_open_deferrals_per_area = 10\n\n\
-         # Worker and reviewer sessions at the same time. Each one uses the limits of your subscription.\n\
+         # When a task gets stuck, a planner session may add at most this many tasks before it, once. Then pdd asks you.\n\
+         # `planner = false` turns it off.\n\
+         [plan]\nplanner = true\nmax_new_tasks = 4\n\n\
+         # Worker, reviewer and planner sessions at the same time. Each one uses the limits of your subscription.\n\
          [pool]\nsessions = 1\n\n\
          [worker]\n\
          # `dontAsk` denies every tool that the list does not name. The option that takes a list must not come last: the driver\n\

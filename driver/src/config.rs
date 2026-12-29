@@ -28,6 +28,8 @@ pub struct Project {
     #[serde(default)]
     pub pool: Pool,
     #[serde(default)]
+    pub plan: PlanRules,
+    #[serde(default)]
     pub plugin: PluginSource,
     #[serde(default)]
     pub protected: Protected,
@@ -70,6 +72,24 @@ fn five_rounds() -> u32 {
 impl Default for UnitLoop {
     fn default() -> Self {
         UnitLoop { attack_rounds: five_rounds() }
+    }
+}
+
+/// The table `[plan]`: what pdd may do with the plan by itself (proposal 0023).
+#[derive(Debug, Default, Clone, Deserialize)]
+pub struct PlanRules {
+    pub planner: Option<bool>,
+    pub max_new_tasks: Option<u64>,
+}
+
+impl PlanRules {
+    pub(crate) fn has_planner(&self) -> bool {
+        self.planner.unwrap_or(true)
+    }
+
+    /// Decision 0015: "Four, and then it asks me."
+    pub(crate) fn most_new_tasks(&self) -> u64 {
+        self.max_new_tasks.unwrap_or(4)
     }
 }
 
@@ -196,6 +216,7 @@ pub struct Operation {
     /// For a postponed problem that is open: its last day, why it waits, and the operation that it was found in.
     pub due: Option<String>,
     pub reason: Option<String>,
+    /// Without a date: the stuck operation that the planner made this one for.
     pub repairs: Option<String>,
     /// For a step of a unit, which the driver makes itself. An operation file has none.
     #[serde(skip)]
