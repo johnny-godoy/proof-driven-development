@@ -1,0 +1,11 @@
+{
+  "status": "done",
+  "outputs": [
+    "core/src/example.rs"
+  ],
+  "events": [],
+  "concerns": [],
+  "deviations": [],
+  "findings": [],
+  "open_questions": []
+}

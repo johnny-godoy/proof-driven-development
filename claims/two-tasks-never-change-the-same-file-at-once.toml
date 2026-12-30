@@ -1,0 +1,38 @@
+# A claim about the whole program (proposal 0020). `python3 scripts/claims.py` works out how strong each part is.
+claim = "Two tasks never change the same file at the same time."
+source = 'docs/method/packaging.md: "two operations that write the same file never run at once"'
+
+[[part]]
+name = "rule"
+says = "Nothing may start while another task holds a file that it needs."
+proof = "statements/ready/nothing_starts_that_conflicts_with_another_holder.rs"
+
+[[part]]
+name = "holders"
+says = "The driver counts a task as a holder from its first session until its merge."
+test = "driver/tests/plan.rs::files_stay_held_through_blocked_and_done_until_the_merge"
+[[part.fault]]
+says = "A finished or blocked task holds nothing."
+file = "driver/src/waits.rs"
+old = 'r.state != "Cancelled" && !is_merged'
+new = 'r.state == "Running" && !is_merged'
+
+[[link]]
+from = "holders"
+to = "rule"
+says = "The driver gives the holders to the rule, and starts no session when the rule says no."
+test = "driver/tests/plan.rs::an_operation_waits_for_a_file_that_it_reads_or_that_the_other_one_reads"
+[[link.fault]]
+says = "The driver asks the rule without naming the holders."
+file = "driver/src/waits.rs"
+old = "Ok(free_capacity(&files.exec(name)?, running, limit, &held))"
+new = "let _: Vec<_> = held; Ok(free_capacity(&files.exec(name)?, running, limit, &Vec::new()))"
+
+[[condition]]
+says = "A session changes only the files that its task names."
+home = "detected"
+where = "driver/src/changes.rs"
+
+[[condition]]
+says = "Two names that differ only in upper and lower case are two files. That is not so on most Macs."
+home = "assumed"

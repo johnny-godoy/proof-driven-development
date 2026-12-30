@@ -1,0 +1,33 @@
+[[term]]
+word = "task"
+meaning = "One piece of work of the plan, with the files that it may change and the files that it reads."
+avoid = ["operation", "job"]
+
+[[term]]
+word = "unit"
+meaning = "A part of the program that is specified, proved and written in steps. It has two merges: first the statements, later the code."
+avoid = ["module"]
+
+[[term]]
+word = "work"
+meaning = "A task or a unit. The steps of one unit are the same work."
+
+[[term]]
+word = "holder"
+meaning = "Work that keeps its files, so that no other work with one of them starts."
+avoid = ["owner of a file", "lock"]
+
+[[term]]
+word = "reservation"
+meaning = "The files of a task that you opened again, kept for it before its next session starts."
+avoid = ["booking"]
+
+[[term]]
+word = "state"
+meaning = "Where work is: for example not started, started, merged or cancelled."
+avoid = ["status"]
+
+[[term]]
+word = "age"
+meaning = "The moment when work took or reserved its files. The order of two such moments says who was first."
+avoid = ["priority"]

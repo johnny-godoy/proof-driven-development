@@ -1,0 +1,36 @@
+# pdd added this task, because the task receipt-tool-versions was stuck. It is done when this file is on your main branch.
+id = "plugin-line-in-receipt-tests"
+kind = "driver-code"
+position = "implementer"
+repairs = "receipt-tool-versions"
+task = """
+The tests in driver/tests/agent_files.rs check only the lines of the plugin in the field tool_versions of a receipt,
+and no longer the whole list. The reason: the next task, receipt-tool-versions, adds one more line for the program that
+each gate starts, for example "sh version unknown" or "Python 3.11.9". That line differs between machines, and these
+tests are not about it.
+
+Three tests compare the whole list today:
+- a_new_project_gets_the_agent_files_of_the_installed_plugin_and_a_review expects ["pdd-plugin 0.1.7"]
+- a_plugin_directory_and_a_file_of_the_project_count_as_they_are_in_the_commit expects []
+- after_a_crash_the_new_session_gets_and_records_the_agent_file_of_now expects ["pdd-plugin 0.1.1"]
+
+Find out which of them has which list from the file itself, if this order is wrong. Add one helper function to the file
+that takes a tool_versions list and gives all its lines that start with "pdd-plugin", in their order. Each of the three
+tests compares the result of the helper with the same expected list as today, for equality. So a wrong version, a
+missing plugin line, a second plugin line, or a plugin line where none is expected still fails. Change nothing else in
+these tests, and remove no other assertion.
+
+Write one small test for the helper, plugin_lines_are_picked_from_the_tool_versions:
+- ["pdd-plugin 0.1.7", "sh version unknown"] gives ["pdd-plugin 0.1.7"]
+- ["sh version unknown"] gives []
+- ["pdd-plugin 0.1.7", "pdd-plugin 0.1.1"] gives both lines
+
+Do not change the driver itself: receipts do not get the new line in this task. All driver tests pass before and after.
+"""
+inputs = [
+    "driver/tests/agent_files.rs",
+    "driver/src/operation.rs",
+    "driver/src/receipts.rs",
+]
+outputs = ["driver/tests/agent_files.rs"]
+after = []

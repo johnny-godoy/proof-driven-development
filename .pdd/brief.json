@@ -1,0 +1,21 @@
+{
+  "agent_file": ".pdd/agent.md",
+  "budget_seconds": 3600,
+  "change": ".pdd/change.diff",
+  "inputs": [
+    "driver/src/receipts.rs"
+  ],
+  "kind": "driver-code",
+  "operation": "receipt-tool-versions",
+  "outputs": [
+    "driver/src/gates.rs",
+    "driver/src/operation.rs",
+    "driver/tests/gates.rs",
+    "driver/tests/operation.rs"
+  ],
+  "phase": 6,
+  "position": "reviewer",
+  "result_file": ".pdd/result-6-1798599295206554149.json",
+  "result_schema": ".pdd/result-schema.json",
+  "task": "Fill the field tool_versions of each receipt. Today it names at most the plugin that has the agent file (finish_gates in\ndriver/src/operation.rs). Keep that line. For each gate of a run, record one line for the program that the gate's command starts: run\nthe program once with the argument --version, with a short timeout, and keep the first line of its output, for example\n\"Python 3.11.9\". When the program gives no version, record its name and \"version unknown\". Ask each program only once in\na run, in the thread that runs the gates (GateJob::run), so that the other sessions do not wait. Put the function in\ndriver/src/gates.rs, and test it with programs that a test writes itself, so that no test depends on an installed\nversion.\n"
+}
