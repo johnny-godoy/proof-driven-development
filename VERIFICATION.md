@@ -15,7 +15,7 @@ https://github.com/johnny-godoy/proof-driven-development to a new folder, read i
 | # | Check | Who | What it shows, and MISSING today | State |
 | --- | --- | --- | --- | --- |
 | 1 | The computer is ready | You | A real session starts with the options of pdd | Waits |
-| 2 | One small task | You | A real session does a task, and a real reviewer checks it | Waits |
+| 2 | One small task | You | A real session does a task, and a real reviewer checks it | Done in the cloud (proposal 0024, "The test"). Waits on this computer |
 | 3 | The first unit, until it needs the owner | You | Real sessions write a spec, statements, an attack and code that the gates accept | Waits |
 | 4 | The owner's answers | The owner, with you | The page of questions works for a real decision, and the unit finishes | Waits for 3 |
 | 5 | Two tasks at once | You | Two real sessions work at the same time | Waits for 2 |
@@ -26,6 +26,9 @@ https://github.com/johnny-godoy/proof-driven-development to a new folder, read i
 The cloud session keeps the column "State" up to date.
 
 </context>
+
+**This file is for runs on the owner's own computer.** Since 30 December 2026, `pdd.toml` starts the sessions in the cloud. So first write
+`place = "here"` in its table `[worker]`, in your clone only, and commit that nowhere.
 
 <rules>
 

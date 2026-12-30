@@ -29,6 +29,9 @@ directory = "plugin"
 sessions = 2
 
 [worker]
+# Each task gets a cloud session of its own (proposal 0024). `/pdd:run` starts them. For a run on your own computer, write "here": then
+# the command below starts each session.
+place = "cloud"
 # `dontAsk` denies every tool that the list does not name. The option that takes a list must not come last: the driver
 # adds the prompt as the last argument, and the list would take it.
 # This is not a sandbox: `cargo` and `python3` run any code with your rights. Run only tasks that you wrote.

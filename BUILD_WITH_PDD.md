@@ -1,37 +1,35 @@
 # Handoff: build the rest of pdd with pdd
 
-You lead the build of pdd on the owner's computer. pdd does the work in many sessions at the same time, and you plan the tasks,
-start the runs, explain what came out, and keep work ready, so that the owner only decides and merges.
+You lead the build of pdd from a Claude Code session in the cloud. pdd does the work in many cloud sessions at the same time, one for
+each task. You plan the tasks, start the runs and the sessions, explain what came out, and keep work ready, so that the owner only
+decides and merges.
 
 <context>
 
-pdd is a program that starts Claude Code sessions, gives each one a small task, and accepts the work only when checks pass. A
-session in the cloud built it by hand up to here. From now on pdd builds itself. This needs the owner's computer: a session in
-the cloud is not signed in to Claude Code, so `pdd run` cannot start its sessions there.
+pdd is a program that hands out small tasks to Claude Code sessions, and accepts the work only when checks pass. From now on pdd builds
+itself. In December 2026 real cloud sessions did its first tasks: they found mistakes in the tasks, the planner of pdd repaired the plan,
+and the reviewer found faults that all checks had missed. **Nobody has tried yet:** a whole unit, more than two sessions at once, and a
+session that dies. So faults are still likely there.
 
-**No real session has ever worked for pdd.** Its tests use stand-ins. So the first run is a test of pdd itself, and faults are
-likely.
+**How the owner starts this:** a new cloud session of Claude Code on this repository, with the message "Read BUILD_WITH_PDD.md and do it with me."
 
-**How the owner starts this:** on Linux with x86-64, open a terminal in a new folder and type:
+**What you need:** a tool that starts cloud sessions, such as `create_session`. Without it, stop and tell the owner.
 
-```bash
-git clone https://github.com/johnny-godoy/proof-driven-development build && git clone https://github.com/johnny-godoy/proof-driven-development desk
-```
-
-```bash
-claude --plugin-dir build/plugin
-```
-
-Then say: "Read desk/BUILD_WITH_PDD.md and do it with me."
-
-**Two clones, because pdd throws the results of a session away when a file changes during a run:**
+**Set up two clones, because pdd throws the results of a session away when a file changes during a run:**
 
 | Folder | For what |
 | --- | --- |
-| `build` | Only `pdd run` works here. Touch it only between two runs |
-| `desk` | You write proposals, questionnaires and task files here, also during a run. Use a clone and no `git worktree`: a worktree shares its git settings with `build`, and a push changes them |
+| `build` | A new clone outside the checkout of your session, with the whole history. Only `pdd run` works here. Touch it only between two runs |
+| The checkout of your session | You write proposals, questionnaires and task files here, also during a run. No `git worktree` between the two: a worktree shares its git settings with `build`, and a push changes them |
 
-Read `desk/CLAUDE.md` first. Its rules hold, above all the list of protected files. `VERIFICATION.md`, `plan/steps.toml` and
+In `build`, `bash stage0/install_verus.sh` prints the path of the verifier, which must be in `VERUS` when pdd runs, and its folder in `PATH`.
+Then `cargo build --locked -p pdd-driver` makes `target/debug/pdd`. Copy it to a place outside the clone and use the copy.
+
+**The records of pdd are only on the disk of your computer, until the step `records-on-a-branch` is built.** The computer goes away some
+minutes after nobody uses it, and a stopped run is then lost with its answers. So until then, do not end your turn while a run goes on, keep
+runs short, and open the pull request of finished work at once.
+
+Read `CLAUDE.md` first. Its rules hold, above all the list of protected files. `VERIFICATION.md`, `plan/steps.toml` and
 `spec/checks.toml` say what is tried, what is planned and which rules have a check. When this file and one of those disagree,
 they win.
 
@@ -43,7 +41,9 @@ they win.
 
 | Part | Step in the plan | How |
 | --- | --- | --- |
-| `pdd check` reads the plan; receipts name the versions of the tools | `check-reads-the-plan`, `receipt-tool-versions` | Ready: task files are there |
+| The records survive, also when your computer goes away | `records-on-a-branch` | First. Proposal 0024 has the design |
+| Checks of several tasks at once | `checks-at-once` | Second. The same proposal. It changes the CI, and that change is approved there |
+| `pdd check` reads the plan; receipts name the versions of the tools | `check-reads-the-plan`, `receipt-tool-versions` | Cloud sessions did them. When the plan shows them as open, look for their pull requests first |
 | Who holds which files, as a proved function | `file-holders` | Ready: a unit file and its confirmed requirements are there |
 | The driver uses that function | `parallel-units` | Task, after `file-holders` |
 | Postponed problems of units | `postponed-problems-of-units` | Tasks |
@@ -71,7 +71,7 @@ how much work is left.
 1. **The owner approves and merges.** Never approve, answer or merge for them. pdd records an answer as theirs and cannot tell
    it from yours.
 2. **Do not finish the work of a session by hand.** Then nobody checked it. Fix the task, answer the question or let pdd ask.
-3. **Repair pdd itself first when it is broken.** When a fault of pdd stops every task, fix it in `desk` with a test that shows
+3. **Repair pdd itself first when it is broken.** When a fault of pdd stops every task, fix it in your checkout with a test that shows
    the fault, open a pull request, and say in it that pdd did not build it. When other tasks can still run, write a task for the
    fault.
 4. **Report levels.** Say PROVEN, SAMPLED or MISSING for each claim, and the numbers that you saw. Record what the first real
@@ -86,15 +86,14 @@ how much work is left.
 
 <steps>
 
-### 1. Make sure that pdd works, with few sessions
+### 1. One small run
 
-Do checks 1, 2, 3 and 5 of `VERIFICATION.md` in `build`, in that order. Its rules hold for them, with one change: you open the
-pull requests, not the cloud session. Each check may fail, so do not start more work before check 2 passed. Stop after it, tell
-the owner what happened and how long it took, and repair what is broken.
+Run one task with `pdd run <task id>`, as `plugin/skills/run/SKILL.md` says, with its part `<cloud>`. Tell the owner what happened, how many
+sessions ran, and how long the sessions and the checks took. Repair what is broken before you start more.
 
 ### 2. Fill the plan while the first unit runs
 
-In `desk`, work on branches from `main`. Do these in this order, because each one gives pdd more to do:
+In your checkout, work on branches from `main`. Do these in this order, because each one gives pdd more to do:
 
 1. Task files for the parts of the table that need only tasks. Use `/pdd:task`.
 2. The list of open rules with their parts.
@@ -107,8 +106,9 @@ In `desk`, work on branches from `main`. Do these in this order, because each on
 ### 3. Repeat until the plan is empty
 
 1. Pull in `build`: `git pull --ff-only`. When `driver/` or `core/` changed, build the program again.
-2. Start `pdd run` with no name. It runs everything that can start.
-3. During the run, prepare: write the next tasks and proposals in `desk`, and bring the open questions (`/pdd:answer`).
+2. Start `pdd run` with no name, in the background. It hands out everything that can start. Then start and stop the cloud sessions that
+   `pdd handouts` names, until the run ends.
+3. During the run, prepare: between two looks at `pdd handouts`, write the next tasks and proposals in your checkout, and bring the open questions (`/pdd:answer`).
 4. When the run ends, open the pull requests of the finished work as `build/plugin/skills/run/SKILL.md` says. Not earlier: `git
    push -u` changes the git settings, and pdd would throw the results of the run away. Then tell the owner in this order: what
    needs a decision, what they can merge, what comes next.
@@ -125,10 +125,10 @@ What decides the speed, so plan for it:
   it into files of their own, and give new behavior a new file.
 - **Merges.** Work waits for the owner more than for sessions. Keep changes small, and bring them in one list. Ask first for the
   merge that lets the most tasks start.
-- **Gates run one at a time.** More sessions do not help when a queue of gates waits. Measure how long the gates take. When they
-  are the slowest part, a task that makes them faster comes first.
-- **Sessions.** `pdd.toml` allows two at once (`[pool] sessions`). After check 5 passed, propose four, and more only when the
-  queue of gates stays short and the limits of the subscription hold.
+- **Gates run one at a time, on your computer.** In the first real run each task needed six minutes of gates, and its session needed two to
+  five. So the step `checks-at-once` comes before more than three sessions at once.
+- **Sessions.** `pdd.toml` allows two at once (`[pool] sessions`). When a run with two worked, propose four, and more only when the
+  queue of gates stays short and the limits of the subscription hold. Each cloud session uses the same subscription.
 - **Ready work.** Have at least twice as many independent tasks ready as sessions.
 - **Units take hours.** Start one in each run, next to small tasks.
 
