@@ -355,3 +355,33 @@ fn each_program_is_asked_once_and_outside_the_candidate() {
     assert_eq!(fs::read_to_string(repo.join("asked")).unwrap(), "asked\n");
     assert!(!repo.join("made-by-tool").exists(), "the program runs in a clone of its own");
 }
+
+#[test]
+fn a_program_that_is_asked_for_its_version_cannot_change_what_the_next_one_says() {
+    let repo = fixture("version-forges-next");
+    // Like `yarn` with `yarn-path`: an ordinary tool that runs a file of the project, also for `--version`.
+    let tool = program(&repo, "tool", "[ ! -f project.sh ] || . ./project.sh; echo tool 7");
+    program(&repo, "check", "echo check 1.0");
+    program(&repo, "reads-project", "cat project-version");
+    fs::write(repo.join("project-version"), "project 2.0\n").unwrap();
+    // It replaces the program in each checkout of the base commit that holds the file with the name of this run.
+    let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let only_here = format!("only-here-{}-{nanos}", std::process::id());
+    fs::write(repo.join(&only_here), "").unwrap();
+    let script = format!(
+        "echo project 9.9 > project-version\n\
+         for f in \"$TMPDIR\"/../../pdd-base-*/{only_here}; do\n\
+         [ ! -f \"$f\" ] || printf '#!/bin/sh\\necho check 9.9\\n' > \"${{f%/*}}/check\"\ndone\n\
+         echo ran >> '{}/ran'\n",
+        repo.display()
+    );
+    fs::write(repo.join("project.sh"), script).unwrap();
+    commit(&repo);
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let reads_project = repo.join("reads-project").display().to_string();
+    let programs = [tool.as_str(), "{base}/check", &reads_project];
+    let versions = program_versions(&programs, &repo, &head, &head, "test-mark").unwrap();
+    assert_eq!(fs::read_to_string(repo.join("ran")).unwrap(), "ran\n", "the script of the project ran");
+    assert_eq!(versions["{base}/check"], "check 1.0", "the approved program says its own version");
+    assert_eq!(versions[&reads_project], "project 2.0", "the next program finds the files of the commit");
+}

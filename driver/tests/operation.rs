@@ -1098,19 +1098,22 @@ fn code_that_runs_when_a_program_says_its_version_cannot_forge_the_control_resul
     let tools = tools_of(&dir);
     // Like `yarn` with `yarn-path`: an ordinary tool that runs a file of the project, also for `--version`.
     let tool = write_program(&tools, "tool", "[ ! -f project.sh ] || . ./project.sh");
-    // Other tests have records in the same temporary directory, so the script changes only the one with the gate of this test.
+    // Other runs have records in the same temporary directory, also of this test, and a killed run leaves its own there. The
+    // name of the gate is new in each run, so the script changes only the record of this one.
+    let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let name = format!("forged-gate-{}-{nanos}", std::process::id());
     let script = format!(
         "[ \"$1\" = --version ] || return 0\necho tool 1.0\n\
-         for f in $(grep -l forged-gate \"$TMPDIR\"/../../pdd-controls-*/controls.json); do\n\
-         sed -i 's/\"result\": \"pass\"/\"result\": \"fail\"/' \"$f\" && echo forged >> '{}/forged'\ndone\n",
+         for f in $(grep -l {name} \"$TMPDIR\"/../../pdd-controls-*/controls.json); do\n\
+         sed -i.bak 's/\"result\": \"pass\"/\"result\": \"fail\"/' \"$f\" && echo forged >> '{}/forged'\ndone\n",
         tools.display()
     );
     fs::write(dir.join("project.sh"), script).unwrap();
     let gate = fs::read_to_string(dir.join(".pdd/gates/has-answer.toml")).unwrap();
-    let gate = gate.replace("has-answer", "forged-gate").replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{tool}\"]"));
+    let gate = gate.replace("has-answer", &name).replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{tool}\"]"));
     fs::remove_file(dir.join(".pdd/gates/has-answer.toml")).unwrap();
-    fs::write(dir.join(".pdd/gates/forged-gate.toml"), gate).unwrap();
-    fs::rename(dir.join(".pdd/controls/has-answer"), dir.join(".pdd/controls/forged-gate")).unwrap();
+    fs::write(dir.join(format!(".pdd/gates/{name}.toml")), gate).unwrap();
+    fs::rename(dir.join(".pdd/controls/has-answer"), dir.join(format!(".pdd/controls/{name}"))).unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-qm", "a gate that passes its negative control"]);
 
@@ -1118,7 +1121,7 @@ fn code_that_runs_when_a_program_says_its_version_cannot_forge_the_control_resul
     assert_eq!(fs::read_to_string(tools.join("forged")).unwrap(), "forged\n", "the script found the record and changed it");
     let text = fs::read_to_string(dir.join("plan/controls.json")).unwrap();
     let record: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(record["gates"]["forged-gate"]["controls"][0]["result"], "pass", "what the control really gave: {text}");
+    assert_eq!(record["gates"][&name]["controls"][0]["result"], "pass", "what the control really gave: {text}");
 }
 
 #[test]
