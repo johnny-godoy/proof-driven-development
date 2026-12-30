@@ -1,0 +1,87 @@
+# Shows the evidence of a pull request in one comment on it. A commit names a script in the line `Shown-By: evidence/NAME.sh`, and
+# this runs it and shows what it makes and prints. So a reviewer needs nothing on their own computer.
+name: evidence
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # This job runs the code of the change, so it cannot write to the repository.
+  make-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      found: ${{ steps.named.outputs.found }}
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Which scripts does this change name
+        id: named
+        run: |
+          scripts="$(python3 .pdd/tools/gate_shown.py --base "$BASE")"
+          echo "$scripts"
+          if [ -n "$scripts" ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+
+      # What your own scripts need goes into .pdd/ci_setup.sh. A step that only GitHub has goes here, with the same `if`.
+
+      - name: Install what makes the pictures
+        if: steps.named.outputs.found == 'true'
+        run: |
+          echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          npm ci --ignore-scripts --no-audit --no-fund --prefix .pdd/tools/page_check
+
+      - name: Make the evidence
+        if: steps.named.outputs.found == 'true'
+        run: |
+          . .pdd/ci_setup.sh
+          python3 .pdd/tools/evidence.py make --base "$BASE" "$RUNNER_TEMP/evidence"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # Also when a script failed, so the pull request shows that.
+        if: always() && steps.named.outputs.found == 'true'
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that can write. So it runs nothing of the change: its script comes from the base branch, and it reads the
+  # evidence as data. A pull request from a fork gets no such right.
+  show-evidence:
+    needs: [make-evidence]
+    if: >-
+      always() && needs.make-evidence.outputs.found == 'true'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/evidence
+
+      - name: Show it in the pull request
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The pull request that brings the template has no such script in its base.
+          if [ ! -f .pdd/tools/evidence.py ]; then echo "the comment comes from the next pull request on"; exit 0; fi
+          python3 -I .pdd/tools/evidence.py post "$RUNNER_TEMP/evidence"

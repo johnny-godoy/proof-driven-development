@@ -1,0 +1,167 @@
+# Questionnaire 0011: what the spec of "what may start" leaves open.
+# The source of questionnaires/0011-what-may-start.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0011-what-may-start.toml
+# House style (CLAUDE.md): each question has a plain title, an example, and "Yes" as the recommended answer.
+
+id = "0011"
+title = "Questionnaire 0011"
+subtitle = "What may start when several operations run: the choices the source leaves open"
+method_commit = "f0cddff61fa0960351b840cf38e5a6e3c682df2e"
+source = "proposals/0011-several-operations-at-once.md, core/src/ready/spec.rs"
+intro = "Unit 6 decides when an operation may start. The accepted proposal says that an operation waits until each predecessor is Done and merged, that two operations never hold the same file, and that the number of sessions has a limit. It leaves the details below open. A No changes the statements or the driver rules that use the choice, before they freeze. A reviewer read the first version, and this version has the questions that the review added. The driver itself also refuses an empty name and an invalid path before these checks. Every question recommends \"Yes\". A question you do not answer takes the recommended answer."
+
+[[section]]
+id = "plan"
+title = "The plan"
+
+[[section]]
+id = "waiting"
+title = "Waiting for other operations"
+
+[[section]]
+id = "files"
+title = "Holding files"
+
+[[question]]
+id = "driver-sorts-core-checks"
+section = "plan"
+title = "The driver finds the order, and the proved check only confirms it"
+question = "Should the driver sort the operations so that each one comes after its predecessors, while the proved check only confirms that order?"
+example = "You write three operations in any order. The driver sorts them, and the check confirms that nothing waits for something later. If a bug in the driver gave a wrong order, the check would refuse the plan, and nothing would start. It is proved that every plan without a cycle has an order that the check accepts."
+default = "Yes. The driver sorts, and the check confirms."
+alternatives = ["No. The proved code must also find the order."]
+
+[[question]]
+id = "predecessor-named-twice"
+section = "plan"
+title = "Naming the same predecessor twice is harmless"
+question = "Should a plan be accepted when an operation lists the same predecessor two times?"
+example = "after = [\"parser\", \"parser\"]. The operation waits for the parser, as if it were listed once."
+default = "Yes. Accept it."
+alternatives = ["No. Refuse the plan, because it is probably a typing mistake."]
+
+[[question]]
+id = "limit-zero-is-a-mistake"
+section = "plan"
+title = "A limit of 0 sessions is a mistake in pdd.toml"
+question = "Should the driver stop with an error when pdd.toml sets the number of sessions to 0?"
+example = "sessions = 0. Nothing could ever start. The driver says so at once, and does not end without doing anything."
+default = "Yes. Stop with an error."
+alternatives = ["No. Accept it as a pause: nothing starts."]
+
+[[question]]
+id = "cancelled-predecessor-blocks"
+section = "waiting"
+title = "An operation keeps waiting when its predecessor is cancelled"
+question = "If you cancel an operation, should the ones that wait for it keep waiting until you change the plan?"
+example = "\"gates\" waits for \"parser\", and you cancel \"parser\". Usually its work will never arrive. The same rule holds if \"parser\" was already merged and you cancel it later: \"gates\" waits, although the code is there. The driver says why, and you remove the predecessor from the list of \"gates\"."
+default = "Yes. Keep waiting, and say why."
+alternatives = ["No. A cancelled predecessor counts as finished if its work was merged.", "No. Cancel the operations that wait for it too."]
+
+[[question]]
+id = "reopened-predecessor-is-unfinished"
+section = "waiting"
+title = "A reopened predecessor is no longer finished"
+question = "If an operation was merged and is then reopened, should the ones that wait for it need the new version, also when they already started?"
+example = "\"parser\" was merged yesterday, and today one of its statements is reopened. \"gates\" may start, or start again, only when the corrected parser is merged, although the old one is in the main branch."
+default = "Yes. Wait for the new version."
+alternatives = ["No. The old merged version is enough."]
+
+[[question]]
+id = "reopening-starts-successors-again"
+section = "waiting"
+title = "Reopening an operation throws away the unfinished work that was built on it"
+question = "When an operation is reopened, should every operation behind it that has started give up its branch and its files, and start again later from the new version?"
+example = "\"gates\" waits for \"parser\", and has a half-finished branch when \"parser\" is reopened. If \"gates\" kept its files, the new parser could need one of them, and each would wait for the other for ever. So \"gates\" drops its branch and starts again after the new parser is merged. The cost: the work on that branch is done again. The method already sends everything behind a reopened statement back to the start."
+default = "Yes. Drop the branch, free the files and start again."
+alternatives = ["No. Keep the branch and the files, and let me decide each time."]
+
+[[question]]
+id = "never-stuck-claim-has-conditions"
+section = "waiting"
+title = "The promise that the plan never gets stuck needs conditions"
+question = "Do you accept a more careful version of the promise that some operation can always start?"
+example = "The proposal promised: when nothing runs and no file is held, some unfinished operation may start. That is false when an operation is blocked and waits for your answer, when everything left waits for a cancelled operation, or when the limit is 0. The new promise: if each operation is finished or has not started, the limit is at least 1, and nothing runs or holds files, then some operation may start. In the other cases the driver tells you what waits, and for what."
+default = "Yes. Use the version with conditions."
+alternatives = ["No. Stop and discuss it first."]
+
+[[question]]
+id = "unknown-state-is-unfinished"
+section = "waiting"
+title = "A predecessor whose state is unclear counts as not finished"
+question = "If the driver has no state for a predecessor, or two different ones, should the operation wait?"
+example = "The record of \"parser\" is missing. The driver cannot tell whether it is finished, so \"gates\" does not start."
+default = "Yes. Wait."
+alternatives = ["No. One state that says finished is enough."]
+
+[[question]]
+id = "file-and-path-below-conflict"
+section = "files"
+title = "A file and a path below it count as the same place"
+question = "Should an operation that may write the file `notes` make another one wait that may write `notes/today.md`?"
+example = "Git cannot have a file and a directory with the same name, so one of your two merges would conflict. The second operation waits until the first is merged or cancelled, which can take days. This is a little stricter than the proposal, which speaks only of the same file."
+default = "Yes. The second one waits."
+alternatives = ["No. Only exactly the same file counts."]
+
+[[question]]
+id = "reading-is-no-conflict"
+section = "files"
+title = "Reading a file that another operation changes is allowed"
+question = "May an operation start although it reads a file that a running operation may change?"
+example = "\"docs\" reads driver/src/gates.rs to describe it, while \"receipts\" changes that file. \"docs\" sees the old version, so its text can be out of date after both merges. The method forbids only two writers. When the order matters, you write it in the list of predecessors."
+default = "Yes. Only two writers conflict."
+alternatives = ["No. An operation also waits when a file in its inputs is held by another one."]
+
+[[question]]
+id = "own-files-are-free"
+section = "files"
+title = "A second attempt does not wait for its own files"
+question = "Should an operation ignore its own hold on its files when it starts again after a failed gate or an answer?"
+example = "\"parser\" holds core/parser.rs and its first attempt fails. The second attempt needs the same file. Without this rule it would wait for itself for ever."
+default = "Yes. Its own files are free for it."
+alternatives = ["No. It gives the files back, and waits for them like the others."]
+
+[[question]]
+id = "names-with-other-case-differ"
+section = "files"
+title = "Names that differ only in upper and lower case are different files"
+question = "Should `Gates.rs` and `gates.rs` count as two files?"
+example = "Git and Linux see two files. The usual disk of a Mac or a Windows computer sees one, so two operations could then write to the same file there. This repository has no such pair of names."
+default = "Yes. Two files, as in git."
+alternatives = ["No. Treat them as the same file."]
+
+[[question]]
+id = "cancelled-holds-until-session-ends"
+section = "files"
+title = "A cancelled operation holds its files until its session has really ended"
+question = "Should the files stay held for the short time between your cancel and the end of the session's process?"
+example = "You cancel \"parser\" while its session writes. The driver stops the process, and only then may another operation take core/parser.rs."
+default = "Yes. Until the process has ended."
+alternatives = ["No. Free the files at once."]
+
+[[question]]
+id = "changed-outputs-hold-old-files"
+section = "files"
+title = "If you change the outputs of an operation that already ran, it keeps the old files and gets the new ones later"
+question = "Should the operation keep holding the files of its old list until the merge, and take the new files only when it starts again?"
+example = "\"parser\" ran with core/parser.rs in its list and is blocked. You change the list to core/lexer.rs. Its branch may still change core/parser.rs, so that file stays held. It takes core/lexer.rs at its next start, if nobody else holds it. If two operations each need a file that the other one holds, the driver names both, and you cancel or change one."
+default = "Yes. Keep the old files, take the new ones at the next start."
+alternatives = ["No. Hold the new files at once too, although two operations can then block each other more easily.", "No. Hold only the files of the new list."]
+
+[[question]]
+id = "removed-file-keeps-hold"
+section = "files"
+title = "Deleting the file of a started operation does not free its files"
+question = "If you delete an operation from the plan while its branch exists, should its files stay held until you cancel it?"
+example = "You delete plan/operations/parser.toml while \"parser\" is blocked. Its branch still exists and you could merge it. The driver keeps core/parser.rs held, and says that it belongs to an operation that is no longer in the plan. Cancel the operation to free the file."
+default = "Yes. Only a merge or a cancel frees them."
+alternatives = ["No. Deleting it from the plan counts as a cancel."]
+
+[[question]]
+id = "redo-does-not-reserve"
+section = "files"
+title = "A merged operation that is reopened holds no files until its new session starts"
+question = "Should another operation be allowed to take the same files first?"
+example = "\"parser\" was merged and is then reopened. Before its new session starts, \"format\" takes core/parser.rs. The redo of \"parser\" waits until \"format\" is merged. The operations behind \"parser\" wait longer too."
+default = "Yes. The first one that starts takes the files."
+alternatives = ["No. The reopened operation reserves its files at once."]

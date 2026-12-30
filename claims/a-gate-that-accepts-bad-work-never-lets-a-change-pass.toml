@@ -1,0 +1,49 @@
+# A claim about the whole program (proposal 0020). `python3 scripts/claims.py` works out how strong each part is.
+claim = "A gate that accepts its own example of bad work never lets a change pass."
+source = 'docs/method/gates-mutants-and-tests.md: "A gate that accepts a negative control is broken, whatever it says about real work."'
+
+[[part]]
+name = "verdict"
+says = "The verdict on a change is fail unless each gate passed it and refused each of its own examples of bad work."
+proof = "statements/gate_plan/verdict_fails_when_the_plan_is_empty_or_a_gate_did_not_pass_or_is_broken.rs"
+
+[[part]]
+name = "examples"
+says = "The driver runs a gate on its examples again after one of them changed, so an old result does not count."
+test = "driver/tests/gates.rs::changing_a_control_reruns_the_controls_and_an_unchanged_one_reuses_the_record"
+[[part.fault]]
+says = "An old result counts, whatever the example holds now."
+file = "driver/src/gates.rs"
+old = "if &rec.name != name || &rec.dir_sha256 != dir {"
+new = "let _ = dir; if &rec.name != name {"
+
+[[part]]
+name = "step"
+says = "After a failed gate the task gets another attempt or waits for you. It is never finished."
+proof = "statements/machine/failed_gate_retries_or_blocks.rs"
+
+[[link]]
+from = "examples"
+to = "verdict"
+says = "The driver gives the results on the examples to the verdict: a change that passes such a gate still fails."
+test = "driver/tests/gates.rs::a_gate_whose_control_passes_fails_the_verdict"
+[[link.fault]]
+says = "The driver reports every example as refused."
+file = "driver/src/gates.rs"
+old = "runs.push(ExecGateRun { name: step.name.clone(), result, control_results });"
+new = "let control_results = control_results.iter().map(|_| GateResult::Fail).collect(); runs.push(ExecGateRun { name: step.name.clone(), result, control_results });"
+
+[[link]]
+from = "verdict"
+to = "step"
+says = "The driver reports a failed verdict as a failed gate."
+test = "driver/tests/operation.rs::a_failed_gate_with_no_retry_left_blocks_and_writes_the_pending_entry"
+[[link.fault]]
+says = "The driver reports passed gates whatever the verdict says."
+file = "driver/src/operation.rs"
+old = "Ok(!tampered && round_is_known && !matches!(run.verdict, Verdict::Fail))"
+new = "Ok(!tampered && round_is_known)"
+
+[[condition]]
+says = "The examples show the bad work that matters. Nothing finds a kind of bad work that has no example."
+home = "assumed"

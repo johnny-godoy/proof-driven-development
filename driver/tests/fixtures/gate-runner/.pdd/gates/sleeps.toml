@@ -1,0 +1,7 @@
+name = "sleeps"
+kinds = ["mapping"]
+when = "every-commit"
+cost_rank = 1
+command = ["sleep", "5"]
+inputs = []
+negative_controls = ["anything"]

@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pdd.schema.json",
+  "title": "pdd.toml, the project configuration",
+  "description": "Only the tables that a driver unit reads are named here; each later unit adds its table (proposal 0007, 'One unit for all of pdd.toml').",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "retries": {
+          "description": "The retry budget of each kind of operation. Example: code = 2.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+        }
+      }
+    },
+    "humans": {
+      "description": "The people whom the driver asks. Only the owner so far.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "owner": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["time_zone"],
+          "properties": {
+            "time_zone": {
+              "description": "A name of the IANA time zone database. A due date counts in the owner's days. Example: America/Santiago.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "loop": {
+      "description": "The loop of a unit (proposal 0014, 'The steps of a unit').",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attack_rounds": {
+          "description": "After this many attack rounds with a survivor in the last one, the driver asks you. Default: 5.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      }
+    },
+    "plugin": {
+      "description": "Where the agent files come from (proposal 0012, part 1). Without this table, the driver takes the installed plugin.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "directory": {
+          "description": "A directory of this repository that holds the plugin. The driver reads it from the commit HEAD. Example: plugin.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+        }
+      }
+    },
+    "commits": {
+      "description": "What `pdd ci` checks about the commits of a change (proposal 0021, section 8). Without this table it checks nothing about them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["most_lines"],
+      "properties": {
+        "most_lines": {
+          "description": "The most lines that a commit adds and removes together. A commit with a line `Large-Commit: <reason>` at the end of its message can have more. Lock files, files in .pdd/, merges and the commits of pdd itself do not count.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      }
+    },
+    "pool": {
+      "description": "How much runs at the same time (proposal 0011, section 3).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sessions": {
+          "description": "At most this many worker and reviewer sessions run at once. Default: 1.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      }
+    },
+    "protected": {
+      "description": "Files that decide what counts as checked in this project, for example the text that a spec follows (proposal 0021, section 6). pdd protects its own files, the gates and the workflows by itself, and nothing here takes them off.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paths"],
+      "properties": {
+        "paths": {
+          "description": "The page of an approval and the text of a pull request list each change there. A name that ends in / is a directory, and any other name is one file. There is no wildcard. Example: docs/law/.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[^/*\\\\]+(/[^/*\\\\]+)*/?$" }
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_deferral_days": {
+          "description": "The longest time, in days, that a review finding may be deferred.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "max_open_deferrals_per_area": {
+          "description": "How many postponed problems with the same files may be open. Above it, the page says so before the owner postpones one more, and their fixes go before other new work.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "reviewer": {
+          "description": "Whether a reviewer session reads each change that passed the gates. Default: true.",
+          "type": "boolean"
+        }
+      }
+    },
+    "plan": {
+      "description": "What pdd may do with the plan by itself (proposal 0023).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "planner": { "description": "Whether a planner session looks at a task that gets stuck, before pdd asks the owner. Default: true.", "type": "boolean" },
+        "max_new_tasks": { "description": "The most tasks that one repair may add. Default: 4.", "type": "integer", "minimum": 1, "maximum": 100 }
+      }
+    },
+    "worker": {
+      "description": "How the driver starts a worker session (proposal 0009, step 2).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "The program and its arguments. The driver adds one argument, the prompt that names the brief. Default: [\"claude\", \"-p\", \"--output-format\", \"json\"].",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "timeout_seconds": {
+          "description": "The longest time one session may run before the driver kills it. Default: 3600.",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

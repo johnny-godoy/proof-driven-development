@@ -1,0 +1,7 @@
+unit = "library"
+expect = "the type Member is not made of words of glossary.toml"
+
+[[edit]]
+file = "glossary.toml"
+old = "word = \"member\""
+new = "word = \"membership card\""
