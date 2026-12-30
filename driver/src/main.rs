@@ -9,7 +9,9 @@
 //! - `pdd --version`: print the version, for example "pdd 0.1.0". The plugin and this program must fit.
 //! - `pdd check [REPO]`: read and check the configuration and the plan. Print as JSON the gates and the retry budget of every
 //!   kind, and the operations in an order in which they can run. It reads the operation files from the last commit, as `pdd run`
-//!   does.
+//!   does, and finds the same mistakes in them: a wait that cannot end, a kind that no gate or budget names, and a path that is
+//!   not allowed. A repository without a commit has no operations yet. This command writes nothing. It does not check the
+//!   unit files, whether each gate is in the commit, or whether an operation waits for a Cancelled one: `pdd run` does.
 //! - `pdd run`: run every operation of `plan/operations/` that may start, at most `[pool] sessions` sessions at once,
 //!   until nothing runs and nothing can start (proposal 0011). Print how each operation ended as JSON.
 //! - `pdd run OPERATION [REPO]`: run one operation until it is Done, Blocked or Cancelled (proposal 0009), and print how
@@ -61,7 +63,8 @@ use pdd_driver::init::{init, Refused, Wanted};
 use pdd_driver::interview::{check_files, make_round, Round};
 use pdd_driver::operation::{answer_operation, AnswerEnd, RunEnd, Settings};
 use pdd_driver::questions::{read_answers, waiting};
-use pdd_driver::run::{run_operation, run_plan, run_unit, OpenApproval, PlanEnd, UnitEnd};
+use pdd_driver::run::{has_no_commit_yet, problems_of_operations, run_operation, run_plan, run_unit, OpenApproval, PlanEnd, UnitEnd};
+use pdd_driver::start::KindPlan;
 use pdd_driver::template::{Ci, Parts};
 use pdd_driver::unit_decision::{leave_decision, UnitDecision, Wish};
 use pdd_driver::update::update;
@@ -85,10 +88,9 @@ const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --sa
 /// Check the configuration and the plan. The problems of both are printed together, so one does not hide the other.
 fn check(repo: &Path) -> ExitCode {
     let kinds = pdd_driver::config::load(repo).and_then(|c| pdd_driver::start::check(&c));
-    let plan = read_plan(repo).map_err(|reason| vec![Problem { file: "plan/operations".into(), reason }]);
+    let plan = ids_of_plan(repo, kinds.as_deref().ok());
     match (kinds, plan) {
-        (Ok(kinds), Ok(plan)) => {
-            let ids: Vec<&str> = plan.operations.iter().map(|o| o.id.as_str()).collect();
+        (Ok(kinds), Ok(ids)) => {
             println!("{}", json!({ "start": "ok", "kinds": kinds, "plan": ids }));
             ExitCode::SUCCESS
         }
@@ -98,6 +100,18 @@ fn check(repo: &Path) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// The ids of the operations in an order in which they can run, or every problem of the plan. `kinds` is `None` when the
+/// configuration has a problem.
+fn ids_of_plan(repo: &Path, kinds: Option<&[KindPlan]>) -> Result<Vec<String>, Vec<Problem>> {
+    let problem = |file: &str, reason| vec![Problem { file: file.into(), reason }];
+    if has_no_commit_yet(repo).map_err(|reason| problem(".", reason))? {
+        return Ok(Vec::new());
+    }
+    let plan = read_plan(repo).map_err(|reason| problem("plan/operations", reason))?;
+    let problems = problems_of_operations(repo, &plan, kinds);
+    if problems.is_empty() { Ok(plan.operations.into_iter().map(|o| o.id).collect()) } else { Err(problems) }
 }
 
 /// Print the table of claims. The command writes to the terminal itself, because a table has no limit on its length.

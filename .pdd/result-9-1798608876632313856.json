@@ -1,0 +1,26 @@
+{
+  "status": "done",
+  "outputs": [
+    "driver/src/main.rs",
+    "driver/src/run.rs",
+    "driver/tests/check_command.rs"
+  ],
+  "events": [],
+  "shown_by": "evidence/check-of-the-plan.sh",
+  "notes": [
+    "`pdd check` now also checks the plan. For a good plan it prints the ids in an order in which they can run, for example \"plan\": [\"b\", \"c\", \"a\"] when a waits for b and c.",
+    "A plan with no such order is a problem, and the exit code is 1. Examples: a task that waits for an unknown one, and two tasks that wait for each other.",
+    "`pdd check` also finds a kind that no gate or budget names, and a path that is not allowed. For example, kind = \"cod\" in a.toml gives a problem in plan/operations/a.toml.",
+    "`pdd run` uses the same code for these mistakes, and it still stops at the first one with the same words. `pdd check` prints all of them, also when the configuration is wrong.",
+    "A repository without a commit has a good and empty plan. A directory without a git repository is still a problem, but the text now says that pdd reads the plan from the last commit of a git repository.",
+    "`pdd check` writes nothing. The tests check that it adds no file under plan/."
+  ],
+  "concerns": [
+    "The script evidence/check-of-the-plan.sh shows a good plan and a circle. It does not show a wrong kind, a wrong path or a repository without a commit, because the script is not in the outputs of this task. Only tests show those.",
+    "`pdd check` does not find every reason that stops `pdd run`: unit files, a gate that is not in the commit, and a task that waits for a Cancelled one. The comment at the top of driver/src/main.rs says so.",
+    "A problem of a task that a repair added names plan/operations/ID.toml, although that file does not exist before the merge."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": []
+}

@@ -26,7 +26,7 @@ use crate::agent_files::{AgentFiles, PLANNER};
 use crate::answer::{today, OwnerRules};
 use crate::changes::allowed_outputs;
 use crate::config::{Config, Operation, Problem};
-use crate::git::entry_type;
+use crate::git::{entry_type, git, git_line};
 use crate::operation::{
     begin_gates, begin_session, check_log, check_record, deliver, event_name, finish_gates, finish_session,
     give_up_reservation, load_record, now, record_path, reserve, start_again, take_left_answers, valid_operation,
@@ -848,29 +848,66 @@ pub(crate) fn load_records(repo: &Path) -> Result<Records, String> {
     Ok(records)
 }
 
+/// What is wrong with the paths of an operation, or with its kind when it ran before under another one.
+fn check_files(repo: &Path, plan: &Plan, stored: Option<&OpRecord>, op: &Operation) -> Result<(), String> {
+    let base = stored.and_then(|r| r.base.as_ref()).unwrap_or(&plan.commit);
+    let paths = allowed_outputs(repo, base, &op.outputs).and_then(|_| Files::of(op).exec(&op.id));
+    paths.map_err(|e| format!("the operation '{}': {e}", op.id))?;
+    if let Some(own) = op.inputs.iter().chain(&op.outputs).find(|p| SESSION_FILES.contains(&p.as_str())) {
+        return Err(format!("the operation '{}' names {own}, where the driver puts a file of its own", op.id));
+    }
+    match stored.filter(|r| r.kind != op.kind) {
+        Some(r) => Err(format!("the operation '{}' is of the kind '{}'", op.id, r.kind)),
+        None => Ok(()),
+    }
+}
+
+/// The retry budget of an operation, or why its kind has none.
+fn retries_of(kinds: &[KindPlan], op: &Operation) -> Result<u8, String> {
+    let kind = kinds
+        .iter()
+        .find(|k| k.kind == op.kind)
+        .ok_or_else(|| format!("no gate or budget names the kind '{}'", op.kind))?;
+    u8::try_from(kind.retries)
+        .map_err(|_| format!("the retry budget of '{}' is {}, more than the machine's 255", op.kind, kind.retries))
+}
+
 /// Check each operation of the plan before any session starts, and give each one that never ran a new record. The record
 /// is stored with its first step.
 fn check_operations(repo: &Path, plan: &Plan, kinds: &[KindPlan], records: &mut Records) -> Result<(), String> {
     for op in &plan.operations {
-        let stored = records.get(&op.id);
-        let base = stored.and_then(|r| r.base.as_ref()).unwrap_or(&plan.commit);
-        let paths = allowed_outputs(repo, base, &op.outputs).and_then(|_| Files::of(op).exec(&op.id));
-        paths.map_err(|e| format!("the operation '{}': {e}", op.id))?;
-        if let Some(own) = op.inputs.iter().chain(&op.outputs).find(|p| SESSION_FILES.contains(&p.as_str())) {
-            return Err(format!("the operation '{}' names {own}, where the driver puts a file of its own", op.id));
-        }
-        if let Some(r) = stored.filter(|r| r.kind != op.kind) {
-            return Err(format!("the operation '{}' is of the kind '{}'", op.id, r.kind));
-        }
-        let kind = kinds
-            .iter()
-            .find(|k| k.kind == op.kind)
-            .ok_or_else(|| format!("no gate or budget names the kind '{}'", op.kind))?;
-        let retries = u8::try_from(kind.retries)
-            .map_err(|_| format!("the retry budget of '{}' is {}, more than the machine's 255", op.kind, kind.retries))?;
+        check_files(repo, plan, records.get(&op.id), op)?;
+        let retries = retries_of(kinds, op)?;
         records.entry(op.id.clone()).or_insert_with(|| OpRecord::new(op, retries));
     }
     Ok(())
+}
+
+/// Every mistake for which `check_operations` stops a run, for `pdd check`. This writes nothing. Without `kinds`, because the
+/// configuration has a problem of its own, it checks only the files.
+pub fn problems_of_operations(repo: &Path, plan: &Plan, kinds: Option<&[KindPlan]>) -> Vec<Problem> {
+    let records = match load_records(repo) {
+        Ok(records) => records,
+        Err(reason) => return vec![Problem { file: "plan/ops".into(), reason }],
+    };
+    let mut problems = Vec::new();
+    for op in &plan.operations {
+        let files = check_files(repo, plan, records.get(&op.id), op).err();
+        let kind = kinds.and_then(|k| retries_of(k, op).err());
+        let file = format!("plan/operations/{}.toml", op.id);
+        problems.extend(files.into_iter().chain(kind).map(|reason| Problem { file: file.clone(), reason }));
+    }
+    problems
+}
+
+/// Whether the repository has no commit yet, so that it cannot have an operation. An error when git finds no repository.
+pub fn has_no_commit_yet(repo: &Path) -> Result<bool, String> {
+    git_line(repo, &["rev-parse", "--git-dir"])
+        .map_err(|e| format!("pdd reads the plan from the last commit of a git repository, and git finds none here: {e}"))?;
+    // HEAD names a branch that does not exist. Every other HEAD that git cannot read is a fault, and `read_plan` reports it.
+    let Ok(branch) = git_line(repo, &["symbolic-ref", "--quiet", "HEAD"]) else { return Ok(false) };
+    let found = git(repo).args(["show-ref", "--verify", "--quiet", &branch]).status().map_err(|e| format!("git show-ref: {e}"))?;
+    Ok(found.code() == Some(1))
 }
 
 /// An operation that waits for a Cancelled one can never start, so the plan has a mistake (decision 0010).
