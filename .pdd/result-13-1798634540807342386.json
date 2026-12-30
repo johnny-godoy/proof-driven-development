@@ -1,0 +1,21 @@
+{
+  "status": "done",
+  "outputs": ["driver/src/main.rs", "driver/src/run.rs", "driver/tests/check_command.rs"],
+  "events": [],
+  "notes": [
+    "`pdd check` now checks the plan of the last commit too, and prints the ids of the operations in an order in which they can run. Example: when `a` waits for `b` and `c`, it prints \"plan\": [\"b\", \"c\", \"a\"].",
+    "A plan with a mistake gives a problem and exit code 1. Examples: an operation that waits for an unknown one, and two that wait for each other.",
+    "`pdd check` and `pdd run` use the same code to find a mistake in one operation file, so they give the same reason. Examples: the kind `cod` that no gate or budget names, the path `../x`, and a kind that changed after the operation ran.",
+    "Each problem names the place of the mistake. Example: a record that cannot be read is a problem in `plan/ops`, and a retry budget of 300 is one problem in `pdd.toml`, also when several operations have that kind.",
+    "A project without operation files or without a commit is good, and its list is empty. `pdd check` writes nothing.",
+    "The comment at the top of `main.rs` names what only `pdd run` finds. Examples: a `position` without an agent file, and a changed log `plan/events.jsonl`."
+  ],
+  "concerns": [
+    "When a record can be read but the text of a new task inside it is wrong, for example after a change by hand, `read_plan` gives an error that `pdd check` still reports for `plan/operations`. The reason is right. I read this in the code and did not run it.",
+    "The evidence script shows a good plan and a circle. It does not show the changes of this attempt, because `evidence/` is not in `outputs`. The tests in `check_command.rs` cover them. With the reviewer's mutant (no stored record in `problems_of_operations`), the new test for a changed kind fails."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [],
+  "shown_by": "evidence/check-of-the-plan.sh"
+}

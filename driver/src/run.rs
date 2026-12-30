@@ -862,14 +862,20 @@ fn check_files(repo: &Path, plan: &Plan, stored: Option<&OpRecord>, op: &Operati
     }
 }
 
-/// The retry budget of an operation, or why its kind has none.
-fn retries_of(kinds: &[KindPlan], op: &Operation) -> Result<u8, String> {
-    let kind = kinds
-        .iter()
-        .find(|k| k.kind == op.kind)
-        .ok_or_else(|| format!("no gate or budget names the kind '{}'", op.kind))?;
-    u8::try_from(kind.retries)
-        .map_err(|_| format!("the retry budget of '{}' is {}, more than the machine's 255", op.kind, kind.retries))
+/// The retry budget of an operation, or why its kind has none. A budget that is too high is a mistake in `pdd.toml`.
+fn retries_of(kinds: &[KindPlan], op: &Operation) -> Result<u8, Problem> {
+    let kind = kinds.iter().find(|k| k.kind == op.kind).ok_or_else(|| Problem {
+        file: file_of(op),
+        reason: format!("no gate or budget names the kind '{}'", op.kind),
+    })?;
+    u8::try_from(kind.retries).map_err(|_| Problem {
+        file: "pdd.toml".into(),
+        reason: format!("the retry budget of '{}' is {}, more than the machine's 255", op.kind, kind.retries),
+    })
+}
+
+fn file_of(op: &Operation) -> String {
+    format!("plan/operations/{}.toml", op.id)
 }
 
 /// Check each operation of the plan before any session starts, and give each one that never ran a new record. The record
@@ -877,14 +883,14 @@ fn retries_of(kinds: &[KindPlan], op: &Operation) -> Result<u8, String> {
 fn check_operations(repo: &Path, plan: &Plan, kinds: &[KindPlan], records: &mut Records) -> Result<(), String> {
     for op in &plan.operations {
         check_files(repo, plan, records.get(&op.id), op)?;
-        let retries = retries_of(kinds, op)?;
+        let retries = retries_of(kinds, op).map_err(|p| p.reason)?;
         records.entry(op.id.clone()).or_insert_with(|| OpRecord::new(op, retries));
     }
     Ok(())
 }
 
 /// Every mistake for which `check_operations` stops a run, for `pdd check`. This writes nothing. Without `kinds`, because the
-/// configuration has a problem of its own, it checks only the files.
+/// configuration has a problem of its own, it checks only the files. A mistake that several operations share comes once.
 pub fn problems_of_operations(repo: &Path, plan: &Plan, kinds: Option<&[KindPlan]>) -> Vec<Problem> {
     let records = match load_records(repo) {
         Ok(records) => records,
@@ -892,12 +898,29 @@ pub fn problems_of_operations(repo: &Path, plan: &Plan, kinds: Option<&[KindPlan
     };
     let mut problems = Vec::new();
     for op in &plan.operations {
-        let files = check_files(repo, plan, records.get(&op.id), op).err();
+        let files = check_files(repo, plan, records.get(&op.id), op).err().map(|reason| Problem { file: file_of(op), reason });
         let kind = kinds.and_then(|k| retries_of(k, op).err());
-        let file = format!("plan/operations/{}.toml", op.id);
-        problems.extend(files.into_iter().chain(kind).map(|reason| Problem { file: file.clone(), reason }));
+        for problem in files.into_iter().chain(kind) {
+            if !problems.contains(&problem) {
+                problems.push(problem);
+            }
+        }
     }
     problems
+}
+
+/// The problems behind an error of `read_plan`, for `pdd check`. `read_plan` reads the records in `plan/ops` too, and it stops at
+/// the first one that it cannot read. So `reason` is about the operation files only when no record gives it.
+pub fn problems_of_unread_plan(repo: &Path, reason: String) -> Vec<Problem> {
+    let mut records = Vec::new();
+    for path in fs::read_dir(repo.join("plan/ops")).into_iter().flatten().flatten().map(|e| e.path()) {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else { continue };
+        records.extend(load_record(repo, name).err());
+    }
+    records.sort();
+    let of_operations = (!records.contains(&reason)).then(|| Problem { file: "plan/operations".into(), reason });
+    let of_records = records.into_iter().map(|reason| Problem { file: "plan/ops".into(), reason });
+    of_operations.into_iter().chain(of_records).collect()
 }
 
 /// Whether the repository has no commit yet, so that it cannot have an operation. An error when git finds no repository.
