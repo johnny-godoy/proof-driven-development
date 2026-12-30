@@ -15,6 +15,6 @@ change nothing else.
 
 No program can test these texts, so read the code of the command first, and check each sentence against it.
 """
-inputs = ["driver/src/main.rs", "driver/src/run.rs", "driver/src/waits.rs", "driver/tests/check_command.rs"]
+inputs = ["driver/src/main.rs", "driver/src/run.rs", "driver/src/waits.rs"]
 outputs = ["plugin/skills/task/SKILL.md", "driver/src/init.rs", "driver/src/update.rs"]
 after = ["check-reads-the-plan"]
