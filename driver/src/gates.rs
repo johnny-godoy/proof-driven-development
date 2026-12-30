@@ -66,10 +66,10 @@ pub fn adapter(outcome: Outcome) -> GateResult {
 /// How often the driver checks whether a running command has ended.
 const POLL: Duration = Duration::from_millis(10);
 
-/// How many bytes of a gate's output the driver keeps: the end of it, where tools print the summary.
+/// How many bytes of a command's output the driver keeps. Of a gate that is the end, where tools print the summary.
 const OUTPUT_TAIL: u64 = 4000;
 
-/// How one command ended, and the last part of what it printed.
+/// How one command ended, and the part that the driver keeps of what it printed.
 #[derive(Debug, Clone)]
 pub struct Ran {
     pub outcome: Outcome,
@@ -78,6 +78,13 @@ pub struct Ran {
 
 fn could_not_start(why: impl std::fmt::Display) -> Ran {
     Ran { outcome: Outcome::CouldNotStart, output: format!("the command did not start: {why}") }
+}
+
+/// The first `OUTPUT_TAIL` bytes of `file` as text.
+fn head(file: &mut fs::File) -> String {
+    let mut bytes = Vec::new();
+    let _ = file.take(OUTPUT_TAIL).read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The last `OUTPUT_TAIL` bytes of `file` as text.
@@ -95,6 +102,18 @@ fn tail(file: &mut fs::File) -> String {
 /// `mark` names the process group, so a later run of the driver can find it (`worker.rs`). `TMPDIR` is a directory that the
 /// driver removes afterwards, because a command that the driver kills cannot clean up.
 pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout: Duration, mark: &str) -> Ran {
+    run_keeping(tail, command, dir, env, timeout, mark)
+}
+
+/// `run_command`, with the function that picks the part of the output to keep.
+fn run_keeping(
+    keep: fn(&mut fs::File) -> String,
+    command: &[String],
+    dir: &Path,
+    env: &[(&str, &str)],
+    timeout: Duration,
+    mark: &str,
+) -> Ran {
     let Some(program) = command.first() else {
         return could_not_start("it is empty");
     };
@@ -131,7 +150,7 @@ pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout
         }
     };
     kill_session(&mut child);
-    Ran { outcome, output: tail(&mut read) }
+    Ran { outcome, output: keep(&mut read) }
 }
 
 /// The part of a gate command that stands for the clean checkout of the base commit.
@@ -164,6 +183,47 @@ pub fn run_gate(
         }
     };
     (adapter(ran.outcome), ran.output)
+}
+
+/// How long a program may take to say its version. A program that does not know `--version` can start its real work.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The first line that `program --version` prints in `dir`, on either stream, for example "Python 3.11.9". A program that fails,
+/// prints nothing, does not start or runs longer than `timeout` gives its name and "version unknown". `base` is the checkout
+/// that stands for `{base}` in the program.
+pub fn program_version(program: &str, dir: &Path, base: Option<&Path>, timeout: Duration, mark: &str) -> String {
+    let path = match base {
+        Some(b) => program.replace(BASE, &b.display().to_string()),
+        None => program.to_string(),
+    };
+    let ran = run_keeping(head, &[path, "--version".into()], dir, &[], timeout, mark);
+    let line = ran.output.lines().map(str::trim).find(|l| !l.is_empty());
+    match line {
+        Some(line) if ran.outcome == Outcome::Exited(0) => line.to_string(),
+        _ => format!("{program} version unknown"),
+    }
+}
+
+/// The version line of each of these programs of gate commands, by the program as the command names it. Each program is asked
+/// once. It runs in a clone of `commit` of its own: some programs choose their version by the files of the project, and what a
+/// program changes there does not reach the candidate, whose files the receipts hash.
+pub fn program_versions(
+    programs: &[&str],
+    repo: &Path,
+    commit: &str,
+    base_commit: &str,
+    mark: &str,
+) -> Result<BTreeMap<String, String>, String> {
+    let dir = clone_at(repo, commit)?;
+    let base = if programs.iter().any(|p| p.contains(BASE)) { Some(checkout(repo, base_commit)?) } else { None };
+    let mut versions = BTreeMap::new();
+    for program in programs {
+        if !versions.contains_key(*program) {
+            let line = program_version(program, dir.path(), base.as_ref().map(TempDir::path), VERSION_TIMEOUT, mark);
+            versions.insert(program.to_string(), line);
+        }
+    }
+    Ok(versions)
 }
 
 /// A directory outside the repository that is removed when the value is dropped.
