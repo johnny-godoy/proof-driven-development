@@ -1,0 +1,16 @@
+{
+  "status": "done",
+  "outputs": [
+    "driver/tests/agent_files.rs"
+  ],
+  "events": [],
+  "notes": [
+    "Three tests of the agent files check only the lines of the plugin in the tool versions of a receipt. For example, a further line \"sh version unknown\" does not make them fail, but a wrong, missing, second or unexpected plugin line does.",
+    "A new test checks how the plugin lines are picked. For example, \"pdd-plugin 0.1.7\" and \"sh version unknown\" give only \"pdd-plugin 0.1.7\".",
+    "The driver is unchanged, so receipts hold the same lines as before."
+  ],
+  "concerns": [],
+  "deviations": [],
+  "findings": [],
+  "open_questions": []
+}
