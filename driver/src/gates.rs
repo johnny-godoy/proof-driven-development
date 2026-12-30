@@ -96,18 +96,27 @@ fn tail(file: &mut fs::File) -> String {
     String::from_utf8_lossy(&bytes).trim().to_string()
 }
 
+/// Which part of what a command prints the driver keeps.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// The end of both streams together, in the order in which the command printed.
+    EndOfBoth,
+    /// The start of stdout, or of stderr when stdout is empty.
+    StartOfOne,
+}
+
 /// Run `command` in `dir`, and kill it when it runs longer than `timeout`. The command gets no input. Its output goes
 /// to a temporary file, not a pipe, so a process that it leaves behind cannot make the driver wait. The command runs in
 /// its own process group, and the driver kills the group on every end, so nothing of one gate runs during the next.
 /// `mark` names the process group, so a later run of the driver can find it (`worker.rs`). `TMPDIR` is a directory that the
 /// driver removes afterwards, because a command that the driver kills cannot clean up.
 pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout: Duration, mark: &str) -> Ran {
-    run_keeping(tail, command, dir, env, timeout, mark)
+    run_keeping(Keep::EndOfBoth, command, dir, env, timeout, mark)
 }
 
-/// `run_command`, with the function that picks the part of the output to keep.
+/// `run_command`, with the part of the output to keep.
 fn run_keeping(
-    keep: fn(&mut fs::File) -> String,
+    keep: Keep,
     command: &[String],
     dir: &Path,
     env: &[(&str, &str)],
@@ -126,11 +135,13 @@ fn run_keeping(
     if let Err(e) = fs::create_dir(&tmp) {
         return could_not_start(e);
     }
-    let open = || -> io::Result<(fs::File, fs::File, fs::File)> {
-        let out = fs::File::create(&path)?;
-        Ok((out.try_clone()?, out, fs::File::open(&path)?))
+    let errors = temp.path().join("errors");
+    let open = || -> io::Result<_> {
+        let (out, err) = (fs::File::create(&path)?, fs::File::create(&errors)?);
+        let err = if matches!(keep, Keep::EndOfBoth) { out.try_clone()? } else { err };
+        Ok((out, err, fs::File::open(&path)?, fs::File::open(&errors)?))
     };
-    let (out, err, mut read) = match open() {
+    let (out, err, mut read, mut read_errors) = match open() {
         Ok(files) => files,
         Err(e) => return could_not_start(e),
     };
@@ -150,7 +161,14 @@ fn run_keeping(
         }
     };
     kill_session(&mut child);
-    Ran { outcome, output: keep(&mut read) }
+    let output = match keep {
+        Keep::EndOfBoth => tail(&mut read),
+        Keep::StartOfOne => {
+            let out = head(&mut read);
+            if out.trim().is_empty() { head(&mut read_errors) } else { out }
+        }
+    };
+    Ran { outcome, output }
 }
 
 /// The part of a gate command that stands for the clean checkout of the base commit.
@@ -188,18 +206,19 @@ pub fn run_gate(
 /// How long a program may take to say its version. A program that does not know `--version` can start its real work.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The first line that `program --version` prints in `dir`, on either stream, for example "Python 3.11.9". A program that fails,
-/// prints nothing, does not start or runs longer than `timeout` gives its name and "version unknown". `base` is the checkout
-/// that stands for `{base}` in the program.
+/// The first line that `program --version` prints in `dir`, for example "Python 3.11.9". A line on stderr counts only when stdout
+/// is empty, because it can be a warning. A program that fails, prints nothing, does not start or runs longer than `timeout`
+/// gives its name and "version unknown", and so does a first line without a digit, which is no version. `base` is the
+/// checkout that stands for `{base}` in the program.
 pub fn program_version(program: &str, dir: &Path, base: Option<&Path>, timeout: Duration, mark: &str) -> String {
     let path = match base {
         Some(b) => program.replace(BASE, &b.display().to_string()),
         None => program.to_string(),
     };
-    let ran = run_keeping(head, &[path, "--version".into()], dir, &[], timeout, mark);
+    let ran = run_keeping(Keep::StartOfOne, &[path, "--version".into()], dir, &[], timeout, mark);
     let line = ran.output.lines().map(str::trim).find(|l| !l.is_empty());
     match line {
-        Some(line) if ran.outcome == Outcome::Exited(0) => line.to_string(),
+        Some(line) if ran.outcome == Outcome::Exited(0) && line.contains(|c: char| c.is_ascii_digit()) => line.to_string(),
         _ => format!("{program} version unknown"),
     }
 }

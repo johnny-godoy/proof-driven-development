@@ -1,0 +1,25 @@
+{
+  "status": "done",
+  "outputs": [
+    "driver/src/gates.rs",
+    "driver/src/operation.rs",
+    "driver/tests/gates.rs",
+    "driver/tests/operation.rs"
+  ],
+  "events": [],
+  "notes": [
+    "Each receipt names the version of the program that its gate starts, after the line of the plugin, for example \"Python 3.11.9\".",
+    "A program that gives no version is recorded by its name, for example \"mytool version unknown\". This holds when it fails, prints nothing, is missing, takes more than 5 seconds, or prints a first line without a digit, such as \"checking the answers...\".",
+    "A line on stderr counts only when stdout is empty, so the warning \"warning: old config\" no longer hides \"tool 2.1\".",
+    "Each program is asked once in a run, in the thread that runs the gates and in a clone of its own, so other sessions do not wait and the judged files do not change.",
+    "Code of the project that runs when a program is asked for its version can no longer forge the results of the negative controls. The driver keeps the true record in memory from the end of the gates until it writes plan/controls.json. For example, a tool that runs a file of the project, as yarn does with yarn-path, can change the temporary record, but the change is lost."
+  ],
+  "concerns": [
+    "A first line that has a digit but is no version is still recorded, for example \"checking 3 answers\". The accepted fix asks only for a digit.",
+    "The driver stops the process group of each gate and program. A process that leaves its group can live on and write files while later gates run. This was so before this change, which does not close it."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [],
+  "shown_by": "nothing to see, the version lines go only into the receipts in the log of pdd, and no command or page shows them"
+}

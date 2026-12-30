@@ -1073,28 +1073,67 @@ fn work_that_is_not_finished_or_that_is_merged_has_no_pull_request() {
     assert!(pull_request(&dir).unwrap_err().contains("already"));
 }
 
-#[test]
-fn each_receipt_names_the_version_of_the_program_that_its_gate_starts() {
+/// A program outside the repository of the test, so that its calls leave no trace there. `cp` writes the final file, because a
+/// program that this process still has open for writing cannot start.
+fn write_program(tools: &Path, name: &str, body: &str) -> String {
     use std::os::unix::fs::PermissionsExt;
-    let dir = repo("tool-versions", 1);
-    // Outside the repository, so that the calls leave no trace in its status. `cp` writes the program, because one that this
-    // process still has open for writing cannot start.
+    let (draft, path) = (tools.join(format!("{name}.draft")), tools.join(name));
+    fs::write(&draft, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&draft, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(Command::new("cp").arg("-p").arg(&draft).arg(&path).status().unwrap().success());
+    path.display().to_string()
+}
+
+/// A new, empty folder beside the repository of a test, for its programs.
+fn tools_of(dir: &Path) -> PathBuf {
     let tools = dir.with_extension("tools");
     let _ = fs::remove_dir_all(&tools);
     fs::create_dir_all(&tools).unwrap();
-    let write_program = |name: &str, answer: &str| {
-        let (draft, path) = (tools.join(format!("{name}.draft")), tools.join(name));
+    tools
+}
+
+#[test]
+fn code_that_runs_when_a_program_says_its_version_cannot_forge_the_control_results() {
+    let dir = repo("version-forges-controls", 0);
+    let tools = tools_of(&dir);
+    // Like `yarn` with `yarn-path`: an ordinary tool that runs a file of the project, also for `--version`.
+    let tool = write_program(&tools, "tool", "[ ! -f project.sh ] || . ./project.sh");
+    // Other tests have records in the same temporary directory, so the script changes only the one with the gate of this test.
+    let script = format!(
+        "[ \"$1\" = --version ] || return 0\necho tool 1.0\n\
+         for f in $(grep -l forged-gate \"$TMPDIR\"/../../pdd-controls-*/controls.json); do\n\
+         sed -i 's/\"result\": \"pass\"/\"result\": \"fail\"/' \"$f\" && echo forged >> '{}/forged'\ndone\n",
+        tools.display()
+    );
+    fs::write(dir.join("project.sh"), script).unwrap();
+    let gate = fs::read_to_string(dir.join(".pdd/gates/has-answer.toml")).unwrap();
+    let gate = gate.replace("has-answer", "forged-gate").replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{tool}\"]"));
+    fs::remove_file(dir.join(".pdd/gates/has-answer.toml")).unwrap();
+    fs::write(dir.join(".pdd/gates/forged-gate.toml"), gate).unwrap();
+    fs::rename(dir.join(".pdd/controls/has-answer"), dir.join(".pdd/controls/forged-gate")).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "a gate that passes its negative control"]);
+
+    assert!(matches!(run(&dir, "pass"), RunEnd::Blocked { .. }), "the gate is broken");
+    assert_eq!(fs::read_to_string(tools.join("forged")).unwrap(), "forged\n", "the script found the record and changed it");
+    let text = fs::read_to_string(dir.join("plan/controls.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(record["gates"]["forged-gate"]["controls"][0]["result"], "pass", "what the control really gave: {text}");
+}
+
+#[test]
+fn each_receipt_names_the_version_of_the_program_that_its_gate_starts() {
+    let dir = repo("tool-versions", 1);
+    let tools = tools_of(&dir);
+    let write = |name: &str, answer: &str| {
         let asked = tools.join("asked").display().to_string();
         let body = format!(
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo {name} >> '{asked}'; echo changed > answer.txt; {answer}; fi\ngrep -qx yes answer.txt\n"
+            "if [ \"$1\" = --version ]; then echo {name} >> '{asked}'; echo changed > answer.txt; {answer}; fi\ngrep -qx yes answer.txt"
         );
-        fs::write(&draft, body).unwrap();
-        fs::set_permissions(&draft, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(Command::new("cp").arg("-p").arg(&draft).arg(&path).status().unwrap().success());
-        path.display().to_string()
+        write_program(&tools, name, &body)
     };
-    let checker = write_program("checker", "echo checker 1.2; exit 0");
-    let silent = write_program("silent", "exit 3");
+    let checker = write("checker", "echo checker 1.2; exit 0");
+    let silent = write("silent", "exit 3");
     let first = fs::read_to_string(dir.join(".pdd/gates/has-answer.toml")).unwrap();
     for (name, program) in [("has-answer", &checker), ("second", &checker), ("third", &silent)] {
         let gate = first.replace("has-answer", name).replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{program}\"]"));
