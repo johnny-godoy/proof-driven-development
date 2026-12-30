@@ -858,7 +858,8 @@ pub(crate) struct GateJob {
 
 pub(crate) struct GatesRan {
     candidate: TempDir,
-    controls: TempDir,
+    /// The record of what the controls really gave. It is in memory, because code of the candidate can write any file.
+    controls: Vec<u8>,
     run: KindRun,
     /// After an attack that passed: the gates of the kill step on the same commit. They judge every mutant so far, red team
     /// and mechanical, so they say whether the whole round had a survivor (duty T2 of the unit `unit_loop`).
@@ -881,6 +882,7 @@ impl GateJob {
     /// Run the gates of the kind in a clean clone of the commit, and then ask the programs of these gates for their versions.
     pub(crate) fn run(self) -> Result<GatesRan, String> {
         let candidate = clone_at(&self.repo, &self.commit)?;
+        let controls = self.controls.path().join(CONTROLS_COPY);
         let env: Vec<(&str, &str)> = match &self.step {
             Some((unit, from)) => vec![(UNIT, unit.as_str()), (STEP_BASE, from.as_str())],
             None => vec![(STEP_BASE, self.base.as_str())],
@@ -889,7 +891,7 @@ impl GateJob {
             candidate: candidate.path(),
             repo: &self.repo,
             commit: &self.base,
-            record: &self.controls.path().join(CONTROLS_COPY),
+            record: &controls,
             timeout: self.timeout,
             mark: &self.mark,
             env: &env,
@@ -908,11 +910,13 @@ impl GateJob {
         }
         let whole = self.kind == ATTACK && !matches!(run.verdict, Verdict::Fail);
         let round = if whole { Some(run_all(WHOLE_ROUND)?) } else { None };
+        // `run_kind` just wrote it. A program below can run code of the candidate when it is asked for its version.
+        let controls = fs::read(&controls).map_err(|e| format!("cannot read the record of the control runs: {e}"))?;
         let ran = |g: &GateFile| run.runs.iter().chain(round.iter().flat_map(|r| &r.runs)).any(|r| r.name == g.name.as_bytes());
         let programs: Vec<&str> =
             self.gates.iter().filter(|g| ran(g)).filter_map(|g| g.command.first()).map(String::as_str).collect();
         let versions = program_versions(&programs, &self.repo, &self.commit, &self.base, &self.mark)?;
-        Ok(GatesRan { candidate, controls: self.controls, run, round, versions })
+        Ok(GatesRan { candidate, controls, run, round, versions })
     }
 }
 
@@ -977,7 +981,11 @@ pub(crate) fn finish_gates(
     let mut failed: Vec<String> = changed.into_iter().collect();
     let mut gates = Vec::new();
     if !tampered {
-        writes.controls(&controls.path().join(CONTROLS_COPY))?;
+        // In a new folder, which no program of the run knows.
+        let folder = TempDir::new("controls").map_err(|e| e.to_string())?;
+        let copy = folder.path().join(CONTROLS_COPY);
+        fs::write(&copy, &controls).map_err(|e| format!("cannot write the record of the control runs: {e}"))?;
+        writes.controls(&copy)?;
     }
     let mut survivors = Vec::new();
     let own = run.runs.iter().zip(&run.outputs).map(|r| (false, r));

@@ -319,6 +319,8 @@ fn the_version_of_a_program_is_the_first_line_that_it_prints() {
     assert_eq!(version_of(&two_lines, &dir), "checker 1.2 --version");
     let on_stderr = program(&dir, "on-stderr", "echo; echo '  checker 1.3 ' >&2");
     assert_eq!(version_of(&on_stderr, &dir), "checker 1.3", "an empty line gives no version");
+    let warns = program(&dir, "warns", "echo 'warning: old config 9' >&2; echo checker 1.6");
+    assert_eq!(version_of(&warns, &dir), "checker 1.6", "a warning on stderr is not the version");
     let long = program(&dir, "long", "echo checker 1.4; seq 1 5000");
     assert_eq!(version_of(&long, &dir), "checker 1.4", "the start of a long output counts, not its end");
 }
@@ -328,8 +330,9 @@ fn a_program_that_gives_no_version_is_recorded_by_its_name() {
     let dir = fixture("no-version");
     let silent = program(&dir, "silent", "exit 0");
     let fails = program(&dir, "fails", "echo 'illegal option --version'; exit 2");
+    let ignores = program(&dir, "ignores", "echo 'checking the answers...'");
     let missing = dir.join("not-there").display().to_string();
-    for program in [silent, fails, missing] {
+    for program in [silent, fails, ignores, missing] {
         assert_eq!(version_of(&program, &dir), format!("{program} version unknown"));
     }
     let slow = program(&dir, "slow", "echo checker 1.5; sleep 5");
