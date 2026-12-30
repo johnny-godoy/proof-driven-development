@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-29), as orchestrator |
 | Method | `docs/method/` at `a9ae6bc9dbb9cfc225624bb01aecf85972ae4d34`, `parallel-work.md` and `running-on-claude-code.md` |
@@ -133,3 +133,8 @@ Accepting this proposal approves these. Each one lands in the pull request that 
 ## Change History
 
 - 2026-12-29: Draft. The owner chose one cloud session for each task in chat, because no task then gets the context of another one.
+- 2026-12-30: Accepted: the owner merged this proposal on GitHub.
+- 2026-12-30: Part 1 is built. It differs from the text in three points. The driver needs no git folder of its own, because its pushes change
+  nothing that it watches. `pdd init` does not ask where the sessions run: it writes `place = "here"`, and `/pdd:setup` asks. A changed file in
+  `.pdd/` stops the work only when pdd wrote it for the session, because a task may have other files there. No cloud session was
+  started by the finished code yet: its tests play them.

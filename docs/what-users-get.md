@@ -19,6 +19,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | A question that you decided before gets your exact words as its answer. The pull request shows both, and the reviewer checks that they fit | `pdd run`, from the files in `decisions/` and `requirements/` |
 | A picture of the whole plan, and in each pull request the part around it | `pdd plan`, `pdd pull-request`, and `plan/steps.toml` for steps that have no task yet |
 | Several tasks at once, each in its own worktree | `pdd run` |
+| A cloud session for each task, with a computer and a context of its own. pdd checks the work in the same way | `place = "cloud"` in `[worker]` of `pdd.toml`, and `/pdd:run` |
 | A pull request that builds on another open one shows only its own evidence, and names the other branch | The workflow `evidence.yml` |
 | A card for each statement, with its level and a wrong version that it rejects | `pdd questions` |
 | A reviewer that uses the code review of Claude Code and a security pass | The agent `reviewer` |

@@ -106,7 +106,9 @@ The user can still add a part, such as proofs. For that, run `pdd init` again wi
 11. **Say what comes next.** The user reads the new files and commits them. A session can run code with the user's
     rights, and `pdd.toml` lists the tools that it gets, so they should read that list. When the file has the comment
     "Add a rule for your test command", sessions cannot run the tests. Propose a rule such as `Bash(npm test:*)`, and add
-    it when they agree. Then `/pdd:task` writes the first task.
+    it when they agree. Ask where the sessions of pdd should run, and write their answer as `place` in `[worker]`: `"here"`, on the
+    computer where pdd runs, or `"cloud"`, where each task gets a cloud session of its own. The cloud needs a repository on
+    GitHub that Claude Code can reach, and a run that is started from a cloud session. Then `/pdd:task` writes the first task.
 </steps>
 
 <update>

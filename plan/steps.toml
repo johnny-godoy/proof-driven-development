@@ -142,6 +142,7 @@ id = "cloud-sessions"
 title = "One cloud session for each task"
 about = "Each task gets a computer and a context of its own, and hands its work back by a branch."
 after = ["tasks-at-once"]
+state = "done"
 
 [[step]]
 id = "records-on-a-branch"
