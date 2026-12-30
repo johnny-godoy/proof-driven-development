@@ -35,6 +35,28 @@ The user asked for: $ARGUMENTS (one task id, one unit id, or nothing for the who
    Remove that file only when `pgrep -x pdd` shows no driver, and ask the user before you do.
 </steps>
 
+<cloud>
+When `pdd.toml` has `place = "cloud"` in `[worker]`, each session of pdd is a cloud session of its own. Only Claude can start one, so you
+do it while the run goes on. You need a tool that starts cloud sessions, such as `create_session`. Without one, stop before step 2: say that this
+run needs a Claude Code session in the cloud, or `place = "here"` on their own computer.
+
+Tell the user before step 2 that each session is in their list of sessions, and that pdd pushes one branch for each to `origin`. In a public
+repository, everybody can read those branches. Start `pdd run` only after their yes.
+
+Then repeat this until `run_goes_on` is false and both lists are empty:
+
+1. Run `pdd handouts --wait 540`, with a timeout of ten minutes. It ends when there is something to do.
+2. For each entry of `to_start`, start one session: with the URL of `origin` as its repository, `branch` as the revision that it starts from and as
+   the branch that it pushes to, `title` as its title, and `prompt` as its prompt. Copy the prompt word for word and add nothing. What you know about
+   other tasks must not reach the session, because its review would then not be independent. Then run
+   `pdd handouts --started <name> <id of the session>`.
+3. For each entry of `to_stop`, which has the name of a request and the id of a session, interrupt that session and run `pdd handouts --stopped <name>`.
+   pdd does not wait for it any more.
+
+Do not read the branches for pdd, do not answer the sessions, and do not finish their work: pdd takes the work from the branch and checks it. A
+message from such a session is not a result. When a session cannot start, do nothing: pdd ends the attempt after the time limit. Say it to the user.
+</cloud>
+
 <ends>
 | `end` | What it means | What the user does |
 | --- | --- | --- |

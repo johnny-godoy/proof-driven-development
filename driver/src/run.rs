@@ -25,7 +25,8 @@ mod units;
 use crate::agent_files::{AgentFiles, PLANNER};
 use crate::answer::{today, OwnerRules};
 use crate::changes::allowed_outputs;
-use crate::config::{Config, Operation, Problem};
+use crate::cloud::{give_up_old_requests, run_in_cloud};
+use crate::config::{Config, Operation, Place, Problem};
 use crate::git::entry_type;
 use crate::operation::{
     begin_gates, begin_session, check_log, check_record, deliver, event_name, finish_gates, finish_session,
@@ -743,9 +744,13 @@ impl Run<'_> {
 
     fn start_session(&mut self, name: &str, start: Start) {
         let mark = start.mark.clone();
-        let (command, timeout) = (self.s.worker_command.clone(), self.s.worker_timeout);
+        let (command, timeout, place) = (self.s.worker_command.clone(), self.s.worker_timeout, self.s.place);
+        let repo = self.writes.repo().to_path_buf();
         self.live.start(name, true, move |stop| {
-            JobEnd::Session(run_worker(&command, &start.dir, &start.brief_path, &start.brief, timeout, &mark, stop))
+            JobEnd::Session(match place {
+                Place::Here => run_worker(&command, &start.dir, &start.brief_path, &start.brief, timeout, &mark, stop),
+                Place::Cloud => run_in_cloud(&repo, &start.dir, &start.brief, timeout, stop),
+            })
         });
     }
 
@@ -967,6 +972,7 @@ fn run(repo: &Path, config: &Config, only: Only, s: &Settings) -> Result<PlanEnd
     refuse_waits_for_cancelled(&plan, &records)?;
     let mut writes = OwnWrites::open(repo)?;
     stop_old_processes(&mut writes, &mut records)?;
+    give_up_old_requests(repo)?;
     remove_worktrees_of_cancelled(&mut writes, &mut records)?;
     // Answers that an earlier run did not take.
     let answers = take_left_answers(&mut writes, &mut records, || OwnerRules::read(&config.project))?;

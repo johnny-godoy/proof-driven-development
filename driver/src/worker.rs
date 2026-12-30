@@ -242,7 +242,7 @@ pub fn read_result(path: &Path) -> Result<ResultFile, Vec<Problem>> {
 }
 
 /// Whether `rel` is a plain relative path that stays inside the worktree: no root, no `..`.
-fn stays_inside(rel: &str) -> bool {
+pub(crate) fn stays_inside(rel: &str) -> bool {
     let p = Path::new(rel);
     !rel.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }

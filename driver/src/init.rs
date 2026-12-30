@@ -149,6 +149,9 @@ fn project_file(test: &str, zone: &str, parts: &Parts) -> String {
          # Worker, reviewer and planner sessions at the same time. Each one uses the limits of your subscription.\n\
          [pool]\nsessions = 1\n\n\
          [worker]\n\
+         # Where the sessions run: \"here\", with the command below, or \"cloud\", where each task gets a cloud session of its own.\n\
+         # Then `/pdd:run` starts them, and pdd pushes one branch for each to `origin`.\n\
+         place = \"here\"\n\
          # `dontAsk` denies every tool that the list does not name. The option that takes a list must not come last: the driver\n\
          # adds the prompt as the last argument, and the list would take it.\n\
          # This is not a sandbox: your tests run any code with your rights. Run only tasks that you wrote.\n\

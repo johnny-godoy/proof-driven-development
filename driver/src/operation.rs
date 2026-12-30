@@ -29,7 +29,7 @@
 use crate::agent_files::{AgentFile, AgentUsed};
 use crate::answer::{decisions, mistakes, settles, unknown_findings, Answer, Decision, OwnerRules};
 use crate::changes::{allowed_outputs, forbidden_changes};
-use crate::config::{Config, GateFile, Operation};
+use crate::config::{Config, GateFile, Operation, Place};
 use crate::gates::{clone_at, input_sha256, result_name, run_kind, KindRun, Places, TempDir};
 use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
@@ -298,6 +298,8 @@ pub struct Settings {
     /// The command that starts a worker session; the prompt is added as its last argument.
     pub worker_command: Vec<String>,
     pub worker_timeout: Duration,
+    /// Where a session runs. The command counts only for `Here`.
+    pub place: Place,
     /// The longest time one gate command may run.
     pub gate_timeout: Duration,
     /// The `model` field of each receipt.

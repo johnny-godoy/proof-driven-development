@@ -4,7 +4,7 @@
 //! The gate `no-no` fails when a text file of the candidate holds the line "no". The stub writes "yes" to `<id>.txt`.
 
 use pdd_driver::cancel_and_reopen::{cancel, reopen, Change, Reach};
-use pdd_driver::config::load;
+use pdd_driver::config::{load, Place};
 use pdd_driver::operation::{load_record, RunEnd, Settings};
 use pdd_driver::receipts::{append_record, read_log, verify_log};
 use pdd_driver::run::{run_operation, run_plan, PlanEnd};
@@ -79,7 +79,7 @@ impl Fixture {
         let mut command = load(&self.repo).unwrap().project.worker.command;
         *command.last_mut().unwrap() = modes.into();
         let gate_timeout = Duration::from_secs(20);
-        Settings { worker_command: command, worker_timeout: Duration::from_secs(20), gate_timeout, model: "stub".into() }
+        Settings { worker_command: command, worker_timeout: Duration::from_secs(20), place: Place::Here, gate_timeout, model: "stub".into() }
     }
 
     fn try_run(&self, modes: &str) -> Result<PlanEnd, String> {

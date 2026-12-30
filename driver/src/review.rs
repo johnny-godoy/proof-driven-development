@@ -22,7 +22,7 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const CHANGE: &str = ".pdd/change.diff";
+pub(crate) const CHANGE: &str = ".pdd/change.diff";
 
 /// The files that Claude Code reads as instructions or settings when it finds them in a repository.
 pub(crate) fn gives_instructions(path: &str) -> bool {

@@ -3,7 +3,7 @@
 //! A shell script with the name `claude` stands for Claude Code: it answers `plugin list --json` with a file that the test
 //! writes, and it does each session like the stub of `plan.rs`.
 
-use pdd_driver::config::load;
+use pdd_driver::config::{load, Place};
 use pdd_driver::operation::{load_record, RunEnd, Settings};
 use pdd_driver::receipts::{hex, read_log, sha256};
 use pdd_driver::run::{run_operation, run_plan, PlanEnd};
@@ -95,6 +95,7 @@ impl Project {
         let s = Settings {
             worker_command: config.project.worker.command.clone(),
             worker_timeout: Duration::from_secs(20),
+            place: Place::Here,
             gate_timeout: Duration::from_secs(20),
             model: "stub".into(),
         };
@@ -320,6 +321,7 @@ fn a_run_of_one_operation_needs_only_its_own_agent_file() {
     let s = Settings {
         worker_command: config.project.worker.command.clone(),
         worker_timeout: Duration::from_secs(20),
+        place: Place::Here,
         gate_timeout: Duration::from_secs(20),
         model: "stub".into(),
     };

@@ -1,7 +1,7 @@
 //! The loop of a unit with a stand-in for `claude` (proposal 0014, part 4). The duties T1 to T10 are in the spec of the unit
 //! `unit_loop`. The gates are small scripts here (fixtures/unit/gate.sh); `scripts/test_loop.py` tests the real ones.
 
-use pdd_driver::config::load;
+use pdd_driver::config::{load, Place};
 use pdd_driver::operation::{load_record, RunEnd, Settings};
 use pdd_driver::receipts::{append_record, read_log, verify_log};
 use pdd_driver::run::{run_plan, PlanEnd, UnitEnd};
@@ -82,6 +82,7 @@ impl Fixture {
         let s = Settings {
             worker_command: config.project.worker.command.clone(),
             worker_timeout: Duration::from_secs(20),
+            place: Place::Here,
             gate_timeout: Duration::from_secs(20),
             model: "stand-in".into(),
         };
@@ -414,7 +415,7 @@ fn a_changed_unit_file_or_log_stops_the_unit() {
     let log = f.repo.join("plan/events.jsonl");
     append_record(&log, &json!({ "type": "unit", "unit": "holders", "state": { "loop": "Done" } })).unwrap();
     let config = load(&f.repo).unwrap();
-    let s = Settings { worker_command: vec![], worker_timeout: Duration::ZERO, gate_timeout: Duration::ZERO, model: "x".into() };
+    let s = Settings { worker_command: vec![], worker_timeout: Duration::ZERO, place: Place::Here, gate_timeout: Duration::ZERO, model: "x".into() };
     assert!(run_plan(&f.repo, &config, &s).unwrap_err().contains("the log, unit 'holders'"));
 }
 
@@ -426,7 +427,7 @@ fn a_mistake_in_the_files_of_the_interview_stops_the_run_before_any_session() {
         git(&f.repo, &["commit", "-qm", "interview"]);
     };
     let config = load(&f.repo).unwrap();
-    let nobody = Settings { worker_command: vec![], worker_timeout: Duration::ZERO, gate_timeout: Duration::ZERO, model: "x".into() };
+    let nobody = Settings { worker_command: vec![], worker_timeout: Duration::ZERO, place: Place::Here, gate_timeout: Duration::ZERO, model: "x".into() };
     let stops = |reason: &str| {
         let why = run_plan(&f.repo, &config, &nobody).unwrap_err();
         assert!(why.contains(reason), "{reason}: {why}");

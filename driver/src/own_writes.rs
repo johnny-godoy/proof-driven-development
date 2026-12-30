@@ -7,6 +7,7 @@
 //!
 //! This detects a change, it does not prevent one, and it does not see a change that was undone before the next look.
 
+use crate::cloud::HANDOUTS;
 use crate::gates::file_sha256;
 use crate::git::{git_bytes, git_line};
 use crate::operation::{log_path, record_path, store_record, OpRecord, LEFT_ANSWERS};
@@ -55,6 +56,11 @@ fn outside_state(repo: &Path) -> Result<BTreeMap<String, String>, String> {
             }
             // `pdd answer` writes here during a run. The run lists every answer that it takes.
             if path == repo.join(LEFT_ANSWERS) {
+                continue;
+            }
+            // The threads that wait for cloud sessions and the lead session write here. A request says nothing about the
+            // work: that comes from a branch, and it is checked against the commit that the driver pushed.
+            if path == repo.join(HANDOUTS) {
                 continue;
             }
             if path.is_dir() {

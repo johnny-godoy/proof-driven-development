@@ -6,6 +6,7 @@ pub mod answer;
 pub mod cancel_and_reopen;
 pub mod changes;
 pub mod ci;
+pub mod cloud;
 pub mod commit_size;
 pub mod config;
 pub mod gates;
