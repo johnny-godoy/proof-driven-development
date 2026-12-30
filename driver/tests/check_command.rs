@@ -2,6 +2,7 @@
 //! good, so what differs is the plan. Only the tests with "wrong configuration" in their names break it on purpose.
 
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -113,13 +114,26 @@ fn a_wrong_configuration_does_not_hide_a_problem_of_the_plan() {
     assert!(files.iter().any(|f| f.ends_with("pdd.toml")) && files.contains(&"plan/operations"), "{printed}");
 }
 
-/// `pdd check` finds the mistake in the file of `a`, writes nothing, and `pdd run` stops for the same reason.
-fn both_commands_stop_with(repo: &Path, reason: &str) {
-    let problems = json!([{ "file": "plan/operations/a.toml", "reason": reason }]);
+/// Every file below `dir`, with its content.
+fn contents(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for path in fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        if path.is_dir() { found.extend(contents(&path)) } else { found.insert(path.clone(), fs::read(&path).unwrap()); }
+    }
+    found
+}
+
+/// `pdd check` finds one mistake, says that it is in `file`, writes nothing, and `pdd run` stops for the same reason.
+fn both_commands_stop_with_a_problem_in(repo: &Path, file: &str, reason: &str) {
+    let before = contents(&repo.join("plan"));
+    let problems = json!([{ "file": file, "reason": reason }]);
     assert_eq!(check(repo), (Some(1), json!({ "start": "stop", "problems": problems })));
-    let left: Vec<_> = fs::read_dir(repo.join("plan")).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(left, ["operations"], "pdd check wrote a file");
+    assert_eq!(contents(&repo.join("plan")), before, "pdd check wrote a file");
     assert_eq!(pdd(repo, "run"), (Some(1), json!({ "end": "error", "reason": reason })));
+}
+
+fn both_commands_stop_with(repo: &Path, reason: &str) {
+    both_commands_stop_with_a_problem_in(repo, "plan/operations/a.toml", reason);
 }
 
 #[test]
@@ -138,6 +152,66 @@ fn a_path_outside_the_repository_is_a_problem() {
 fn a_file_of_the_driver_is_a_problem() {
     let repo = repository_with_a_mistake("own-file", "a.txt", ".pdd/brief.json");
     both_commands_stop_with(&repo, "the operation 'a' names .pdd/brief.json, where the driver puts a file of its own");
+}
+
+/// The record of an operation that ran keeps its kind, so its file cannot name another one.
+#[test]
+fn another_kind_for_an_operation_that_already_ran_is_a_problem() {
+    let repo = repository("ran", &[("a", &[])]);
+    let config = fs::read_to_string(repo.join("pdd.toml")).unwrap();
+    fs::write(repo.join("pdd.toml"), config.replace("code = 0\n", "code = 0\ndocs = 0\n")).unwrap();
+    // A run needs the agent files, and this machine may not have the plugin.
+    fs::create_dir_all(repo.join(".claude/agents")).unwrap();
+    for position in ["implementer", "reviewer"] {
+        fs::write(repo.join(format!(".claude/agents/{position}.md")), "Do the task.\n").unwrap();
+    }
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "the kind docs"]);
+    // The worker writes no result file, so the operation ends Blocked. Its record stays.
+    let (_, ran) = pdd(&repo, "run");
+    assert!(repo.join("plan/ops/a.json").is_file(), "{ran}");
+    assert_eq!(check(&repo).0, Some(0), "an operation that ran is no mistake by itself");
+    let file = repo.join("plan/operations/a.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replace("\"code\"", "\"docs\"")).unwrap();
+    git(&repo, &["commit", "-qm", "another kind", "plan/operations/a.toml"]);
+    both_commands_stop_with(&repo, "the operation 'a' is of the kind 'code'");
+}
+
+/// Both commands read the records before they check the operations.
+#[test]
+fn a_record_that_cannot_be_read_is_a_problem_in_plan_ops() {
+    let repo = repository("broken-record", &[("a", &[])]);
+    fs::create_dir_all(repo.join("plan/ops")).unwrap();
+    fs::write(repo.join("plan/ops/a.json"), "{\n").unwrap();
+    let (code, printed) = check(&repo);
+    let problems = printed["problems"].as_array().unwrap();
+    assert_eq!((code, problems.len(), &problems[0]["file"]), (Some(1), 1, &json!("plan/ops")), "{printed}");
+    let reason = problems[0]["reason"].as_str().unwrap();
+    let same = "plan/ops/a.json: EOF while parsing an object at line 2 column 0";
+    assert!(reason.ends_with(same), "{reason}");
+    // The two commands write the path of the repository in different ways.
+    let (code, printed) = pdd(&repo, "run");
+    assert!(code == Some(1) && printed["reason"].as_str().unwrap().ends_with(same), "{printed}");
+}
+
+#[test]
+fn a_record_that_cannot_be_read_does_not_hide_a_problem_of_the_operation_files() {
+    let repo = repository_with_a_mistake("broken-both", "task =", "tsk =");
+    fs::create_dir_all(repo.join("plan/ops")).unwrap();
+    fs::write(repo.join("plan/ops/a.json"), "{\n").unwrap();
+    let (code, printed) = check(&repo);
+    let files: Vec<&str> = printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
+    assert_eq!((code, files), (Some(1), vec!["plan/operations", "plan/ops"]), "{printed}");
+}
+
+#[test]
+fn a_retry_budget_that_is_too_high_is_one_problem_of_the_configuration() {
+    let repo = repository("budget", &[("a", &[]), ("b", &[])]);
+    let config = fs::read_to_string(repo.join("pdd.toml")).unwrap();
+    fs::write(repo.join("pdd.toml"), config.replace("code = 0", "code = 300")).unwrap();
+    let reason = "the retry budget of 'code' is 300, more than the machine's 255";
+    both_commands_stop_with_a_problem_in(&repo, "pdd.toml", reason);
 }
 
 #[test]
