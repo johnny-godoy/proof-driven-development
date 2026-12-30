@@ -27,6 +27,8 @@
 //!   0021, section 5). The text goes to a new file outside the repository. Print its path and the branch to push as JSON.
 //! - `pdd plan [DIRECTORY]`: write a page with a picture of the whole plan, to a new directory outside the repository. Print its
 //!   path and how much is done as JSON.
+//! - `pdd handouts [--wait SECONDS]`: print the cloud sessions that somebody must start or stop for the run in this directory, and
+//!   wait for one (proposal 0024). `--started NAME SESSION` and `--stopped NAME` record that it was done.
 //! - `pdd plan --near ID...`: print the part of the plan around these steps, tasks or units, as Markdown for a pull request.
 //! - `pdd decide UNIT --text N approve`: the owner read text N of the statements, and each one is right. It counts when their
 //!   branch is merged too. `more-rounds` allows all attack rounds again. `change-statements`, `change-spec` and `redo-code`
@@ -77,7 +79,8 @@ const USAGE: &str = "usage: pdd init --test COMMAND --broken FILE --as PATH --sa
                      pdd questions [NEW-DIRECTORY] | pdd questions --take FILE | \
                      pdd interview FILE | pdd interview --check UNIT | pdd claims [REPO] | \
                      pdd ci --base REV [REPO] | pdd pull-request NAME | \
-                     pdd plan [NEW-DIRECTORY] | pdd plan --near ID... | \
+                     pdd plan [NEW-DIRECTORY] | pdd plan --near ID... | pdd handouts [--wait SECONDS] | \
+                     pdd handouts --started NAME SESSION | pdd handouts --stopped NAME | \
                      pdd cancel OPERATION... | pdd reopen OPERATION... --why TEXT | pdd --version";
 
 fn check(repo: &Path) -> ExitCode {
@@ -91,6 +94,23 @@ fn check(repo: &Path) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// What the session that leads a run does next, when the sessions run in the cloud.
+fn handouts(options: &[&str]) -> Option<ExitCode> {
+    use pdd_driver::cloud::{next, started, stopped};
+    let repo = Path::new(".");
+    let wait = |seconds: u64| next(repo, Duration::from_secs(seconds)).map(|n| json!(n));
+    let said = match options {
+        [] => wait(0),
+        ["--wait", seconds] => wait(seconds.parse().ok()?),
+        ["--started", name, session] => started(repo, name, session).map(|()| json!({ "started": name })),
+        ["--stopped", name] => stopped(repo, name).map(|()| json!({ "stopped": name })),
+        _ => return None,
+    };
+    let (json, code) = said.map_or_else(|why| (json!({ "handouts": "error", "reason": why }), 1), |json| (json, 0));
+    println!("{json}");
+    Some(ExitCode::from(code))
 }
 
 /// Print the table of claims. The command writes to the terminal itself, because a table has no limit on its length.
@@ -309,6 +329,7 @@ fn run(repo: &Path, operation: Option<&str>) -> ExitCode {
         worker_command: worker.command.clone(),
         worker_timeout: Duration::from_secs(worker.timeout_seconds),
         gate_timeout: Duration::from_secs(worker.timeout_seconds),
+        place: worker.place,
         model: worker.command.first().cloned().unwrap_or_default(),
     };
     let end = match operation {
@@ -567,6 +588,10 @@ fn main() -> ExitCode {
         ["plan", directory] if !directory.starts_with('-') => {
             questions(|repo, config| plan(repo, config, Some(Path::new(directory))))
         }
+        ["handouts", options @ ..] => handouts(options).unwrap_or_else(|| {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }),
         ["pull-request", name] => pull_request(Path::new("."), name),
         ["run"] => run(Path::new("."), None),
         ["run", op] => run(Path::new("."), Some(op)),

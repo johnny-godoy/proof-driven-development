@@ -2,7 +2,7 @@
 //!
 //! The tests of the example project pass when no line of `data/*.txt` is `bad`.
 
-use pdd_driver::config::load;
+use pdd_driver::config::{load, Place};
 use pdd_driver::init::{init, Prepared, Refused, Wanted};
 use pdd_driver::operation::{RunEnd, Settings};
 use pdd_driver::receipts::read_log;
@@ -148,6 +148,7 @@ fn a_new_project_gets_a_gate_that_judges_the_work_of_a_session() {
     let s = Settings {
         worker_command: vec!["sh".into(), "-c".into(), script.into()],
         worker_timeout: Duration::from_secs(20),
+        place: Place::Here,
         gate_timeout: Duration::from_secs(20),
         model: "stub".into(),
     };

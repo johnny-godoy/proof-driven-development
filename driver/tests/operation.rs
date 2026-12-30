@@ -5,7 +5,7 @@
 //! The gate `has-answer` passes when the candidate's `answer.txt` holds "yes". Its negative control holds "no". The
 //! stub is also the reviewer. It writes `answer.txt` and the result file as its mode says (`fixtures/operation/stub-claude.sh`).
 
-use pdd_driver::config::load;
+use pdd_driver::config::{load, Place};
 use pdd_driver::operation::{load_record, RunEnd, Settings};
 use pdd_driver::own_writes::OwnWrites;
 use pdd_driver::run::run_operation;
@@ -71,6 +71,7 @@ fn settings(mode: &str, worker_timeout: Duration) -> Settings {
     Settings {
         worker_command: vec!["sh".into(), stub.display().to_string(), mode.into()],
         worker_timeout,
+        place: Place::Here,
         gate_timeout: Duration::from_secs(10),
         model: "stub".into(),
     }

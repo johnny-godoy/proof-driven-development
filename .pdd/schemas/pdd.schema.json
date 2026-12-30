@@ -149,6 +149,10 @@
           "description": "The longest time one session may run before the driver kills it. Default: 3600.",
           "type": "integer",
           "minimum": 1
+        },
+        "place": {
+          "description": "Where the sessions run (proposal 0024): 'here' starts the command on this computer, 'cloud' gives each session a cloud session of its own. Default: 'here'.",
+          "enum": ["here", "cloud"]
         }
       }
     }

@@ -157,6 +157,19 @@ pub struct Worker {
     /// The longest time one session may run before the driver kills it.
     #[serde(default = "default_worker_timeout")]
     pub timeout_seconds: u64,
+    #[serde(default)]
+    pub place: Place,
+}
+
+/// Where the sessions run (proposal 0024).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    /// On the computer of the driver, started with the command.
+    #[default]
+    Here,
+    /// Each one in a cloud session of its own.
+    Cloud,
 }
 
 fn default_worker_command() -> Vec<String> {
@@ -169,7 +182,7 @@ fn default_worker_timeout() -> u64 {
 
 impl Default for Worker {
     fn default() -> Self {
-        Worker { command: default_worker_command(), timeout_seconds: default_worker_timeout() }
+        Worker { command: default_worker_command(), timeout_seconds: default_worker_timeout(), place: Place::Here }
     }
 }
 
