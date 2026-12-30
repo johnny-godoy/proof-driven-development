@@ -1,0 +1,8 @@
+unit = "file-holders"
+goal = "Two sessions never change one file."
+confirmed = "2026-12-27"
+
+[[requirement]]
+id = "R1"
+text = "A task holds its files until it is merged."
+from = "Round 1, How long a file is held"

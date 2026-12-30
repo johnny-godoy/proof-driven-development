@@ -1,0 +1,6 @@
+id = "add-names-later-1"
+kind = "code"
+position = "implementer"
+task = "The problem: an empty name is accepted."
+inputs = []
+outputs = ["src/names.py"]

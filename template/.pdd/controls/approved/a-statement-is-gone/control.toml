@@ -1,0 +1,2 @@
+expect = "an approved statement is gone"
+delete = ["statements/library/below_the_limit_lends.rs"]
