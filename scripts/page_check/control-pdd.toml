@@ -1,0 +1,37 @@
+# The parts that only the page of `pdd questions` has. check.mjs --controls checks it too.
+id = "control-pdd"
+title = "What pdd needs from you"
+subtitle = "2 questions"
+source = "pdd questions"
+written_by = "pdd"
+intro = "This page is only for the check."
+waiting = ["Read the finished work of add-login, and merge the commit 1234567890."]
+
+[[section]]
+id = "about"
+title = "The task free-the-files"
+note = "No other work waits for this."
+
+[[question]]
+id = "finding"
+section = "about"
+kind = "decision"
+title = "Finding 1"
+question = "Is the reviewer right?"
+said = "A session that crashes\nkeeps its files."
+items = ["Only one session holds a file."]
+alternatives = ["Yes. Fix it.", "No. A rule allows this.", "Yes, but later."]
+asks.2 = [{ name = "clause", label = "Which rule?" }]
+asks.3 = [{ name = "reason", label = "Why later?" }, { name = "due", label = "Until which day?", date = true, min = "2027-01-01", max = "2027-01-31" }]
+path.1 = ["A new session fixes it"]
+path.2 = ["The finding is closed"]
+path.3 = ["It stays as it is for now"]
+
+[[question]]
+id = "ask"
+section = "about"
+kind = "open"
+title = "A question"
+question = "What is your answer to the session?"
+said = "Does a crash count?"
+no_picture = "It has no answers to compare."

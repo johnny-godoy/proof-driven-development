@@ -1,0 +1,472 @@
+diff --git a/driver/src/gates.rs b/driver/src/gates.rs
+index 54739bd..9f09565 100644
+--- a/driver/src/gates.rs
++++ b/driver/src/gates.rs
+@@ -66,10 +66,10 @@ pub fn adapter(outcome: Outcome) -> GateResult {
+ /// How often the driver checks whether a running command has ended.
+ const POLL: Duration = Duration::from_millis(10);
+ 
+-/// How many bytes of a gate's output the driver keeps: the end of it, where tools print the summary.
++/// How many bytes of a command's output the driver keeps. Of a gate that is the end, where tools print the summary.
+ const OUTPUT_TAIL: u64 = 4000;
+ 
+-/// How one command ended, and the last part of what it printed.
++/// How one command ended, and the part that the driver keeps of what it printed.
+ #[derive(Debug, Clone)]
+ pub struct Ran {
+     pub outcome: Outcome,
+@@ -80,6 +80,13 @@ fn could_not_start(why: impl std::fmt::Display) -> Ran {
+     Ran { outcome: Outcome::CouldNotStart, output: format!("the command did not start: {why}") }
+ }
+ 
++/// The first `OUTPUT_TAIL` bytes of `file` as text.
++fn head(file: &mut fs::File) -> String {
++    let mut bytes = Vec::new();
++    let _ = file.take(OUTPUT_TAIL).read_to_end(&mut bytes);
++    String::from_utf8_lossy(&bytes).into_owned()
++}
++
+ /// The last `OUTPUT_TAIL` bytes of `file` as text.
+ fn tail(file: &mut fs::File) -> String {
+     let mut bytes = Vec::new();
+@@ -89,12 +96,33 @@ fn tail(file: &mut fs::File) -> String {
+     String::from_utf8_lossy(&bytes).trim().to_string()
+ }
+ 
++/// Which part of what a command prints the driver keeps.
++#[derive(Clone, Copy)]
++enum Keep {
++    /// The end of both streams together, in the order in which the command printed.
++    EndOfBoth,
++    /// The start of stdout, or of stderr when stdout is empty.
++    StartOfOne,
++}
++
+ /// Run `command` in `dir`, and kill it when it runs longer than `timeout`. The command gets no input. Its output goes
+ /// to a temporary file, not a pipe, so a process that it leaves behind cannot make the driver wait. The command runs in
+ /// its own process group, and the driver kills the group on every end, so nothing of one gate runs during the next.
+ /// `mark` names the process group, so a later run of the driver can find it (`worker.rs`). `TMPDIR` is a directory that the
+ /// driver removes afterwards, because a command that the driver kills cannot clean up.
+ pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout: Duration, mark: &str) -> Ran {
++    run_keeping(Keep::EndOfBoth, command, dir, env, timeout, mark)
++}
++
++/// `run_command`, with the part of the output to keep.
++fn run_keeping(
++    keep: Keep,
++    command: &[String],
++    dir: &Path,
++    env: &[(&str, &str)],
++    timeout: Duration,
++    mark: &str,
++) -> Ran {
+     let Some(program) = command.first() else {
+         return could_not_start("it is empty");
+     };
+@@ -107,11 +135,13 @@ pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout
+     if let Err(e) = fs::create_dir(&tmp) {
+         return could_not_start(e);
+     }
+-    let open = || -> io::Result<(fs::File, fs::File, fs::File)> {
+-        let out = fs::File::create(&path)?;
+-        Ok((out.try_clone()?, out, fs::File::open(&path)?))
++    let errors = temp.path().join("errors");
++    let open = || -> io::Result<_> {
++        let (out, err) = (fs::File::create(&path)?, fs::File::create(&errors)?);
++        let err = if matches!(keep, Keep::EndOfBoth) { out.try_clone()? } else { err };
++        Ok((out, err, fs::File::open(&path)?, fs::File::open(&errors)?))
+     };
+-    let (out, err, mut read) = match open() {
++    let (out, err, mut read, mut read_errors) = match open() {
+         Ok(files) => files,
+         Err(e) => return could_not_start(e),
+     };
+@@ -131,7 +161,14 @@ pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout
+         }
+     };
+     kill_session(&mut child);
+-    Ran { outcome, output: tail(&mut read) }
++    let output = match keep {
++        Keep::EndOfBoth => tail(&mut read),
++        Keep::StartOfOne => {
++            let out = head(&mut read);
++            if out.trim().is_empty() { head(&mut read_errors) } else { out }
++        }
++    };
++    Ran { outcome, output }
+ }
+ 
+ /// The part of a gate command that stands for the clean checkout of the base commit.
+@@ -166,6 +203,48 @@ pub fn run_gate(
+     (adapter(ran.outcome), ran.output)
+ }
+ 
++/// How long a program may take to say its version. A program that does not know `--version` can start its real work.
++const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
++
++/// The first line that `program --version` prints in `dir`, for example "Python 3.11.9". A line on stderr counts only when stdout
++/// is empty, because it can be a warning. A program that fails, prints nothing, does not start or runs longer than `timeout`
++/// gives its name and "version unknown", and so does a first line without a digit, which is no version. `base` is the
++/// checkout that stands for `{base}` in the program.
++pub fn program_version(program: &str, dir: &Path, base: Option<&Path>, timeout: Duration, mark: &str) -> String {
++    let path = match base {
++        Some(b) => program.replace(BASE, &b.display().to_string()),
++        None => program.to_string(),
++    };
++    let ran = run_keeping(Keep::StartOfOne, &[path, "--version".into()], dir, &[], timeout, mark);
++    let line = ran.output.lines().map(str::trim).find(|l| !l.is_empty());
++    match line {
++        Some(line) if ran.outcome == Outcome::Exited(0) && line.contains(|c: char| c.is_ascii_digit()) => line.to_string(),
++        _ => format!("{program} version unknown"),
++    }
++}
++
++/// The version line of each of these programs of gate commands, by the program as the command names it. Each program is asked
++/// once. It runs in a clone of `commit` of its own: some programs choose their version by the files of the project, and what a
++/// program changes there does not reach the candidate, whose files the receipts hash.
++pub fn program_versions(
++    programs: &[&str],
++    repo: &Path,
++    commit: &str,
++    base_commit: &str,
++    mark: &str,
++) -> Result<BTreeMap<String, String>, String> {
++    let dir = clone_at(repo, commit)?;
++    let base = if programs.iter().any(|p| p.contains(BASE)) { Some(checkout(repo, base_commit)?) } else { None };
++    let mut versions = BTreeMap::new();
++    for program in programs {
++        if !versions.contains_key(*program) {
++            let line = program_version(program, dir.path(), base.as_ref().map(TempDir::path), VERSION_TIMEOUT, mark);
++            versions.insert(program.to_string(), line);
++        }
++    }
++    Ok(versions)
++}
++
+ /// A directory outside the repository that is removed when the value is dropped.
+ pub struct TempDir(PathBuf);
+ 
+diff --git a/driver/src/operation.rs b/driver/src/operation.rs
+index 17aa308..284417e 100644
+--- a/driver/src/operation.rs
++++ b/driver/src/operation.rs
+@@ -23,14 +23,14 @@
+ //!   outside it, also in the worktree of another session. The driver detects a change of `plan/`, the main checkout's
+ //!   commit and `git status`, and the shared git configuration and hooks (`own_writes.rs`), and the result is then
+ //!   invalid, which blocks. A sandbox comes later.
+-//! - The receipt's `model` is the worker command, and `tool_versions` names only the
+-//!   plugin that has the agent file, until the driver can ask the tools.
++//! - The receipt's `model` is the worker command, and `tool_versions` names the plugin that has the agent file and the
++//!   program that the gate's command starts, not the tools that this program starts itself.
+ 
+ use crate::agent_files::{AgentFile, AgentUsed};
+ use crate::answer::{decisions, mistakes, settles, unknown_findings, Answer, Decision, OwnerRules};
+ use crate::changes::{allowed_outputs, forbidden_changes};
+ use crate::config::{Config, GateFile, Operation, Place};
+-use crate::gates::{clone_at, input_sha256, result_name, run_kind, KindRun, Places, TempDir};
++use crate::gates::{clone_at, input_sha256, program_versions, result_name, run_kind, KindRun, Places, TempDir};
+ use crate::git::{git, git_line};
+ use crate::own_writes::{OwnWrites, CONTROLS};
+ use crate::postponed::{commit_driver_files, driver_files, new_id, wrong_after, Postponed};
+@@ -858,11 +858,14 @@ pub(crate) struct GateJob {
+ 
+ pub(crate) struct GatesRan {
+     candidate: TempDir,
+-    controls: TempDir,
++    /// The record of what the controls really gave. It is in memory, because code of the candidate can write any file.
++    controls: Vec<u8>,
+     run: KindRun,
+     /// After an attack that passed: the gates of the kill step on the same commit. They judge every mutant so far, red team
+     /// and mechanical, so they say whether the whole round had a survivor (duty T2 of the unit `unit_loop`).
+     round: Option<KindRun>,
++    /// The version line of each program that a gate of the run starts, by its name in the command.
++    versions: BTreeMap<String, String>,
+ }
+ 
+ const ATTACK: &str = "unit-attack";
+@@ -876,9 +879,10 @@ pub(crate) const STEP_BASE: &str = "PDD_STEP_BASE";
+ const CONTROLS_COPY: &str = "controls.json";
+ 
+ impl GateJob {
+-    /// Run the gates of the kind in a clean clone of the commit.
++    /// Run the gates of the kind in a clean clone of the commit, and then ask the programs of these gates for their versions.
+     pub(crate) fn run(self) -> Result<GatesRan, String> {
+         let candidate = clone_at(&self.repo, &self.commit)?;
++        let controls = self.controls.path().join(CONTROLS_COPY);
+         let env: Vec<(&str, &str)> = match &self.step {
+             Some((unit, from)) => vec![(UNIT, unit.as_str()), (STEP_BASE, from.as_str())],
+             None => vec![(STEP_BASE, self.base.as_str())],
+@@ -887,7 +891,7 @@ impl GateJob {
+             candidate: candidate.path(),
+             repo: &self.repo,
+             commit: &self.base,
+-            record: &self.controls.path().join(CONTROLS_COPY),
++            record: &controls,
+             timeout: self.timeout,
+             mark: &self.mark,
+             env: &env,
+@@ -906,7 +910,13 @@ impl GateJob {
+         }
+         let whole = self.kind == ATTACK && !matches!(run.verdict, Verdict::Fail);
+         let round = if whole { Some(run_all(WHOLE_ROUND)?) } else { None };
+-        Ok(GatesRan { candidate, controls: self.controls, run, round })
++        // `run_kind` just wrote it. A program below can run code of the candidate when it is asked for its version.
++        let controls = fs::read(&controls).map_err(|e| format!("cannot read the record of the control runs: {e}"))?;
++        let ran = |g: &GateFile| run.runs.iter().chain(round.iter().flat_map(|r| &r.runs)).any(|r| r.name == g.name.as_bytes());
++        let programs: Vec<&str> =
++            self.gates.iter().filter(|g| ran(g)).filter_map(|g| g.command.first()).map(String::as_str).collect();
++        let versions = program_versions(&programs, &self.repo, &self.commit, &self.base, &self.mark)?;
++        Ok(GatesRan { candidate, controls, run, round, versions })
+     }
+ }
+ 
+@@ -966,12 +976,16 @@ pub(crate) fn finish_gates(
+     ran: GatesRan,
+     changed: Option<String>,
+ ) -> Result<bool, String> {
+-    let GatesRan { candidate, controls, run, round } = ran;
++    let GatesRan { candidate, controls, run, round, versions } = ran;
+     let tampered = changed.is_some();
+     let mut failed: Vec<String> = changed.into_iter().collect();
+     let mut gates = Vec::new();
+     if !tampered {
+-        writes.controls(&controls.path().join(CONTROLS_COPY))?;
++        // In a new folder, which no program of the run knows.
++        let folder = TempDir::new("controls").map_err(|e| e.to_string())?;
++        let copy = folder.path().join(CONTROLS_COPY);
++        fs::write(&copy, &controls).map_err(|e| format!("cannot write the record of the control runs: {e}"))?;
++        writes.controls(&copy)?;
+     }
+     let mut survivors = Vec::new();
+     let own = run.runs.iter().zip(&run.outputs).map(|r| (false, r));
+@@ -980,11 +994,13 @@ pub(crate) fn finish_gates(
+         let file = config.gates.iter().find(|f| f.name == name).ok_or("a gate of the run has no file")?;
+         // Which instructions produced the change: the hash of the agent file, and the version of the plugin that has it.
+         let agent = record.agent.as_ref();
++        let plugin = agent.and_then(|a| a.plugin.clone());
++        let program = file.command.first().and_then(|p| versions.get(p)).cloned();
+         let inputs = file.inputs.iter().filter_map(|i| input_sha256(&candidate.path().join(i)));
+         writes.receipt(&Receipt {
+             gate: name.clone(),
+             input_hashes: inputs.chain(agent.map(|a| a.sha256.clone())).collect(),
+-            tool_versions: agent.and_then(|a| a.plugin.clone()).into_iter().collect(),
++            tool_versions: plugin.into_iter().chain(program).collect(),
+             result: (&g.result).into(),
+             time: now(),
+             model: s.model.clone(),
+diff --git a/driver/tests/gates.rs b/driver/tests/gates.rs
+index 979122e..11872ae 100644
+--- a/driver/tests/gates.rs
++++ b/driver/tests/gates.rs
+@@ -6,7 +6,9 @@
+ 
+ use pdd_core::gate_plan::spec::{GateResult, Verdict};
+ use pdd_driver::config::{load, GateFile};
+-use pdd_driver::gates::{adapter, checkout, run_command, result_name, run_gate, run_kind, KindRun, Outcome, Places};
++use pdd_driver::gates::{
++    adapter, checkout, program_version, program_versions, result_name, run_command, run_gate, run_kind, KindRun, Outcome, Places,
++};
+ use std::fs;
+ use std::path::{Path, PathBuf};
+ use std::process::Command;
+@@ -294,3 +296,62 @@ fn a_process_that_a_gate_leaves_behind_is_killed() {
+     std::thread::sleep(Duration::from_millis(900));
+     assert!(!dir.join("late").exists());
+ }
++
++/// A program that a test writes itself: a shell script with this body. Another process writes the final file, because a
++/// program that this process still has open for writing cannot start, and a test beside this one can keep it open.
++fn program(dir: &Path, name: &str, body: &str) -> String {
++    use std::os::unix::fs::PermissionsExt;
++    let (draft, path) = (dir.join(format!("{name}.draft")), dir.join(name));
++    fs::write(&draft, format!("#!/bin/sh\n{body}\n")).unwrap();
++    fs::set_permissions(&draft, fs::Permissions::from_mode(0o755)).unwrap();
++    assert!(Command::new("cp").arg("-p").arg(&draft).arg(&path).status().unwrap().success());
++    path.display().to_string()
++}
++
++fn version_of(program: &str, dir: &Path) -> String {
++    program_version(program, dir, None, Duration::from_secs(5), "test-mark")
++}
++
++#[test]
++fn the_version_of_a_program_is_the_first_line_that_it_prints() {
++    let dir = fixture("version-line");
++    let two_lines = program(&dir, "two-lines", "echo \"checker 1.2 $*\"; echo more");
++    assert_eq!(version_of(&two_lines, &dir), "checker 1.2 --version");
++    let on_stderr = program(&dir, "on-stderr", "echo; echo '  checker 1.3 ' >&2");
++    assert_eq!(version_of(&on_stderr, &dir), "checker 1.3", "an empty line gives no version");
++    let warns = program(&dir, "warns", "echo 'warning: old config 9' >&2; echo checker 1.6");
++    assert_eq!(version_of(&warns, &dir), "checker 1.6", "a warning on stderr is not the version");
++    let long = program(&dir, "long", "echo checker 1.4; seq 1 5000");
++    assert_eq!(version_of(&long, &dir), "checker 1.4", "the start of a long output counts, not its end");
++}
++
++#[test]
++fn a_program_that_gives_no_version_is_recorded_by_its_name() {
++    let dir = fixture("no-version");
++    let silent = program(&dir, "silent", "exit 0");
++    let fails = program(&dir, "fails", "echo 'illegal option --version'; exit 2");
++    let ignores = program(&dir, "ignores", "echo 'checking the answers...'");
++    let missing = dir.join("not-there").display().to_string();
++    for program in [silent, fails, ignores, missing] {
++        assert_eq!(version_of(&program, &dir), format!("{program} version unknown"));
++    }
++    let slow = program(&dir, "slow", "echo checker 1.5; sleep 5");
++    let started = Instant::now();
++    assert_eq!(program_version(&slow, &dir, None, TIMEOUT, "test-mark"), format!("{slow} version unknown"));
++    assert!(started.elapsed() < Duration::from_secs(3), "the timeout did not stop `sleep 5`");
++}
++
++#[test]
++fn each_program_is_asked_once_and_outside_the_candidate() {
++    let repo = fixture("asked-once");
++    let tool = program(&repo, "tool", &format!("echo asked >> '{}/asked'; touch made-by-tool; echo tool 7", repo.display()));
++    program(&repo, "of-base", "echo of-base 8");
++    commit(&repo);
++    let head = git(&repo, &["rev-parse", "HEAD"]);
++    let versions = program_versions(&[&tool, "{base}/of-base", &tool], &repo, &head, &head, "test-mark").unwrap();
++    assert_eq!(versions.len(), 2);
++    assert_eq!(versions[&tool], "tool 7");
++    assert_eq!(versions["{base}/of-base"], "of-base 8", "a program of the repository comes from the base commit");
++    assert_eq!(fs::read_to_string(repo.join("asked")).unwrap(), "asked\n");
++    assert!(!repo.join("made-by-tool").exists(), "the program runs in a clone of its own");
++}
+diff --git a/driver/tests/operation.rs b/driver/tests/operation.rs
+index d8d091c..1eabf5e 100644
+--- a/driver/tests/operation.rs
++++ b/driver/tests/operation.rs
+@@ -1072,3 +1072,91 @@ fn work_that_is_not_finished_or_that_is_merged_has_no_pull_request() {
+     git(&dir, &["merge", "-q", "--no-ff", "-m", "merge", &pull_request(&dir).unwrap().branch]);
+     assert!(pull_request(&dir).unwrap_err().contains("already"));
+ }
++
++/// A program outside the repository of the test, so that its calls leave no trace there. `cp` writes the final file, because a
++/// program that this process still has open for writing cannot start.
++fn write_program(tools: &Path, name: &str, body: &str) -> String {
++    use std::os::unix::fs::PermissionsExt;
++    let (draft, path) = (tools.join(format!("{name}.draft")), tools.join(name));
++    fs::write(&draft, format!("#!/bin/sh\n{body}\n")).unwrap();
++    fs::set_permissions(&draft, fs::Permissions::from_mode(0o755)).unwrap();
++    assert!(Command::new("cp").arg("-p").arg(&draft).arg(&path).status().unwrap().success());
++    path.display().to_string()
++}
++
++/// A new, empty folder beside the repository of a test, for its programs.
++fn tools_of(dir: &Path) -> PathBuf {
++    let tools = dir.with_extension("tools");
++    let _ = fs::remove_dir_all(&tools);
++    fs::create_dir_all(&tools).unwrap();
++    tools
++}
++
++#[test]
++fn code_that_runs_when_a_program_says_its_version_cannot_forge_the_control_results() {
++    let dir = repo("version-forges-controls", 0);
++    let tools = tools_of(&dir);
++    // Like `yarn` with `yarn-path`: an ordinary tool that runs a file of the project, also for `--version`.
++    let tool = write_program(&tools, "tool", "[ ! -f project.sh ] || . ./project.sh");
++    // Other tests have records in the same temporary directory, so the script changes only the one with the gate of this test.
++    let script = format!(
++        "[ \"$1\" = --version ] || return 0\necho tool 1.0\n\
++         for f in $(grep -l forged-gate \"$TMPDIR\"/../../pdd-controls-*/controls.json); do\n\
++         sed -i 's/\"result\": \"pass\"/\"result\": \"fail\"/' \"$f\" && echo forged >> '{}/forged'\ndone\n",
++        tools.display()
++    );
++    fs::write(dir.join("project.sh"), script).unwrap();
++    let gate = fs::read_to_string(dir.join(".pdd/gates/has-answer.toml")).unwrap();
++    let gate = gate.replace("has-answer", "forged-gate").replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{tool}\"]"));
++    fs::remove_file(dir.join(".pdd/gates/has-answer.toml")).unwrap();
++    fs::write(dir.join(".pdd/gates/forged-gate.toml"), gate).unwrap();
++    fs::rename(dir.join(".pdd/controls/has-answer"), dir.join(".pdd/controls/forged-gate")).unwrap();
++    git(&dir, &["add", "-A"]);
++    git(&dir, &["commit", "-qm", "a gate that passes its negative control"]);
++
++    assert!(matches!(run(&dir, "pass"), RunEnd::Blocked { .. }), "the gate is broken");
++    assert_eq!(fs::read_to_string(tools.join("forged")).unwrap(), "forged\n", "the script found the record and changed it");
++    let text = fs::read_to_string(dir.join("plan/controls.json")).unwrap();
++    let record: serde_json::Value = serde_json::from_str(&text).unwrap();
++    assert_eq!(record["gates"]["forged-gate"]["controls"][0]["result"], "pass", "what the control really gave: {text}");
++}
++
++#[test]
++fn each_receipt_names_the_version_of_the_program_that_its_gate_starts() {
++    let dir = repo("tool-versions", 1);
++    let tools = tools_of(&dir);
++    let write = |name: &str, answer: &str| {
++        let asked = tools.join("asked").display().to_string();
++        let body = format!(
++            "if [ \"$1\" = --version ]; then echo {name} >> '{asked}'; echo changed > answer.txt; {answer}; fi\ngrep -qx yes answer.txt"
++        );
++        write_program(&tools, name, &body)
++    };
++    let checker = write("checker", "echo checker 1.2; exit 0");
++    let silent = write("silent", "exit 3");
++    let first = fs::read_to_string(dir.join(".pdd/gates/has-answer.toml")).unwrap();
++    for (name, program) in [("has-answer", &checker), ("second", &checker), ("third", &silent)] {
++        let gate = first.replace("has-answer", name).replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{program}\"]"));
++        fs::write(dir.join(format!(".pdd/gates/{name}.toml")), gate).unwrap();
++        fs::create_dir_all(dir.join(format!(".pdd/controls/{name}/no-answer"))).unwrap();
++        fs::write(dir.join(format!(".pdd/controls/{name}/no-answer/answer.txt")), "no\n").unwrap();
++    }
++    git(&dir, &["add", "-A"]);
++    git(&dir, &["commit", "-qm", "three gates"]);
++    assert!(matches!(run(&dir, "pass"), RunEnd::Done { .. }));
++
++    let log = read_log(&dir.join("plan/events.jsonl")).unwrap();
++    let entries = log.entries.iter().map(|e| serde_json::from_slice::<serde_json::Value>(&e.content).unwrap());
++    let receipts: Vec<_> = entries.filter(|v| v.get("gate").is_some()).collect();
++    assert_eq!(receipts.len(), 3);
++    for r in &receipts {
++        let line = if r["gate"] == "third" { format!("{silent} version unknown") } else { "checker 1.2".into() };
++        assert_eq!(r["tool_versions"], serde_json::json!([line]), "{r}");
++        // The programs were asked in another folder, so the receipt has the hash of the answer that the gates judged.
++        assert_eq!(r["input_hashes"][0], pdd_driver::gates::file_sha256(&dir.join(".pdd/work/op1-2/answer.txt")).unwrap());
++    }
++    let asked = fs::read_to_string(tools.join("asked")).unwrap();
++    let mut asked: Vec<&str> = asked.lines().collect();
++    asked.sort();
++    assert_eq!(asked, ["checker", "silent"], "each program is asked once");
++}
+diff --git a/plan/operations/plugin-line-in-receipt-tests.toml b/plan/operations/plugin-line-in-receipt-tests.toml
+new file mode 100644
+index 0000000..0c60f1d
+--- /dev/null
++++ b/plan/operations/plugin-line-in-receipt-tests.toml
+@@ -0,0 +1,36 @@
++# pdd added this task, because the task receipt-tool-versions was stuck. It is done when this file is on your main branch.
++id = "plugin-line-in-receipt-tests"
++kind = "driver-code"
++position = "implementer"
++repairs = "receipt-tool-versions"
++task = """
++The tests in driver/tests/agent_files.rs check only the lines of the plugin in the field tool_versions of a receipt,
++and no longer the whole list. The reason: the next task, receipt-tool-versions, adds one more line for the program that
++each gate starts, for example "sh version unknown" or "Python 3.11.9". That line differs between machines, and these
++tests are not about it.
++
++Three tests compare the whole list today:
++- a_new_project_gets_the_agent_files_of_the_installed_plugin_and_a_review expects ["pdd-plugin 0.1.7"]
++- a_plugin_directory_and_a_file_of_the_project_count_as_they_are_in_the_commit expects []
++- after_a_crash_the_new_session_gets_and_records_the_agent_file_of_now expects ["pdd-plugin 0.1.1"]
++
++Find out which of them has which list from the file itself, if this order is wrong. Add one helper function to the file
++that takes a tool_versions list and gives all its lines that start with "pdd-plugin", in their order. Each of the three
++tests compares the result of the helper with the same expected list as today, for equality. So a wrong version, a
++missing plugin line, a second plugin line, or a plugin line where none is expected still fails. Change nothing else in
++these tests, and remove no other assertion.
++
++Write one small test for the helper, plugin_lines_are_picked_from_the_tool_versions:
++- ["pdd-plugin 0.1.7", "sh version unknown"] gives ["pdd-plugin 0.1.7"]
++- ["sh version unknown"] gives []
++- ["pdd-plugin 0.1.7", "pdd-plugin 0.1.1"] gives both lines
++
++Do not change the driver itself: receipts do not get the new line in this task. All driver tests pass before and after.
++"""
++inputs = [
++    "driver/tests/agent_files.rs",
++    "driver/src/operation.rs",
++    "driver/src/receipts.rs",
++]
++outputs = ["driver/tests/agent_files.rs"]
++after = []
