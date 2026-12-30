@@ -1,0 +1,87 @@
+# Questionnaire 0013: what the spec of the loop of a unit leaves open.
+# The source of questionnaires/0013-next-step-of-a-unit.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0013-next-step-of-a-unit.toml
+
+id = "0013"
+title = "Questionnaire 0013"
+subtitle = "The next step of a unit: the rules that the driver can never break"
+method_commit = "f0cddff61fa0960351b840cf38e5a6e3c682df2e"
+source = "proposals/0014-full-loop-in-the-driver.md, core/src/unit_loop/spec.rs"
+intro = "A small proved function decides what the driver does next for a unit, for example attack the statements, write the code, or ask you. These points are already proved: no code before an attack round without a gap, no finished unit without your approval of the same text, and a loop that always ends or asks you. Your source leaves the points below open. The last two questions have no answer chosen yet: click one. The others take the recommended answer when you leave them."
+
+[[section]]
+id = "attack"
+title = "The attack rounds"
+
+[[section]]
+id = "back"
+title = "When you send work back"
+
+[[section]]
+id = "accept"
+title = "Your approval"
+
+[[question]]
+id = "ask-before-the-last-kill"
+section = "attack"
+title = "After the last round, the driver asks you at once"
+question = "When the fifth round still finds a gap, should the driver ask you before it repairs that gap?"
+example = "Round five finds a wrong version that the statements accept. The driver stops there and shows you the gap. If it repaired the gap first, nobody would have attacked the repaired statements, so the repair would show nothing new."
+default = "Yes. Ask at once."
+alternatives = ["No. Repair the gap first, then ask."]
+
+[[question]]
+id = "rounds-start-again"
+section = "attack"
+title = "After your answer, all rounds start again"
+question = "When you let a unit go on, or when you change its statements or its spec, should it get all five rounds again?"
+example = "A unit used four rounds. You reject one statement. The new statements get five rounds, not one. If you lower the number in pdd.toml while a unit runs, that unit first uses the rounds that it still has."
+default = "Yes. All rounds again."
+alternatives = ["No. Only one more round for each answer.", "No. A change does not give new rounds, only my \"go on\" does."]
+
+[[question]]
+id = "only-you-send-back"
+section = "back"
+title = "Only you send work back"
+question = "Should a finding of the reviewer always wait for your decision before the unit goes back a step?"
+example = "The reviewer says that a statement misses the empty list. The driver shows you the finding, and you decide: change the statement, or go on. An agent never decides it alone. So two agents can never send a unit back and forth without you. Other units run in the meantime."
+default = "Yes. Only I decide."
+alternatives = ["No. An agent may send it back, but at most twice, and then it asks me."]
+
+[[question]]
+id = "redo-only-the-code"
+section = "back"
+title = "You can send back only the code"
+question = "Can you send back the code alone, so that the statements and your approval of them stay?"
+example = "The code is correct, but far too slow, and no statement speaks about speed. You send the code back. The statements stay as they are, and you do not read them again. If the code is wrong and the statements allow it, you change the statements instead."
+default = "Yes. The statements and the approval stay."
+alternatives = ["No. Every change starts again at the statements."]
+
+[[question]]
+id = "reopen-a-finished-unit"
+section = "back"
+title = "You can open a finished unit again"
+question = "Can you change the statements, the spec or the code of a unit that is finished already?"
+example = "The unit was finished on Monday. On Friday you see that a requirement was wrong. You change the statement, and the unit goes through the attack, the code and your approval again. The old version stays in your branch until you merge the new one."
+default = "Yes. It goes through the loop again."
+alternatives = ["No. A finished unit stays closed, and a change is a new unit."]
+
+[[question]]
+id = "ci-checks-the-new-unit"
+section = "accept"
+must_choose = true
+title = "CI checks the new unit too"
+question = "Can I add the new unit to the CI workflow and to the list of the smallest allowed numbers of wrong versions?"
+example = "CI has one job for each of the six units, which attacks its statements with wrong versions. Without these lines, nothing attacks the statements of the seventh unit when someone changes them. The change adds one job and one entry with today's numbers, as for the unit before it. No existing line changes. The cost: CI takes about 45 minutes longer for each pull request, because this unit has about 490 wrong versions, and it stays inside the time limit of 120 minutes for each job. Proposal 0014 said by mistake that the workflow does not change."
+default = "Yes. Add both."
+alternatives = ["No. Leave them as they are."]
+
+[[question]]
+id = "approve-the-statements"
+section = "accept"
+must_choose = true
+title = "Approve the ten statements"
+question = "Do you approve the ten statements of this unit, so that they freeze?"
+example = "In short: a unit starts at the spec with all rounds. Each passed step leads only to the next one. New statements always go to the attack, without an approval. A round leads to the review only without a gap. The code goes on while your page is open, and the last check waits for your approval. Your approval counts only for the text that you read. A change by you takes the approval back. Your answers above change the statements first, where they differ."
+default = "Yes. Freeze them, with my answers above."
+alternatives = ["No. I have remarks first."]

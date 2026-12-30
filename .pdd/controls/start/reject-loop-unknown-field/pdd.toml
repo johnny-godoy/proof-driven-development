@@ -1,0 +1,6 @@
+[budgets.retries]
+code = 2
+proof = 5
+
+[loop]
+rounds = 3

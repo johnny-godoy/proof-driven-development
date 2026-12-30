@@ -1,0 +1,10 @@
+{
+  "gate": "verify",
+  "input_hashes": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  ],
+  "result": "pass",
+  "time": 1797724800,
+  "model": "example-model"
+}

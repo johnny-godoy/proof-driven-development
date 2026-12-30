@@ -1,0 +1,5 @@
+# The work that solves the problem takes the date out.
+today = "2027-01-15"
+changed = ["src/names.py"]
+expect = "pass"
+says = "says that it solves"

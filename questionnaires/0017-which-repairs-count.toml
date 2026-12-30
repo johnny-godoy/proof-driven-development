@@ -1,0 +1,52 @@
+# Questionnaire 0017: the rules that decide whether a repair of the plan counts.
+# The source of questionnaires/0017-which-repairs-count.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0017-which-repairs-count.toml
+
+id = "0017"
+title = "Questionnaire 0017"
+subtitle = "The function that says yes or no to each repair of the plan"
+source = "proposals/0023-plan-that-repairs-itself.md, core/src/plan_repair/spec.rs"
+intro = "You accepted that the plan may repair itself the first time a task gets stuck. A small proved function checks each repair. It compares the whole plan before with the whole plan after, so it does not have to trust the agent that made the repair. The function is ready, and nothing uses it yet. One rule was open, and the last two questions need your click."
+
+[[section]]
+id = "rule"
+title = "One open rule"
+
+[[section]]
+id = "accept"
+title = "Your approval"
+
+[[question]]
+id = "a-new-task-that-gets-stuck-comes-to-me"
+section = "rule"
+title = "When a task that pdd added gets stuck too, pdd asks you"
+question = "When pdd added a task to repair another one, and the added task gets stuck, should it come to you at once?"
+example = "\"Add a search page\" fails, and pdd adds the task \"search the titles\". That one fails too. pdd does not split it again, but asks you. Without this rule, each part could be split into four more parts, and those again, and you would hear nothing while your sessions are used up. The cost: you are asked although this task got stuck only once."
+default = "Yes. It comes to me at once."
+alternatives = ["No. pdd may repair it once too, and then it asks me."]
+path.default = ["A task gets stuck", "pdd adds a smaller one", "The smaller one gets stuck", "You: decide"]
+path.1 = ["A task gets stuck", "pdd adds a smaller one", "The smaller one gets stuck", "pdd splits it again", "A part gets stuck", "pdd splits that too"]
+
+[[question]]
+id = "ci-attacks-the-new-function"
+section = "accept"
+must_choose = true
+title = "CI attacks the new function too"
+question = "Can I add the new function to the protected list of what CI attacks with wrong versions, which is the file \"trusted.toml\"?"
+example = "Every proved function needs an entry there. Without it, CI is red, and the function cannot come in. The entry is like the seven that are there: the name of the function's directory, and today's number of wrong versions as the smallest allowed number. No existing line changes. CI runs the attack only when a change can affect the function, its statements or its wrong versions."
+default = "Yes. Add the entry."
+alternatives = ["No. Leave the list as it is."]
+path.default = ["Someone changes a statement later", "CI attacks it with wrong versions", "A gap: CI is red"]
+path.1 = ["CI is red", "The function stays out", "Each stuck task comes to you, as today"]
+
+[[question]]
+id = "approve-the-eight-statements"
+section = "accept"
+must_choose = true
+title = "Approve the eight statements"
+question = "Do you approve the eight statements of this function, so that they freeze?"
+example = "In short. (1) and (2): the old tasks count as kept exactly when each one is in the new plan with the same name, kind, files, text and waits. Only the stuck task may get more waits, after its old ones. (3) and (4): names count as listed exactly when the list has each one. This is used for the kinds of the new tasks, and to see that something waits for each new task. (5) to (7): a repair counts only when nothing is lost and there is no circle; when each new task has checks, stays away from protected files and is waited for; and when it is the first repair and adds no more tasks than your limit. (8): only a broken rule of (5) to (7) is a reason to refuse. The checks behind these rules also say no when the protected list is empty, when a path is not in its plain spelling (\"./pdd.toml\"), or when a task comes before one that it waits for. The driver also refuses a repair with no effect.\n\nNot in the statements: how the function finds the new tasks and their files in the two plans. That part is proved equal to its definition, and it has 11 groups of examples. All of it is right only when the driver hands in the true plans, lists and counts. The driver is not written yet, and its tests must show that."
+default = "Yes. Freeze them, with my answers above."
+alternatives = ["No. I have remarks first."]
+path.default = ["The statements freeze", "A later pull request makes the driver use the function"]
+path.1 = ["You: send your remarks", "I change the statements and attack them again", "You: read them again"]

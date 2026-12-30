@@ -1,0 +1,8 @@
+[[mutants]]
+unit = "u"
+file = "core/src/u/x.rs"
+functions = ["x"]
+spec = 3
+red_team = 1
+code = 1
+proposal = "proposals/0006-mutant-count-reads-any-function.md"

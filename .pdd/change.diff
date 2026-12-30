@@ -1,0 +1,55 @@
+diff --git a/driver/tests/agent_files.rs b/driver/tests/agent_files.rs
+index d3f115a..38c35b3 100644
+--- a/driver/tests/agent_files.rs
++++ b/driver/tests/agent_files.rs
+@@ -130,6 +130,21 @@ impl Project {
+     }
+ }
+ 
++/// The lines of the plugin in the `tool_versions` of a receipt, in their order. The other lines name programs of the
++/// machine, so they differ between machines.
++fn plugin_lines(tool_versions: &Value) -> Value {
++    let lines = tool_versions.as_array().unwrap().iter();
++    lines.filter(|line| line.as_str().unwrap().starts_with("pdd-plugin")).cloned().collect()
++}
++
++#[test]
++fn plugin_lines_are_picked_from_the_tool_versions() {
++    assert_eq!(plugin_lines(&json!(["pdd-plugin 0.1.7", "sh version unknown"])), json!(["pdd-plugin 0.1.7"]));
++    assert_eq!(plugin_lines(&json!(["sh version unknown"])), json!([]));
++    let two = json!(["pdd-plugin 0.1.7", "pdd-plugin 0.1.1"]);
++    assert_eq!(plugin_lines(&two), two);
++}
++
+ #[test]
+ fn a_new_project_gets_the_agent_files_of_the_installed_plugin_and_a_review() {
+     let p = project("installed", "");
+@@ -144,7 +159,7 @@ fn a_new_project_gets_the_agent_files_of_the_installed_plugin_and_a_review() {
+ 
+     let log = p.log();
+     let receipt = log.iter().find(|e| e["gate"] == "no-no").unwrap();
+-    assert_eq!(receipt["tool_versions"], json!(["pdd-plugin 0.1.7"]));
++    assert_eq!(plugin_lines(&receipt["tool_versions"]), json!(["pdd-plugin 0.1.7"]));
+     assert_eq!(receipt["input_hashes"], json!([hex(&sha256(b"The plugin says: implement.\n"))]));
+     let review = log.iter().find(|e| e["type"] == "review-start").unwrap();
+     assert_eq!(review["agent"]["sha256"], json!(hex(&sha256(b"The plugin says: review.\n"))));
+@@ -167,7 +182,8 @@ fn a_plugin_directory_and_a_file_of_the_project_count_as_they_are_in_the_commit(
+     assert_eq!(p.done(), None);
+     assert_eq!(p.agent_file(), "The project says: implement.\n");
+     let log = p.log();
+-    assert_eq!(log.iter().find(|e| e["gate"] == "no-no").unwrap()["tool_versions"], json!([]));
++    let receipt = log.iter().find(|e| e["gate"] == "no-no").unwrap();
++    assert_eq!(plugin_lines(&receipt["tool_versions"]), json!([]));
+ }
+ 
+ #[test]
+@@ -280,7 +296,8 @@ fn after_a_crash_the_new_session_gets_and_records_the_agent_file_of_now() {
+     p.plugin("cache", "0.1.1");
+     assert_eq!(p.done(), None);
+     let log = p.log();
+-    assert_eq!(log.iter().find(|e| e["gate"] == "no-no").unwrap()["tool_versions"], json!(["pdd-plugin 0.1.1"]));
++    let receipt = log.iter().find(|e| e["gate"] == "no-no").unwrap();
++    assert_eq!(plugin_lines(&receipt["tool_versions"]), json!(["pdd-plugin 0.1.1"]));
+ }
+ 
+ #[test]

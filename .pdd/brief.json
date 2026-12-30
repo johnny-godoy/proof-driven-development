@@ -1,0 +1,20 @@
+{
+  "agent_file": ".pdd/agent.md",
+  "budget_seconds": 3600,
+  "change": ".pdd/change.diff",
+  "inputs": [
+    "driver/tests/agent_files.rs",
+    "driver/src/operation.rs",
+    "driver/src/receipts.rs"
+  ],
+  "kind": "driver-code",
+  "operation": "plugin-line-in-receipt-tests",
+  "outputs": [
+    "driver/tests/agent_files.rs"
+  ],
+  "phase": 3,
+  "position": "reviewer",
+  "result_file": ".pdd/result-3-1798598321607830581.json",
+  "result_schema": ".pdd/result-schema.json",
+  "task": "The tests in driver/tests/agent_files.rs check only the lines of the plugin in the field tool_versions of a receipt,\nand no longer the whole list. The reason: the next task, receipt-tool-versions, adds one more line for the program that\neach gate starts, for example \"sh version unknown\" or \"Python 3.11.9\". That line differs between machines, and these\ntests are not about it.\n\nThree tests compare the whole list today:\n- a_new_project_gets_the_agent_files_of_the_installed_plugin_and_a_review expects [\"pdd-plugin 0.1.7\"]\n- a_plugin_directory_and_a_file_of_the_project_count_as_they_are_in_the_commit expects []\n- after_a_crash_the_new_session_gets_and_records_the_agent_file_of_now expects [\"pdd-plugin 0.1.1\"]\n\nFind out which of them has which list from the file itself, if this order is wrong. Add one helper function to the file\nthat takes a tool_versions list and gives all its lines that start with \"pdd-plugin\", in their order. Each of the three\ntests compares the result of the helper with the same expected list as today, for equality. So a wrong version, a\nmissing plugin line, a second plugin line, or a plugin line where none is expected still fails. Change nothing else in\nthese tests, and remove no other assertion.\n\nWrite one small test for the helper, plugin_lines_are_picked_from_the_tool_versions:\n- [\"pdd-plugin 0.1.7\", \"sh version unknown\"] gives [\"pdd-plugin 0.1.7\"]\n- [\"sh version unknown\"] gives []\n- [\"pdd-plugin 0.1.7\", \"pdd-plugin 0.1.1\"] gives both lines\n\nDo not change the driver itself: receipts do not get the new line in this task. All driver tests pass before and after.\n"
+}

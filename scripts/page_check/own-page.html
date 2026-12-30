@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<!-- A page as a project could have it, for `check.mjs --controls`. It does the same as our pages in other ways. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Shop</title>
+<style>
+body { font: 18px sans-serif; color: #1a1a1a; background: #fff; margin: 1rem; }
+label, button { display: block; margin: .8rem 0; min-height: 28px; font: inherit; }
+button { color: #fff; background: #1a4d8f; border: 0; padding: .5rem 1rem; }
+:focus-visible { outline: none; box-shadow: 0 0 0 3px #1a4d8f; }
+button:focus-visible { box-shadow: 0 0 0 3px #fff, 0 0 0 6px #1a4d8f; transition: box-shadow .3s; }
+</style>
+</head>
+<body>
+<main>
+<h1>Your order</h1>
+<form>
+<input type="hidden" name="token" value="1">
+<fieldset>
+<legend>How do you want it?</legend>
+<label><input type="radio" name="way" value="fetch" checked> I fetch it</label>
+<label><input type="radio" name="way" value="send"> Send it</label>
+</fieldset>
+<label>Your name <input name="name" autocomplete="name"></label>
+<input type="submit" value="Order">
+</form>
+</main>
+</body>
+</html>
