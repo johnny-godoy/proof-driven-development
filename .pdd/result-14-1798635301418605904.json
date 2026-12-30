@@ -1,0 +1,14 @@
+{
+  "status": "done",
+  "outputs": [],
+  "events": [],
+  "notes": [
+    "The four accepted findings are fixed. Run in copies of the checkout: the tests of driver/tests/gates.rs and driver/tests/operation.rs pass. With the control record read after the version step instead of before it, the test for forged control results fails. With one clone and one base checkout shared by all programs, the test for a forged version of the next program fails.",
+    "Not reported: a git error in the version step ends the gate run with an error, so its results are lost. No case was found that the change causes. By reading, run_kind holds two checkouts of the base commit while a gate runs, so the version step needs no more disk space than the gates did. A test with a full disk gave no result about this, because its gate failed first.",
+    "Not reported: a program whose first line has no digit, but a later line has the version, is recorded as version unknown. The task and the accepted decision ask for the first line."
+  ],
+  "concerns": [],
+  "deviations": [],
+  "findings": [],
+  "open_questions": []
+}
