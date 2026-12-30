@@ -1,0 +1,7 @@
+name = "also-rejects-bad"
+kinds = ["sound"]
+when = "every-commit"
+cost_rank = 1
+command = ["sh", "-c", "if test -e bad; then echo run >> ../../../counter; exit 1; fi"]
+inputs = []
+negative_controls = ["has-bad", "has-bad-too"]

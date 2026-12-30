@@ -1,0 +1,14 @@
+id = "check-reads-the-plan"
+kind = "driver-code"
+position = "implementer"
+task = """
+Make `pdd check` also check the plan. Today it reads only the configuration, so a mistake in an operation file shows
+only when `pdd run` starts. Call read_plan (driver/src/waits.rs) from the check in driver/src/main.rs. When the plan is
+good, add the field "plan" to the JSON, with the ids of the operations in the order that read_plan gives. When it is
+not, print the reason in "problems", in the form that the other problems have, and exit with code 1. A repository with no
+operation files is good, and its list is empty. Update the comment at the top of driver/src/main.rs. Test the command
+itself in a new file, driver/tests/check_command.rs, with small git repositories that a test makes: a good plan, no
+plan, an operation that waits for an unknown one, and two that wait for each other.
+"""
+inputs = ["driver/src/waits.rs", "driver/src/start.rs", "driver/tests/plan.rs"]
+outputs = ["driver/src/main.rs", "driver/tests/check_command.rs"]

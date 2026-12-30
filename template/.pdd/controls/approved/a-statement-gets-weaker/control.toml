@@ -1,0 +1,12 @@
+# The hash fits the new text, so only the comparison with the base can find it.
+expect = "an approved statement changed"
+
+[[edit]]
+file = "statements/library/below_the_limit_lends.rs"
+old = "!member.owes_money && member.books < limit ==>"
+new = "!member.owes_money && member.books + 1 < limit ==>"
+
+[[edit]]
+file = "statements/library/below_the_limit_lends.rs"
+old = "c11057d342a92e105a5a3efff95c7c176ef7ff5e8844b799813b1254a18025f5"
+new = "b3a089320cae8bb85c1cc6ce71f80942750ff8e3b7e0893455e21a8109d8ad31"

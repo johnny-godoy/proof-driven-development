@@ -1,0 +1,5 @@
+# Two late problems of one file must not stop each other.
+today = "2027-01-15"
+changed = ["src/names.py"]
+expect = "pass"
+says = "so this one does not stop it"

@@ -1,0 +1,18 @@
+operation = "op-7"
+block = 6
+text = "Use ISO 8601."
+
+[[findings]]
+number = 1
+decision = "accepted"
+
+[[findings]]
+number = 2
+decision = "rejected"
+clause = "Method, The review loop."
+
+[[findings]]
+number = 3
+decision = "deferred"
+reason = "Waits for unit 6."
+due = "2027-01-15"
