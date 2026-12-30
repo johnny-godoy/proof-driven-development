@@ -23,14 +23,14 @@
 //!   outside it, also in the worktree of another session. The driver detects a change of `plan/`, the main checkout's
 //!   commit and `git status`, and the shared git configuration and hooks (`own_writes.rs`), and the result is then
 //!   invalid, which blocks. A sandbox comes later.
-//! - The receipt's `model` is the worker command, and `tool_versions` names only the
-//!   plugin that has the agent file, until the driver can ask the tools.
+//! - The receipt's `model` is the worker command, and `tool_versions` names the plugin that has the agent file and the
+//!   program that the gate's command starts, not the tools that this program starts itself.
 
 use crate::agent_files::{AgentFile, AgentUsed};
 use crate::answer::{decisions, mistakes, settles, unknown_findings, Answer, Decision, OwnerRules};
 use crate::changes::{allowed_outputs, forbidden_changes};
 use crate::config::{Config, GateFile, Operation, Place};
-use crate::gates::{clone_at, input_sha256, result_name, run_kind, KindRun, Places, TempDir};
+use crate::gates::{clone_at, input_sha256, program_versions, result_name, run_kind, KindRun, Places, TempDir};
 use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
 use crate::postponed::{commit_driver_files, driver_files, new_id, wrong_after, Postponed};
@@ -863,6 +863,8 @@ pub(crate) struct GatesRan {
     /// After an attack that passed: the gates of the kill step on the same commit. They judge every mutant so far, red team
     /// and mechanical, so they say whether the whole round had a survivor (duty T2 of the unit `unit_loop`).
     round: Option<KindRun>,
+    /// The version line of each program that a gate of the run starts, by its name in the command.
+    versions: BTreeMap<String, String>,
 }
 
 const ATTACK: &str = "unit-attack";
@@ -876,7 +878,7 @@ pub(crate) const STEP_BASE: &str = "PDD_STEP_BASE";
 const CONTROLS_COPY: &str = "controls.json";
 
 impl GateJob {
-    /// Run the gates of the kind in a clean clone of the commit.
+    /// Run the gates of the kind in a clean clone of the commit, and then ask the programs of these gates for their versions.
     pub(crate) fn run(self) -> Result<GatesRan, String> {
         let candidate = clone_at(&self.repo, &self.commit)?;
         let env: Vec<(&str, &str)> = match &self.step {
@@ -906,7 +908,11 @@ impl GateJob {
         }
         let whole = self.kind == ATTACK && !matches!(run.verdict, Verdict::Fail);
         let round = if whole { Some(run_all(WHOLE_ROUND)?) } else { None };
-        Ok(GatesRan { candidate, controls: self.controls, run, round })
+        let ran = |g: &GateFile| run.runs.iter().chain(round.iter().flat_map(|r| &r.runs)).any(|r| r.name == g.name.as_bytes());
+        let programs: Vec<&str> =
+            self.gates.iter().filter(|g| ran(g)).filter_map(|g| g.command.first()).map(String::as_str).collect();
+        let versions = program_versions(&programs, &self.repo, &self.commit, &self.base, &self.mark)?;
+        Ok(GatesRan { candidate, controls: self.controls, run, round, versions })
     }
 }
 
@@ -966,7 +972,7 @@ pub(crate) fn finish_gates(
     ran: GatesRan,
     changed: Option<String>,
 ) -> Result<bool, String> {
-    let GatesRan { candidate, controls, run, round } = ran;
+    let GatesRan { candidate, controls, run, round, versions } = ran;
     let tampered = changed.is_some();
     let mut failed: Vec<String> = changed.into_iter().collect();
     let mut gates = Vec::new();
@@ -980,11 +986,13 @@ pub(crate) fn finish_gates(
         let file = config.gates.iter().find(|f| f.name == name).ok_or("a gate of the run has no file")?;
         // Which instructions produced the change: the hash of the agent file, and the version of the plugin that has it.
         let agent = record.agent.as_ref();
+        let plugin = agent.and_then(|a| a.plugin.clone());
+        let program = file.command.first().and_then(|p| versions.get(p)).cloned();
         let inputs = file.inputs.iter().filter_map(|i| input_sha256(&candidate.path().join(i)));
         writes.receipt(&Receipt {
             gate: name.clone(),
             input_hashes: inputs.chain(agent.map(|a| a.sha256.clone())).collect(),
-            tool_versions: agent.and_then(|a| a.plugin.clone()).into_iter().collect(),
+            tool_versions: plugin.into_iter().chain(program).collect(),
             result: (&g.result).into(),
             time: now(),
             model: s.model.clone(),

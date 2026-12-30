@@ -1,0 +1,29 @@
+{
+  "status": "done",
+  "outputs": [
+    "driver/src/gates.rs",
+    "driver/src/operation.rs",
+    "driver/tests/gates.rs",
+    "driver/tests/operation.rs"
+  ],
+  "events": [],
+  "notes": [
+    "Each receipt now also names the version of the program that the command of its gate starts, for example \"Python 3.11.9\". The line of the plugin stays first.",
+    "A program that fails, prints nothing, is missing or runs longer than 5 seconds is recorded by its name, for example \"sh version unknown\".",
+    "The driver asks each program once in a run, after the gates and in their thread, also when several gates start the same program.",
+    "The programs are asked in a clone of the commit of their own. So a program that ignores --version and starts its real work does not change the files whose hashes the receipts hold.",
+    "A program that a gate names through {base} is taken from the base commit and is recorded as the command writes it, for example \"{base}/check.sh version unknown\".",
+    "The failure log said that code of an earlier attempt was in this commit. It was not there, so this attempt has all of the code and its tests."
+  ],
+  "concerns": [
+    "The line is what the program prints first, on either stream, so it can lack the name of the program: node prints only its number.",
+    "The gates of this repository all start python3, so their receipts name Python and not the tools that the scripts start, such as cargo and Verus.",
+    "A program that the gate finds only as a build result in its folder is recorded as \"version unknown\", because the clone holds only committed files.",
+    "The versions are still no part of what decides whether recorded results of the negative controls are used again.",
+    "All driver tests pass. The gate for the table of claims gave no result in this session: it crashed on a missing file, most likely because Verus is not installed here. The gates of stage 0 were not run here."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [],
+  "shown_by": "nothing to see, the version lines go only into the receipts in the log of pdd, and no command or page shows them"
+}

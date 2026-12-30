@@ -6,7 +6,9 @@
 
 use pdd_core::gate_plan::spec::{GateResult, Verdict};
 use pdd_driver::config::{load, GateFile};
-use pdd_driver::gates::{adapter, checkout, run_command, result_name, run_gate, run_kind, KindRun, Outcome, Places};
+use pdd_driver::gates::{
+    adapter, checkout, program_version, program_versions, result_name, run_command, run_gate, run_kind, KindRun, Outcome, Places,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -293,4 +295,60 @@ fn a_process_that_a_gate_leaves_behind_is_killed() {
     assert_eq!(r.outcome, Outcome::Exited(0));
     std::thread::sleep(Duration::from_millis(900));
     assert!(!dir.join("late").exists());
+}
+
+/// A program that a test writes itself: a shell script with this body. Another process writes the final file, because a
+/// program that this process still has open for writing cannot start, and a test beside this one can keep it open.
+fn program(dir: &Path, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let (draft, path) = (dir.join(format!("{name}.draft")), dir.join(name));
+    fs::write(&draft, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&draft, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(Command::new("cp").arg("-p").arg(&draft).arg(&path).status().unwrap().success());
+    path.display().to_string()
+}
+
+fn version_of(program: &str, dir: &Path) -> String {
+    program_version(program, dir, None, Duration::from_secs(5), "test-mark")
+}
+
+#[test]
+fn the_version_of_a_program_is_the_first_line_that_it_prints() {
+    let dir = fixture("version-line");
+    let two_lines = program(&dir, "two-lines", "echo \"checker 1.2 $*\"; echo more");
+    assert_eq!(version_of(&two_lines, &dir), "checker 1.2 --version");
+    let on_stderr = program(&dir, "on-stderr", "echo; echo '  checker 1.3 ' >&2");
+    assert_eq!(version_of(&on_stderr, &dir), "checker 1.3", "an empty line gives no version");
+    let long = program(&dir, "long", "echo checker 1.4; seq 1 5000");
+    assert_eq!(version_of(&long, &dir), "checker 1.4", "the start of a long output counts, not its end");
+}
+
+#[test]
+fn a_program_that_gives_no_version_is_recorded_by_its_name() {
+    let dir = fixture("no-version");
+    let silent = program(&dir, "silent", "exit 0");
+    let fails = program(&dir, "fails", "echo 'illegal option --version'; exit 2");
+    let missing = dir.join("not-there").display().to_string();
+    for program in [silent, fails, missing] {
+        assert_eq!(version_of(&program, &dir), format!("{program} version unknown"));
+    }
+    let slow = program(&dir, "slow", "echo checker 1.5; sleep 5");
+    let started = Instant::now();
+    assert_eq!(program_version(&slow, &dir, None, TIMEOUT, "test-mark"), format!("{slow} version unknown"));
+    assert!(started.elapsed() < Duration::from_secs(3), "the timeout did not stop `sleep 5`");
+}
+
+#[test]
+fn each_program_is_asked_once_and_outside_the_candidate() {
+    let repo = fixture("asked-once");
+    let tool = program(&repo, "tool", &format!("echo asked >> '{}/asked'; touch made-by-tool; echo tool 7", repo.display()));
+    program(&repo, "of-base", "echo of-base 8");
+    commit(&repo);
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let versions = program_versions(&[&tool, "{base}/of-base", &tool], &repo, &head, &head, "test-mark").unwrap();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[&tool], "tool 7");
+    assert_eq!(versions["{base}/of-base"], "of-base 8", "a program of the repository comes from the base commit");
+    assert_eq!(fs::read_to_string(repo.join("asked")).unwrap(), "asked\n");
+    assert!(!repo.join("made-by-tool").exists(), "the program runs in a clone of its own");
 }
