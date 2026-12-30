@@ -1072,3 +1072,34 @@ fn work_that_is_not_finished_or_that_is_merged_has_no_pull_request() {
     git(&dir, &["merge", "-q", "--no-ff", "-m", "merge", &pull_request(&dir).unwrap().branch]);
     assert!(pull_request(&dir).unwrap_err().contains("already"));
 }
+
+#[test]
+fn each_receipt_names_the_version_of_the_program_of_its_gate() {
+    let dir = repo("tool-versions", 0);
+    let outside = std::env::temp_dir().join(format!("pdd-operation-{}-tool-versions-bin", std::process::id()));
+    let _ = fs::remove_dir_all(&outside);
+    fs::create_dir_all(&outside).unwrap();
+    let (tool, asked) = (outside.join("tool"), outside.join("asked"));
+    fs::write(&tool, format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo x >> {}; echo 'Tool 1.2.3'; exit 0; fi\ngrep -qx yes answer.txt\n",
+        asked.display()
+    ))
+    .unwrap();
+    assert!(Command::new("chmod").arg("+x").arg(&tool).status().unwrap().success());
+    let gate = fs::read_to_string(dir.join(".pdd/gates/has-answer.toml")).unwrap();
+    let gate = gate.replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{}\"]", tool.display()));
+    fs::write(dir.join(".pdd/gates/has-answer.toml"), &gate).unwrap();
+    let second = gate.replace("name = \"has-answer\"", "name = \"second\"");
+    fs::write(dir.join(".pdd/gates/second.toml"), second).unwrap();
+    fs::create_dir_all(dir.join(".pdd/controls/second/no-answer")).unwrap();
+    fs::write(dir.join(".pdd/controls/second/no-answer/answer.txt"), "no\n").unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "two gates with one program"]);
+
+    assert!(matches!(run(&dir, "pass"), RunEnd::Done { .. }));
+    let log = read_log(&dir.join("plan/events.jsonl")).unwrap();
+    let entries = log.entries.iter().map(|e| serde_json::from_slice::<serde_json::Value>(&e.content).unwrap());
+    let found: Vec<_> = entries.filter(|v| v.get("gate").is_some()).map(|v| v["tool_versions"].clone()).collect();
+    assert_eq!(found, vec![serde_json::json!(["Tool 1.2.3"]); 2]);
+    assert_eq!(fs::read_to_string(asked).unwrap(), "x\n", "one run asks the program once");
+}

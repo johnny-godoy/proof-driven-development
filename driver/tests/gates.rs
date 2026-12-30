@@ -6,7 +6,7 @@
 
 use pdd_core::gate_plan::spec::{GateResult, Verdict};
 use pdd_driver::config::{load, GateFile};
-use pdd_driver::gates::{adapter, checkout, run_command, result_name, run_gate, run_kind, KindRun, Outcome, Places};
+use pdd_driver::gates::{adapter, checkout, run_command, result_name, run_gate, run_kind, tool_versions, KindRun, Outcome, Places};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -293,4 +293,73 @@ fn a_process_that_a_gate_leaves_behind_is_killed() {
     assert_eq!(r.outcome, Outcome::Exited(0));
     std::thread::sleep(Duration::from_millis(900));
     assert!(!dir.join("late").exists());
+}
+
+/// Write a program that a gate can start.
+fn program(path: &Path, script: &str) -> String {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    assert!(Command::new("chmod").arg("+x").arg(path).status().unwrap().success());
+    path.display().to_string()
+}
+
+/// What the driver records for gates that start these programs, in the order of the names.
+fn versions(repo: &Path, programs: &[&str], timeout: Duration) -> Vec<(String, String)> {
+    let gate = |program: &&str| GateFile { command: vec![program.to_string(), "check".into()], ..gates(repo)[0].clone() };
+    let all: Vec<GateFile> = programs.iter().map(gate).collect();
+    let candidate = repo.join("candidate");
+    let record = repo.join("record/controls.json");
+    let places = Places { candidate: &candidate, repo, commit: "HEAD", record: &record, timeout, mark: "test-mark", env: &[] };
+    tool_versions(&all, &places).unwrap().into_iter().collect()
+}
+
+const LONG: Duration = Duration::from_secs(20);
+
+#[test]
+fn the_version_of_a_program_is_the_first_line_that_it_prints() {
+    let repo = fixture("version");
+    let out = program(&repo.join("bin/a"), "[ \"$*\" = --version ] || exit 1; echo 'Tool 3.11.9'; seq 1 5000");
+    let err = program(&repo.join("bin/b"), "echo 'Old 2.7' >&2");
+    let found = versions(&repo, &[&out, &err], LONG);
+    assert_eq!(found, vec![(out, "Tool 3.11.9".into()), (err, "Old 2.7".into())]);
+}
+
+#[test]
+fn a_program_that_gives_no_version_is_recorded_as_unknown() {
+    let repo = fixture("version-unknown");
+    let fails = program(&repo.join("bin/fails"), "echo 'bad option'; exit 2");
+    let silent = program(&repo.join("bin/silent"), "exit 0");
+    let missing = repo.join("bin/missing").display().to_string();
+    for name in [&fails, &silent, &missing] {
+        assert_eq!(versions(&repo, &[name], LONG), vec![(name.clone(), format!("{name} version unknown"))]);
+    }
+}
+
+#[test]
+fn a_program_that_does_not_end_is_stopped_and_its_version_is_unknown() {
+    let repo = fixture("version-slow");
+    let slow = program(&repo.join("bin/slow"), "echo 'Slow 1.0'; sleep 60");
+    let started = Instant::now();
+    // The gates may run for much longer than a program may take to say its version.
+    assert_eq!(versions(&repo, &[&slow], Duration::from_secs(3600)), vec![(slow.clone(), format!("{slow} version unknown"))]);
+    assert!(started.elapsed() < Duration::from_secs(30));
+}
+
+#[test]
+fn two_gates_with_the_same_program_ask_it_once() {
+    let repo = fixture("version-once");
+    let asked = repo.join("asked");
+    let tool = program(&repo.join("bin/tool"), &format!("echo x >> {}; echo 'Tool 1.0'", asked.display()));
+    assert_eq!(versions(&repo, &[&tool, &tool], LONG).len(), 1);
+    assert_eq!(fs::read_to_string(asked).unwrap(), "x\n");
+}
+
+#[test]
+fn a_program_of_the_base_commit_is_asked_there_and_recorded_with_the_name_in_the_gate_file() {
+    let repo = fixture("version-base");
+    program(&repo.join("tools/check"), "echo 'Check 1.0'");
+    commit(&repo);
+    program(&repo.join("tools/check"), "echo 'Check 2.0'");
+    let name = "{base}/tools/check";
+    assert_eq!(versions(&repo, &[name], LONG), vec![(name.into(), "Check 1.0".into())]);
 }

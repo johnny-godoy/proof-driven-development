@@ -95,6 +95,18 @@ fn tail(file: &mut fs::File) -> String {
 /// `mark` names the process group, so a later run of the driver can find it (`worker.rs`). `TMPDIR` is a directory that the
 /// driver removes afterwards, because a command that the driver kills cannot clean up.
 pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout: Duration, mark: &str) -> Ran {
+    run_and_read(command, dir, env, timeout, mark, tail)
+}
+
+/// `run_command`, with the part of the output that `read` takes from its file.
+fn run_and_read(
+    command: &[String],
+    dir: &Path,
+    env: &[(&str, &str)],
+    timeout: Duration,
+    mark: &str,
+    read: fn(&mut fs::File) -> String,
+) -> Ran {
     let Some(program) = command.first() else {
         return could_not_start("it is empty");
     };
@@ -111,7 +123,7 @@ pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout
         let out = fs::File::create(&path)?;
         Ok((out.try_clone()?, out, fs::File::open(&path)?))
     };
-    let (out, err, mut read) = match open() {
+    let (out, err, mut printed) = match open() {
         Ok(files) => files,
         Err(e) => return could_not_start(e),
     };
@@ -131,7 +143,49 @@ pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout
         }
     };
     kill_session(&mut child);
-    Ran { outcome, output: tail(&mut read) }
+    Ran { outcome, output: read(&mut printed) }
+}
+
+/// How long a program may take to say its version. A program that does not know `--version` can start its real work.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How many bytes of the answer the driver reads. It keeps only the first line.
+const VERSION_HEAD: u64 = 1000;
+
+/// The first line with text in the first `VERSION_HEAD` bytes of `file`.
+fn first_line(file: &mut fs::File) -> String {
+    let mut bytes = Vec::new();
+    let _ = file.take(VERSION_HEAD).read_to_end(&mut bytes);
+    let text = String::from_utf8_lossy(&bytes);
+    text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_string()
+}
+
+/// One line for each program that a command of `gates` starts, by the name that the gate file gives it: the first line
+/// that the program prints for `--version`, or its name and "version unknown". Each program runs once, in the
+/// candidate, because a gate finds its program from there. It can be code of the candidate, so call this after the gates.
+pub fn tool_versions<'a>(
+    gates: impl IntoIterator<Item = &'a GateFile>,
+    places: &Places,
+) -> Result<BTreeMap<String, String>, RunError> {
+    let mut versions = BTreeMap::new();
+    for program in gates.into_iter().filter_map(|g| g.command.first()) {
+        if versions.contains_key(program) {
+            continue;
+        }
+        let base = if program.contains(BASE) {
+            Some(checkout(places.repo, places.commit).map_err(RunError::Base)?)
+        } else {
+            None
+        };
+        let path = base.as_ref().map_or(program.clone(), |b| program.replace(BASE, &b.path().display().to_string()));
+        let command = [path, "--version".to_string()];
+        let timeout = places.timeout.min(VERSION_TIMEOUT);
+        let ran = run_and_read(&command, places.candidate, places.env, timeout, places.mark, first_line);
+        let known = ran.outcome == Outcome::Exited(0) && !ran.output.is_empty();
+        let line = if known { ran.output } else { format!("{program} version unknown") };
+        versions.insert(program.clone(), line);
+    }
+    Ok(versions)
 }
 
 /// The part of a gate command that stands for the clean checkout of the base commit.
