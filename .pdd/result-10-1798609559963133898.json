@@ -1,0 +1,16 @@
+{
+ "status": "done",
+ "outputs": [],
+ "events": [],
+ "notes": [
+  "Dropped as not shown: a false record mismatch when `pdd check` reads plan/ops/ during `pdd run`. 72 checks during two runs gave no wrong result."
+ ],
+ "concerns": [],
+ "deviations": [],
+ "findings": [
+  "driver/src/main.rs:13: the comment says that `pdd check` \"finds the same mistakes in them\" as `pdd run`, and it lists what only `pdd run` finds, but the list leaves out a wrong `position`. That is a mistake in one operation file that stops `pdd run` before any session, so the accepted fix of the earlier finding (share the check, or say which mistakes only `pdd run` finds) is not complete. Case (run): a committed plan/operations/a.toml with position = \"implementr\", and a project whose [plugin] directory has the agent files. `pdd check` printed {\"kinds\":[...],\"plan\":[\"a\"],\"start\":\"ok\"} with exit code 0, and `pdd run` printed {\"end\":\"error\",\"reason\":\"pdd-plugin 0.1.0 has no agent file for the position 'implementr': write .claude/agents/implementr.md\"} with exit code 1. The list also leaves out a changed log: after one digit of plan/events.jsonl was changed, `pdd check` printed \"ok\" and `pdd run` stopped with \"the hash chain does not verify\". The task names only the kind and the paths, so a correct comment is enough. Fix: add both cases to the sentence \"It does not check ...\".",
+  "driver/tests/check_command.rs:117: no test runs `pdd check` on an operation that already ran, so the tests do not see when `pdd check` and `pdd run` differ for it. The task asks that they cannot differ. `problems_of_operations` (driver/src/run.rs:888) has its own loop and passes the stored record itself. Case (run): in a copy, I replaced `records.get(&op.id)` with `None` in `problems_of_operations`. All 13 tests of check_command.rs still passed. Then an operation of the kind 'code' ran, and its file was changed to the kind 'docs' and committed. The correct program gives the same reason in both commands, \"the operation 'a' is of the kind 'code'\". `pdd check` of the changed copy printed \"start\":\"ok\". Fix: add a test with a stored record in plan/ops/ whose kind differs from the operation file, and compare both commands.",
+  "driver/src/main.rs:112: the field `file` of a problem names a file that has no fault in two cases. (1) `read_plan` also reads the records in plan/ops/ (through `add_repairs`), and `ids_of_plan` gives each of its errors the file plan/operations. So the label plan/ops in `problems_of_operations` is never used for a record that cannot be parsed. Case (run): plan/ops/a.json holds only `{`; `pdd check` printed {\"file\":\"plan/operations\",\"reason\":\"./plan/ops/a.json: EOF while parsing an object at line 2 column 0\"}. (2) driver/src/run.rs:897 gives a retry budget above 255 the file of each operation of that kind, but the mistake is in pdd.toml. Case (run): `code = 300` in pdd.toml and a correct a.toml; `pdd check` printed {\"file\":\"plan/operations/a.toml\",\"reason\":\"the retry budget of 'code' is 300, more than the machine's 255\"}. The reason is right in both cases, so this is minor. Fix: report a record that cannot be read as plan/ops, and the budget once as pdd.toml."
+ ],
+ "open_questions": []
+}
