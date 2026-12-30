@@ -1,0 +1,14 @@
+{
+ "status": "done",
+ "outputs": [],
+ "events": [],
+ "notes": [],
+ "concerns": [],
+ "deviations": [],
+ "findings": [
+  "driver/src/run.rs:897: a problem still names a file that has no fault, so the accepted fix of the earlier finding about the field `file` is not complete. `load_records` also calls `check_record`, which reads plan/events.jsonl, and `problems_of_operations` gives each error of `load_records` the file plan/ops. Case (run): an operation 'a' ran, `pdd check` printed \"start\":\"ok\", and then the line `{bad` was added to plan/events.jsonl. `pdd check` printed {\"problems\":[{\"file\":\"plan/ops\",\"reason\":\"./plan/events.jsonl: line 4: not valid JSON: key must be a string at line 1 column 2\"}],\"start\":\"stop\"}, although the record in plan/ops is correct. The reason is right, so this is minor. Fix: report an error that comes from reading the log with the file plan/events.jsonl, and test it.",
+  "driver/src/main.rs:111: the comment of `ids_of_plan` says that it gives \"every problem of the plan\", but it stops after the first group. When `read_plan` fails, `problems_of_operations` does not run, so a circle hides each wrong kind and path. In the same way, an error of `load_records` hides them (driver/src/run.rs:897). The task does not ask for every problem at once, so this is minor. Case (run): a committed a.toml has outputs = [\"../x\"] and after = [\"b\"], and b.toml has kind = \"cod\" and after = [\"a\"]. `pdd check` printed only the circle. After the line `after` of b.toml was corrected and committed, together with that of a.toml, `pdd check` printed the wrong path of a.toml and the unknown kind of b.toml for the first time. Fix: say in the comment that a plan with no order, or a record or log that cannot be read, stops the check before the kinds and paths, or check them in that case too.",
+  "driver/tests/check_command.rs:2: the comment at the top is still wrong, so the accepted fix of the earlier finding about it is not complete. It says \"Only the tests with \\\"wrong configuration\\\" in their names break it on purpose\". Case (read): `a_retry_budget_that_is_too_high_is_one_problem_of_the_configuration` writes `code = 300` to pdd.toml and expects a problem in the file pdd.toml, and its name does not have these words. Fix: write \"Only the tests with \\\"configuration\\\" in their names break it on purpose\"."
+ ],
+ "open_questions": []
+}
