@@ -1,0 +1,26 @@
+{
+  "status": "done",
+  "outputs": [
+    "driver/src/gates.rs",
+    "driver/tests/gates.rs",
+    "driver/tests/operation.rs"
+  ],
+  "events": [],
+  "notes": [
+    "Each receipt now also names the version of the program that its gate starts, for example \"Python 3.11.9\". The line of the plugin stays.",
+    "A program that gives no version is recorded by its name, for example \"sh version unknown\". This is so when it fails, prints nothing, prints a first line without a digit, or runs longer than 5 seconds.",
+    "A line on stderr counts only when stdout is empty, so a warning does not replace the version.",
+    "Each program is asked once in a run, in the thread that runs the gates, so other sessions do not wait.",
+    "Each program is asked in a new clone of the commit, and a program of the base commit comes from a new checkout. So a program that runs code of the change cannot replace the next program or its version line.",
+    "Code that runs when a program says its version cannot change the recorded results of the negative controls, because the driver keeps them in memory.",
+    "The test of the recorded control results uses a gate name that is new in each run, so a folder that a killed test run left does not make it fail. It also writes `sed -i.bak`, the form that the sed of macOS accepts."
+  ],
+  "concerns": [
+    "The driver now makes one clone for each distinct program of a run, and one checkout of the base commit for each program that uses `{base}`. In a large repository this makes the version step slower.",
+    "Nobody ran the tests on macOS, and clippy is not installed here, so it did not run."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [],
+  "shown_by": "nothing to see, the version lines go only into the receipts in the log of pdd, and no command or page shows them"
+}

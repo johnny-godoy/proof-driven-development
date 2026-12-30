@@ -224,8 +224,9 @@ pub fn program_version(program: &str, dir: &Path, base: Option<&Path>, timeout: 
 }
 
 /// The version line of each of these programs of gate commands, by the program as the command names it. Each program is asked
-/// once. It runs in a clone of `commit` of its own: some programs choose their version by the files of the project, and what a
-/// program changes there does not reach the candidate, whose files the receipts hash.
+/// once. It runs in a clone of `commit`: some programs choose their version by the files of the project, and what a program
+/// changes there does not reach the candidate, whose files the receipts hash. A program can run code of the candidate also when
+/// it says its version, and that code could change the clone or the checkout of `base_commit`: each program gets new ones.
 pub fn program_versions(
     programs: &[&str],
     repo: &Path,
@@ -233,11 +234,11 @@ pub fn program_versions(
     base_commit: &str,
     mark: &str,
 ) -> Result<BTreeMap<String, String>, String> {
-    let dir = clone_at(repo, commit)?;
-    let base = if programs.iter().any(|p| p.contains(BASE)) { Some(checkout(repo, base_commit)?) } else { None };
     let mut versions = BTreeMap::new();
     for program in programs {
         if !versions.contains_key(*program) {
+            let dir = clone_at(repo, commit)?;
+            let base = if program.contains(BASE) { Some(checkout(repo, base_commit)?) } else { None };
             let line = program_version(program, dir.path(), base.as_ref().map(TempDir::path), VERSION_TIMEOUT, mark);
             versions.insert(program.to_string(), line);
         }
