@@ -38,6 +38,7 @@
 "scripts/check_extraction.py" = "It works on the list of rules of the method, which only pdd itself follows as its source."
 "scripts/build_program.sh" = "It builds the ready programs of a release. A user gets the programs."
 "scripts/count_checked_rules.py" = "It counts how much of the method pdd does."
+"scripts/open_rules_by_part.py" = "It counts the rules of the method that pdd does not check yet, for each part of its plan."
 "scripts/local_gate.py" = "It starts stage 0 and the tests of pdd for the driver."
 "scripts/method_pictures.py" = "The pictures of the pages of the method."
 "scripts/render_method.py" = "The pages of the method."
