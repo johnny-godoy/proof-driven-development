@@ -129,9 +129,9 @@ fn handouts(options: &[&str]) -> Option<ExitCode> {
 }
 
 /// The ids of the operations in an order in which they can run, or the problems of the plan. `kinds` is `None` when the
-/// configuration has a problem, and then nothing checks the kinds. These are not always all problems. When the plan cannot be
-/// read or has no order, for example because two operations wait for each other, or when a record or the log cannot be read,
-/// wrong kinds and paths do not show. They show after that problem is solved.
+/// configuration has a problem, and then nothing looks for a kind that no gate or budget names. These are not always all
+/// problems. When the plan cannot be read or has no order, for example because two operations wait for each other, or when a
+/// record or the log cannot be read, wrong kinds and paths do not show. They show after that problem is solved.
 fn ids_of_plan(repo: &Path, kinds: Option<&[KindPlan]>) -> Result<Vec<String>, Vec<Problem>> {
     if has_no_commit_yet(repo).map_err(|reason| vec![Problem { file: ".".into(), reason }])? {
         return Ok(Vec::new());

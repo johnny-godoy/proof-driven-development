@@ -159,6 +159,16 @@ fn a_path_outside_the_repository_is_a_problem() {
     );
 }
 
+/// Git does not even start with such a path, so without a check of its own this looks like a damaged repository.
+#[test]
+fn a_path_with_a_nul_byte_is_a_problem_of_the_operation_file() {
+    let reason = r#"the operation 'a': the entry "a\0.txt" has a NUL byte, and no path can have one"#;
+    let output = repository_with_a_mistake("nul-output", "a.txt", r"a\u0000.txt");
+    both_commands_stop_with(&output, reason);
+    let input = repository_with_a_mistake("nul-input", "inputs = []", r#"inputs = ["a\u0000.txt"]"#);
+    both_commands_stop_with(&input, reason);
+}
+
 #[test]
 fn a_file_of_the_driver_is_a_problem() {
     let repo = repository_with_a_mistake("own-file", "a.txt", ".pdd/brief.json");
