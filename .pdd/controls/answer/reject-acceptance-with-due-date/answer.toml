@@ -1,0 +1,8 @@
+operation = "op-7"
+block = 6
+text = "Use ISO 8601."
+
+[[findings]]
+number = 1
+decision = "accepted"
+due = "2027-01-15"

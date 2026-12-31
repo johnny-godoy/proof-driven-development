@@ -1,0 +1,7 @@
+unit = "library"
+expect = "does not name its source docs/other.md"
+
+[[edit]]
+file = "plan/units/library.toml"
+old = "[\"requirements/library.toml\"]"
+new = "[\"requirements/library.toml\", \"docs/other.md\"]"

@@ -1,0 +1,278 @@
+# The way to the first release: what is done and what is left, for `pdd plan`. pdd starts nothing from this file.
+# A task (plan/operations/) and a unit (plan/units/) are in the picture by themselves. Change `state` in the pull request that does it.
+title = "pdd, until the first release"
+
+# The base
+
+[[step]]
+id = "stage-0"
+title = "Stage 0, the first checks"
+about = "Hand-written checks in CI that do not use pdd, each with examples of bad work that it must reject."
+state = "done"
+
+[[step]]
+id = "rules-of-the-method"
+title = "The list of all rules"
+about = "Every rule of the method, and how it is to be checked."
+after = ["stage-0"]
+state = "done"
+
+[[step]]
+id = "proved-core"
+title = "The proved core"
+about = "The states of a task, the chain of receipts, the order of the gates, the facts, the events and the next step of a unit, all proved."
+after = ["rules-of-the-method"]
+state = "done"
+
+[[step]]
+id = "fast-ci"
+title = "CI checks only what a change can affect"
+after = ["stage-0"]
+state = "done"
+
+# The driver
+
+[[step]]
+id = "one-task"
+title = "One task, end to end"
+about = "pdd starts a session for a task, runs the gates and a review, and records the answers of the owner."
+after = ["proved-core"]
+state = "done"
+
+[[step]]
+id = "tasks-at-once"
+title = "Several tasks at once"
+after = ["one-task"]
+state = "done"
+
+[[step]]
+id = "full-loop"
+title = "The full loop for a unit"
+about = "Spec, statements, attack, freeze, code and review, each by its own session."
+after = ["tasks-at-once"]
+state = "done"
+
+[[step]]
+id = "questions-page"
+title = "The page of questions"
+about = "All open questions on one page, with pictures, for keyboard and screen reader too."
+after = ["one-task"]
+state = "done"
+
+[[step]]
+id = "evidence-in-pull-requests"
+title = "Videos in each pull request"
+after = ["stage-0"]
+state = "done"
+
+[[step]]
+id = "levels-of-claims"
+title = "Reports with a level for each claim"
+after = ["full-loop"]
+state = "done"
+
+# For every project
+
+[[step]]
+id = "plugin-skills"
+title = "The plugin and its skills"
+after = ["one-task"]
+state = "done"
+
+[[step]]
+id = "set-up-any-repository"
+title = "Setup of any repository"
+about = "One command that writes the gates, the CI files for GitHub or GitLab, and the rules for agents, and updates them later."
+after = ["plugin-skills", "evidence-in-pull-requests"]
+state = "done"
+
+# The plan repairs itself (proposal 0023)
+
+[[step]]
+id = "repair-check"
+title = "The proved check of a repair"
+about = "A proved function says yes or no to each repair of the plan."
+after = ["proved-core"]
+state = "done"
+
+[[step]]
+id = "postponed-problems"
+title = "Postponed problems come back"
+after = ["questions-page"]
+state = "done"
+
+[[step]]
+id = "picture-of-the-plan"
+title = "A picture of the plan"
+about = "`pdd plan` draws the whole plan, and each pull request shows the part around it."
+after = ["tasks-at-once"]
+state = "done"
+
+[[step]]
+id = "planner"
+title = "The planner: split, or add a task"
+about = "An agent that repairs the plan when a task is too big or when work is missing."
+after = ["repair-check", "postponed-problems"]
+state = "done"
+
+[[step]]
+id = "planner-answers"
+title = "The planner: answer from a decision"
+about = "A question that you decided before gets your exact words as its answer."
+after = ["planner"]
+state = "done"
+
+[[step]]
+id = "planner-waits"
+title = "The planner: wait for another task"
+about = "A stuck task that needs work which is in the plan already waits for it."
+after = ["planner"]
+state = "done"
+
+[[step]]
+id = "progress-of-ci"
+title = "The progress of CI in the pull request"
+about = "One comment says how far CI is, and shows the error of a failed job at once."
+after = ["fast-ci"]
+state = "done"
+
+[[step]]
+id = "postponed-problems-of-units"
+title = "Postponed problems of units"
+about = "A problem that you postpone in a unit becomes a task too."
+after = ["postponed-problems", "full-loop"]
+
+# The first tasks that real sessions did
+
+[[step]]
+id = "check-reads-the-plan"
+title = "`pdd check` reads the plan"
+about = "It finds a mistake in a task file before a run starts."
+after = ["tasks-at-once"]
+state = "done"
+
+[[step]]
+id = "receipt-tool-versions"
+title = "Receipts name the versions of the tools"
+about = "Each record of a check says which program ran it, with its version."
+after = ["tasks-at-once"]
+state = "done"
+
+# Sessions in the cloud (proposal 0024)
+
+[[step]]
+id = "cloud-sessions"
+title = "One cloud session for each task"
+about = "Each task gets a computer and a context of its own, and hands its work back by a branch."
+after = ["tasks-at-once"]
+state = "done"
+
+[[step]]
+id = "records-on-a-branch"
+title = "Records that survive"
+about = "A new session goes on where the last one stopped, also when its computer is gone."
+after = ["cloud-sessions"]
+
+[[step]]
+id = "checks-at-once"
+title = "Checks of several tasks at once"
+about = "The checks run on the computers of GitHub. In the first real run they took a third of the time."
+after = ["cloud-sessions"]
+
+# Tried for real (VERIFICATION.md)
+
+[[step]]
+id = "real-run"
+title = "The first real run"
+about = "You run the checks of VERIFICATION.md on your computer, with real Claude sessions. So far stand-ins played them."
+after = ["full-loop", "questions-page"]
+state = "you"
+
+[[step]]
+id = "level-of-a-unit"
+title = "The unit that combines levels"
+about = "A proved rule for the level of a claim that rests on several checks. Its interview comes first."
+after = ["real-run", "levels-of-claims"]
+
+[[step]]
+id = "prompt-tests"
+title = "Tests of the prompts"
+about = "Recorded tasks for each kind of agent. 71 rules name this as their check."
+after = ["real-run"]
+
+[[step]]
+id = "parallel-units"
+title = "Units that share files take turns"
+about = "The driver uses the proved rule about who holds which files."
+after = ["file-holders", "tasks-at-once"]
+
+# The rest of the method (proposal 0012)
+
+[[step]]
+id = "strict-code-quality"
+title = "Strict code quality"
+about = "One list of checks: format, linters, types, unused and copied code, layers and size. Hooks run the quick ones, a session runs those that its change affects, and a gate decides."
+after = ["fast-ci"]
+
+[[step]]
+id = "language-packs"
+title = "Strict tools for any language"
+about = "One file for each language says which tool reaches each aim. A session writes the pack of a language that has none."
+after = ["strict-code-quality"]
+
+[[step]]
+id = "guards-from-escaped-bugs"
+title = "Guards that grow from escaped bugs"
+about = "A bug that got through is a mutant that survived. pdd keeps it, and a new check must reject it."
+after = ["full-loop"]
+
+[[step]]
+id = "scheduler"
+title = "The scheduler"
+about = "The order that ends first, your working hours, estimates with ranges, and work at night."
+after = ["planner", "parallel-units"]
+
+[[step]]
+id = "questions-that-come-to-you"
+title = "Questions and reports that come to you"
+about = "The driver sends them, and what blocks the most work comes first."
+after = ["scheduler"]
+
+[[step]]
+id = "isolation"
+title = "Closed rooms for sessions"
+about = "A fresh copy for each session, a limited network, and hooks."
+after = ["tasks-at-once"]
+
+[[step]]
+id = "signed-evidence"
+title = "Signed evidence"
+about = "The list of what a release holds, a second build by somebody else, and signatures from CI."
+after = ["levels-of-claims"]
+
+[[step]]
+id = "skills-pack"
+title = "The pack of Verus skills"
+after = ["plugin-skills"]
+
+[[step]]
+id = "method-text"
+title = "The method text follows the decisions"
+after = ["planner-waits"]
+
+[[step]]
+id = "check-for-each-rule"
+title = "Every rule has its check"
+about = "577 of 686 rules have no whole check yet. First comes a list that says which step gives each one its check."
+after = ["rules-of-the-method"]
+
+[[step]]
+id = "release"
+title = "The first release"
+about = "The readme, the changelog, the marketplace file and the tag, with your approval. The whole method must be in it."
+after = [
+    "check-for-each-rule", "check-reads-the-plan", "checks-at-once", "fast-ci", "guards-from-escaped-bugs", "isolation", "level-of-a-unit", "method-text",
+    "picture-of-the-plan", "postponed-problems-of-units", "prompt-tests", "questions-that-come-to-you", "receipt-tool-versions",
+    "records-on-a-branch", "set-up-any-repository", "signed-evidence", "skills-pack",
+    "language-packs", "strict-code-quality",
+]

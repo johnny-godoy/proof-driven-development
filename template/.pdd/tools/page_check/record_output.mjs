@@ -1,0 +1,1 @@
+../../../../scripts/page_check/record_output.mjs
