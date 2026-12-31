@@ -1,0 +1,23 @@
+{
+  "status": "done",
+  "outputs": ["plugin/skills/task/SKILL.md", "driver/src/run.rs", "driver/tests/check_command.rs"],
+  "events": [],
+  "notes": [
+    "The task skill says what to do with each problem of `pdd check`: a problem of the configuration leads to `/pdd:setup`, a mistake in an operation file is corrected and committed, and for any other file, such as `.` or `plan/events.jsonl`, Claude shows the reason and stops.",
+    "The task skill says that `pdd check` reads the configuration as it is now but the operation files from the last commit, so it runs the check again after the commit.",
+    "A damaged log is a problem of `plan/events.jsonl`, and no longer of `plan/ops`.",
+    "When git cannot read the last commit, `pdd check` names `.` and says so in plain words. This is also so when git lost only a directory of an output, such as `src`: it is one problem, and no operation file gets the blame.",
+    "When an operation started from an older commit and git cannot read that one, `pdd check` names that commit and the operation.",
+    "Without the program git, `pdd check` says that git did not start, and no longer that there is no repository.",
+    "The comments in the driver say what `pdd check` does not show, for example that a kind that changed after a run shows only when the paths are right."
+  ],
+  "concerns": [
+    "The accepted fix asks for the same problem of `.` for each git error of `check_files`. When an operation started from an older commit, the words `the last commit` would be false, so the reason names that commit instead. The file is still `.`, and a test covers it.",
+    "`pdd run` still prints the raw error of git in these cases, because the task is only about `pdd check`.",
+    "All driver tests pass here. `cargo fmt` is not installed here and `cargo verus` was not run, so CI is the first to check both."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [],
+  "shown_by": "nothing to see, only the words of rare error messages of pdd check and a skill text change, and tests compare the messages"
+}

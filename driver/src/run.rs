@@ -931,9 +931,11 @@ fn check_operations(repo: &Path, plan: &Plan, kinds: &[KindPlan], records: &mut 
     Ok(())
 }
 
-/// The mistakes for which `check_operations` stops a run, for `pdd check`: of each operation the first wrong path, and a wrong
-/// kind. This writes nothing. Without `kinds`, because the configuration has a problem of its own, it checks only the files. A
-/// mistake that several operations share comes once. When a record or the log cannot be read, that is the only problem.
+/// The mistakes for which `check_operations` stops a run, for `pdd check`: of each operation the first wrong path, and a kind
+/// that no gate or budget names. A kind that changed after the operation ran shows only when its paths are right. This writes
+/// nothing. Without `kinds`, because the configuration has a problem of its own, it does not look for a kind that nothing names.
+/// A problem that several operations share comes once. When a record or the log cannot be read, that is the only problem. When git
+/// cannot read the commit in which it looks for the paths, that is a problem of the repository, and not of the operation file.
 pub fn problems_of_operations(repo: &Path, plan: &Plan, kinds: Option<&[KindPlan]>) -> Vec<Problem> {
     let records = match load_records(repo) {
         Ok(records) => records,
@@ -946,8 +948,22 @@ pub fn problems_of_operations(repo: &Path, plan: &Plan, kinds: Option<&[KindPlan
     };
     let mut problems = Vec::new();
     for op in &plan.operations {
-        let files =
-            check_files(repo, plan, records.get(&op.id), op).err().map(|reason| Problem { file: file_of(op), reason });
+        let stored = records.get(&op.id);
+        let files = check_files(repo, plan, stored, op).err().map(|reason| {
+            if !reason.strip_prefix(&format!("the operation '{}': ", op.id)).is_some_and(is_error_of_git) {
+                return Problem { file: file_of(op), reason };
+            }
+            // `check_files` looks in the commit from which the operation started, when there is one.
+            let Some(base) = stored.and_then(|r| r.base.as_ref()).filter(|base| **base != plan.commit) else {
+                return last_commit_is_unreadable();
+            };
+            let why = format!(
+                "git cannot read the commit {base}, from which the operation '{}' started, so pdd cannot check its \
+                 outputs: 'git fsck' can show what is damaged",
+                op.id
+            );
+            Problem { file: ".".into(), reason: why }
+        });
         let kind = kinds.and_then(|k| retries_of(k, op).err());
         for problem in files.into_iter().chain(kind) {
             if !problems.contains(&problem) {
@@ -958,9 +974,20 @@ pub fn problems_of_operations(repo: &Path, plan: &Plan, kinds: Option<&[KindPlan
     problems
 }
 
+/// Whether `git_bytes` gave this error. It starts each one in this way.
+fn is_error_of_git(reason: &str) -> bool {
+    reason.starts_with("git [")
+}
+
+fn last_commit_is_unreadable() -> Problem {
+    let why = "git cannot read the last commit, so pdd cannot read the plan: 'git fsck' can show what is damaged";
+    Problem { file: ".".into(), reason: why.into() }
+}
+
 /// The problems behind an error of `read_plan`, for `pdd check`. `read_plan` reads the records in `plan/ops` too, and it stops at
 /// the first one that it cannot read. So `reason` is about the operation files only when no record gives it. When it is an error of a
-/// git command, git cannot read the last commit, and no operation file has a mistake.
+/// git command, git cannot read the last commit, and the error is not about an operation file. Mistakes in those files may not show
+/// until git can read the commit, because `read_plan` stops at such an error.
 pub fn problems_of_unread_plan(repo: &Path, reason: String) -> Vec<Problem> {
     let mut records = Vec::new();
     for path in fs::read_dir(repo.join("plan/ops")).into_iter().flatten().flatten().map(|e| e.path()) {
@@ -971,11 +998,8 @@ pub fn problems_of_unread_plan(repo: &Path, reason: String) -> Vec<Problem> {
     }
     records.sort();
     let of_operations = (!records.contains(&reason)).then(|| {
-        // This is how `git_bytes` starts each error.
-        if reason.starts_with("git [") {
-            let why =
-                "git cannot read the last commit, so pdd cannot read the plan: 'git fsck' can show what is damaged";
-            Problem { file: ".".into(), reason: why.into() }
+        if is_error_of_git(&reason) {
+            last_commit_is_unreadable()
         } else {
             Problem { file: "plan/operations".into(), reason }
         }
