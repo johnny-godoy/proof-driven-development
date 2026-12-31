@@ -193,6 +193,18 @@ after = ["file-holders", "tasks-at-once"]
 # The rest of the method (proposal 0012)
 
 [[step]]
+id = "strict-code-quality"
+title = "Strict code quality"
+about = "One format, linters at their strictest, small files, and a reason for each exception. The numbers of today can only fall."
+after = ["fast-ci"]
+
+[[step]]
+id = "guards-from-escaped-bugs"
+title = "Guards that grow from escaped bugs"
+about = "A bug that got through is a mutant that survived. pdd keeps it, and a new check must reject it."
+after = ["full-loop"]
+
+[[step]]
 id = "scheduler"
 title = "The scheduler"
 about = "The order that ends first, your working hours, estimates with ranges, and work at night."
@@ -237,7 +249,8 @@ id = "release"
 title = "The first release"
 about = "The readme, the changelog, the marketplace file and the tag, with your approval. The whole method must be in it."
 after = [
-    "check-for-each-rule", "check-reads-the-plan", "checks-at-once", "fast-ci", "isolation", "level-of-a-unit", "method-text",
+    "check-for-each-rule", "check-reads-the-plan", "checks-at-once", "fast-ci", "guards-from-escaped-bugs", "isolation", "level-of-a-unit", "method-text",
     "picture-of-the-plan", "postponed-problems-of-units", "prompt-tests", "questions-that-come-to-you", "receipt-tool-versions",
     "records-on-a-branch", "set-up-any-repository", "signed-evidence", "skills-pack",
+    "strict-code-quality",
 ]
