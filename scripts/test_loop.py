@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "stage0"))
 import check_statements  # noqa: E402
 import count_checked_rules  # noqa: E402
 import judge_mutant  # noqa: E402
+import open_rules_by_part  # noqa: E402
 from lib import run_verus  # noqa: E402
 
 HEAD = """// pdd-status: red
@@ -540,6 +541,42 @@ def rule_count_controls():
     return failures + bool(problems)
 
 
+def open_rule_controls():
+    """open_rules_by_part.py accepts the list of this repository, and refuses each planted fault."""
+    row = '[[row]]\nid = "{}"\nsection = "s"\nrule = "r"\ndisposition = "Formalized"\n'
+    step = '[[step]]\nid = "{}"\ntitle = "t"\n'
+    part = '[[part]]\nstep = "{}"\nrules = [{}]\n'
+    good = part.format("later", '"R-0002", "R-0003"')
+    cases = [
+        ("accept a list with each open rule once", good, None),
+        ("accept a rule that got its check", good + part.format("ready", '"R-0001"'), None),
+        ("accept a unit as a part", good.replace("later", "holders"), None),
+        ("refuse an open rule without a part", part.format("later", '"R-0002"'), "R-0003 is open and has no part"),
+        ("refuse a rule with two parts", good + part.format("holders", '"R-0002"'), "R-0002 has 2 parts"),
+        ("refuse a rule that does not exist", good + part.format("holders", '"R-0009"'), "R-0009 is no rule"),
+        ("refuse a part that is not in the plan", good.replace("later", "never"), "never is no step"),
+        ("refuse a finished step with an open rule", good.replace("later", "ready"), "ready is done, but 2"),
+    ]
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        for name, text in {"spec/coverage.toml": "".join(map(row.format, ["R-0001", "R-0002", "R-0003"])),
+                           "spec/checks.toml": '[[check]]\nby = ["statements/u/a.rs"]\nrules = ["R-0001"]\n',
+                           "statements/u/a.rs": "// pdd-status: frozen\n", "plan/units/holders.toml": "",
+                           "plan/steps.toml": step.format("later") + step.format("ready") + 'state = "done"\n'}.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        for name, text, expect in cases:
+            (repo / "spec/open_rules.toml").write_text(text)
+            problems, _ = open_rules_by_part.read(repo)
+            ok = not problems if expect is None else any(expect in p for p in problems)
+            failures += not ok
+            print(f"{'ok  ' if ok else 'FAIL'}  open rules: {name}" + ("" if ok else f": {problems}"))
+    problems, _ = open_rules_by_part.read(ROOT)
+    print(f"{'FAIL' if problems else 'ok  '}  open rules: every open rule of this repository has a part" + "".join(f"\n      {p}" for p in problems))
+    return failures + bool(problems)
+
+
 def claim_controls():
     """claims.py shows no claim stronger than its evidence, and its gate accepts this repository and rejects each negative control."""
     import claims
@@ -692,7 +729,7 @@ def main():
         failures += second_function_controls(tmp)
         failures += two_unit_controls()
         failures += equivalence_controls()
-        failures += interview_controls() + step_gate_controls() + rule_count_controls() + claim_controls() + real_run_controls()
+        failures += interview_controls() + step_gate_controls() + rule_count_controls() + open_rule_controls() + claim_controls() + real_run_controls()
     print("all controls behave as expected" if not failures else f"{failures} controls failed")
     return 1 if failures else 0
 

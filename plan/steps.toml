@@ -260,11 +260,122 @@ id = "method-text"
 title = "The method text follows the decisions"
 after = ["planner-waits"]
 
+# The open rules that no other step gives a check (spec/open_rules.toml)
+
+[[step]]
+id = "spec-attacked-before-the-freeze"
+title = "The spec is attacked before the freeze"
+about = "The eight checks of a spec, the omission mutants and the omission search."
+after = ["full-loop"]
+
+[[step]]
+id = "mutants-judged-by-a-program"
+title = "Mutants judged by a program"
+about = "The missing mutation operators, a class for each mutant, a budget for unknown ones, pairs, and ablation."
+after = ["full-loop"]
+
+[[step]]
+id = "messages-with-evidence"
+title = "Messages with evidence"
+about = "A message back up the pipeline carries an input or a proof, and a program tries it."
+after = ["full-loop"]
+
+[[step]]
+id = "oracles-and-holdouts"
+title = "Oracles and hidden tests"
+about = "Golden cases, a reference implementation, and tests that the implementer never sees."
+after = ["full-loop"]
+
+[[step]]
+id = "researcher"
+title = "The researcher"
+about = "The position that answers questions of fact, and the program that checks its quotes."
+after = ["one-task"]
+
+[[step]]
+id = "fast-path-and-old-code"
+title = "The fast path, and old code"
+about = "The short path for trivial changes, and the path for code that has no spec."
+after = ["full-loop"]
+
+[[step]]
+id = "form-of-proposals"
+title = "The form of proposals"
+about = "A program checks the sections, the statuses and the links of proposals and decisions."
+after = ["rules-of-the-method"]
+
+[[step]]
+id = "driver-reads-data-files"
+title = "The driver reads data files"
+about = "The state machine, verifiers, operators and positions are files with a schema."
+after = ["one-task"]
+
+[[step]]
+id = "source-coverage-for-projects"
+title = "Source coverage for every project"
+about = "Each rule of the source of a project has an id, a disposition and a place that a program opens."
+after = ["set-up-any-repository"]
+
+[[step]]
+id = "reports-from-evidence"
+title = "Reports made from evidence"
+about = "What each report and statement card shows, and the measures beside each other."
+after = ["levels-of-claims"]
+
+[[step]]
+id = "reopen-what-depends-on-it"
+title = "Reopen what depends on a change"
+about = "A change of a source or a statement opens the units and callers that rest on it."
+after = ["full-loop"]
+
+[[step]]
+id = "shape-of-a-unit"
+title = "The shape of a unit"
+about = "One statement at a time, the size of a unit, and the two modes."
+after = ["full-loop"]
+
+[[step]]
+id = "link-from-model-to-code"
+title = "The link from a model to the code"
+about = "The four parts of the link between a model and the code."
+after = ["level-of-a-unit"]
+
+[[step]]
+id = "planner-for-steps-of-units"
+title = "The planner for steps of units"
+about = "The planner repairs a stuck step of a unit, not only a stuck task."
+after = ["planner"]
+
+[[step]]
+id = "settings-of-the-repository"
+title = "The settings of the repository"
+about = "Owners of files and protected branches, so that nobody goes around a gate."
+after = ["stage-0"]
+
+[[step]]
+id = "controls-for-checks-that-exist"
+title = "Controls for checks that exist"
+about = "A check seems to be there already. It needs a control that shows it, or an entry in spec/checks.toml."
+after = ["rules-of-the-method"]
+
+[[step]]
+id = "question-to-the-owner"
+title = "Rules that no program can check"
+about = "No program can check it as it is written. The owner decides: leave it out, give it to a person, or write it anew."
+after = ["rules-of-the-method"]
+state = "you"
+
 [[step]]
 id = "check-for-each-rule"
 title = "Every rule has its check"
-about = "577 of 686 rules have no whole check yet. First comes a list that says which step gives each one its check."
-after = ["rules-of-the-method"]
+about = "577 of 686 rules have no whole check yet. spec/open_rules.toml says which step gives each one its check."
+after = [
+    "rules-of-the-method",
+    "spec-attacked-before-the-freeze", "mutants-judged-by-a-program", "messages-with-evidence", "oracles-and-holdouts",
+    "researcher", "fast-path-and-old-code", "form-of-proposals", "driver-reads-data-files", "source-coverage-for-projects",
+    "reports-from-evidence", "reopen-what-depends-on-it", "shape-of-a-unit", "link-from-model-to-code",
+    "planner-for-steps-of-units", "settings-of-the-repository", "controls-for-checks-that-exist", "question-to-the-owner",
+]
 
 [[step]]
 id = "release"
