@@ -37,9 +37,9 @@ A mutant of the core gets the same result when nothing that its judge reads has 
 
 - **The lists name what is harmless, not what is dangerous.** A file on no list runs everything, so a new kind of file can cost
   time, but it cannot escape a check.
-- **The lists start small.** Harmless for all: `proposals/`, `decisions/`, `reports/`, `research/`, `questionnaires/` and
-  `CLAUDE.md`. Harmless for the mutants also: `driver/`, `plugin/`, `evidence/`, `.pdd/`, `pdd.toml`, `scripts/page_check/`,
-  `scripts/render_questionnaire.py` and `scripts/test_checks.py`.
+- **The lists start small.** Harmless for all: `proposals/`, `decisions/`, `reports/`, `research/`, `questionnaires/`,
+  `CLAUDE.md` and `BUILD_WITH_PDD.md`. Harmless for the mutants also: `driver/`, `plugin/`, `evidence/`, `.pdd/`, `pdd.toml`,
+  `scripts/page_check/`, `scripts/render_questionnaire.py` and `scripts/test_checks.py`.
 - `docs/method.md` is on no list, because every claim rests on it.
 
 ## How a check cannot be left out by mistake
@@ -75,3 +75,4 @@ released from a commit whose full run did not pass (proposal 0012). The verifier
 
 - 2026-12-26: Draft. The owner asked in chat for fast paths, so that CI checks only what is relevant to a change.
 - 2026-12-26: Accepted. The owner allowed building it in chat ("yes, you may").
+- 2026-12-31: `BUILD_WITH_PDD.md` joins the harmless files. The owner approved it in chat ("yes, add BUILD_WITH_PDD.md to the list").

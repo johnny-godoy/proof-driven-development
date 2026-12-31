@@ -291,13 +291,13 @@ def check_changes():
     """(name, whether it is as expected) for what a change runs, and for which ends of the jobs count."""
     text, driver, everything = (False, False), (False, True), (True, True)
     for name, paths, expect in (
-        ("a-proposal-runs-no-slow-job", ["proposals/0017-x.md", "CLAUDE.md"], text),
+        ("a-proposal-runs-no-slow-job", ["proposals/0017-x.md", "CLAUDE.md", "BUILD_WITH_PDD.md"], text),
         ("the-driver-runs-no-mutants", ["driver/src/run.rs", "decisions/0001-x.md"], driver),
         ("one-core-file-runs-everything", ["proposals/0017-x.md", "core/src/lib.rs"], everything),
         ("the-method-runs-everything", ["docs/method.md"], everything),
         ("a-file-of-the-method-runs-everything", ["docs/method/overview.md"], everything),
         ("a-file-on-no-list-runs-everything", ["new-kind-of-file"], everything),
-        ("a-name-that-only-starts-the-same-runs-everything", ["CLAUDE.md.rs"], everything),
+        ("a-name-that-only-starts-the-same-runs-everything", ["CLAUDE.md.rs", "BUILD_WITH_PDD.md.rs"], everything),
         ("a-directory-inside-the-core-runs-everything", ["core/proposals/x.md"], everything),
         ("a-script-of-the-loop-runs-everything", ["scripts/mutate_code.py"], everything),
         ("changed-lists-run-everything", ["stage0/changed.py"], everything),
