@@ -1,0 +1,43 @@
+id = "run-goes-on-from-the-records-branch"
+kind = "driver-code"
+position = "implementer"
+task = """
+A run of pdd goes on after its computer is gone (proposal 0024, part 2). driver/src/records_branch.rs can save the records of pdd on the
+branch `pdd/records` and get them back. Connect it. All of this is only for a project with `place = "cloud"` in the table `[worker]` of
+pdd.toml. With `place = "here"`, nothing is pushed and nothing changes.
+
+1. `pdd run` gets the records back before it reads them, when this computer has none or older ones. When this computer has other records
+   than the branch, it stops before any session starts, and says what the user can do.
+2. During the run, the driver saves after each step that changed the records, and once more at the end. A save must not hold up the
+   sessions: when several steps come while one save runs, one more save is enough. When a save fails because the network is away, the run
+   goes on, tries again at the next step, and the end of the run says that the last records are only on this computer. When a save is
+   refused because another computer saved there, the run starts nothing new and ends with that reason, because two runs must not do the
+   same work.
+3. Each other command that changes the records also gets them back first and saves them after it: `pdd answer`, `pdd decide`, `pdd cancel`
+   and `pdd reopen`. Look in driver/src/main.rs for others. A command that finds a running driver leaves this to that driver.
+4. The new computer has other folders. A record can name the folder of a session that was at work, with its absolute path, and that folder
+   is gone. The run then does that phase again from the last commit of the task, as after a crash, and it does not end with the error
+   that the folder is gone. A request for a cloud session of the old run is not taken back.
+5. plugin/skills/run/SKILL.md says in its part `<cloud>` that pdd saves its records on the branch `pdd/records`, that everybody can read
+   this branch in a public repository, with the questions, the findings and the answers in it, and that a new session goes on with
+   `pdd run`. Take out what is no longer true there.
+
+Test it in a new file driver/tests/run_goes_on.rs, with a local bare repository as the remote and a stand-in for the cloud sessions, as
+driver/tests/cloud.rs does: a run stops after the first of two tasks, its whole folder is deleted, and `pdd run` in a new clone does only
+the second task. Test the lost folder of point 4, a remote that is away, and two computers with different records too.
+
+Put new behavior in a file of its own where you can, and keep the change of driver/src/run.rs small, because many later tasks need
+that file. Write evidence/run-goes-on-on-another-computer.sh, which shows the main case with the real program: the first computer, its loss,
+and the second one that goes on. evidence/cloud-session-for-each-task.sh shows how a script plays the cloud sessions. The script fails when
+the finished task is done again.
+"""
+inputs = [
+    "proposals/0024-one-cloud-session-per-task.md", "driver/src/records_branch.rs", "driver/src/own_writes.rs", "driver/src/cloud.rs",
+    "driver/tests/cloud.rs", "evidence/cloud-session-for-each-task.sh",
+]
+outputs = [
+    "driver/src/run.rs", "driver/src/main.rs", "driver/src/operation.rs", "driver/src/lib.rs", "driver/src/keep_records.rs",
+    "driver/src/cancel_and_reopen.rs", "driver/src/unit_decision.rs", "driver/tests/run_goes_on.rs", "plugin/skills/run/SKILL.md",
+    "evidence/run-goes-on-on-another-computer.sh",
+]
+after = ["save-records-on-a-branch", "skill-text-for-check-of-the-plan"]

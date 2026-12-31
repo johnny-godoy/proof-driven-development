@@ -171,7 +171,7 @@ state = "done"
 id = "records-on-a-branch"
 title = "Records that survive"
 about = "A new session goes on where the last one stopped, also when its computer is gone."
-after = ["cloud-sessions"]
+after = ["cloud-sessions", "save-records-on-a-branch", "run-goes-on-from-the-records-branch"]
 
 [[step]]
 id = "checks-at-once"
