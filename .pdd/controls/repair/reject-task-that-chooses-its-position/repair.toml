@@ -1,0 +1,10 @@
+repair = "split"
+why = "The task names two behaviors, and each attempt passed the time limit."
+
+[[task]]
+id = "read-the-list"
+position = "reviewer"
+kind = "code"
+task = "Read the list from the file."
+inputs = []
+outputs = ["src/list.rs"]

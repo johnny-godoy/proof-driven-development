@@ -1,0 +1,71 @@
+# Questionnaire 0014: what CI checks about pages and recordings, and two readings of the owner's last answers.
+# The source of questionnaires/0014-show-and-check.html (gitignored). Render it with:
+# The video comes from evidence/make_video.mjs.
+#   python3 scripts/render_questionnaire.py questionnaires/0014-show-and-check.toml
+
+id = "0014"
+title = "Questionnaire 0014"
+subtitle = "Pictures, access for everyone, and proof that a feature works"
+source = "docs/method.md, \"Talking to the humans\"; decisions/0013-next-step-of-a-unit.md"
+intro = "You asked for pictures in the questions, for pages that everyone can use, and for evidence that a feature works. This page is the first one with all three. Each answer shows what happens after it. The first two questions change protected files or stop a pull request, so they have no answer chosen yet. The last two are readings of your last answers. They take the recommended answer when you leave them."
+
+[[section]]
+id = "checks"
+title = "What CI checks"
+
+[[section]]
+id = "readings"
+title = "Two readings of your last answers"
+
+[[question]]
+id = "ci-checks-the-pages"
+section = "checks"
+must_choose = true
+title = "CI checks that everyone can use the pages"
+question = "Can I add a step to the protected CI workflow that opens a question page in a browser and tests it?"
+example = "The page that you answered last had seven text boxes without a name, so a screen reader could not say what they were for, and an orange number that was hard to read. The new test finds both. It also goes through the page with the keyboard alone and on a narrow screen. It takes less than a minute, in a job that exists already."
+default = "Yes. Add the step."
+alternatives = ["No. Only the agent runs the test, before it sends you a page."]
+path.default = ["Someone changes the page", "CI plants ten faults and must find each", "A fault stops the pull request"]
+path.1 = ["Someone changes the page", "The agent may forget the test", "You: find the fault yourself"]
+
+[[question]]
+id = "no-evidence-no-merge"
+section = "checks"
+must_choose = true
+title = "A change that you can see needs a recording"
+question = "Should a pull request that changes something you can see or use fail its check until it names its recording or its live page?"
+example = "This is a rule of the method already, but nothing checks it, and so the agent forgot it. \"Answer a question while pdd runs\" was merged with test results only. The video under this question shows that feature. I would first write a proposal that says how the check knows that you can see a change."
+default = "Yes. Write that proposal."
+alternatives = ["No. The agent does it, and I ask when it is missing."]
+path.default = ["A change that you can see", "The check looks for the recording", "None: the check fails", "You: watch it, then merge"]
+path.1 = ["A change that you can see", "The agent may forget the recording", "You: ask for it"]
+
+[question.video]
+file = "../evidence/answer-during-a-run.mp4"
+poster = "../evidence/answer-during-a-run.jpg"
+captions = "../evidence/answer-during-a-run.vtt"
+caption = "Recorded from the real driver. Only the agent is a stand-in, so that a recording costs nothing. 21 seconds, no sound."
+text = "You type \"pdd run\", and two sessions work at the same time. After three seconds the price text asks: \"Do we show prices with tax?\" Only this operation stops, and the search page goes on. Four seconds later you write \"Yes, with tax.\" and hand it in with \"pdd answer\". The run takes the answer in less than a second, and a new session writes the price text with it. The gate and the reviewer check it. Both operations are done in one run, and the search page was never stopped."
+
+[[question]]
+id = "agent-leaves-approved-statements"
+section = "readings"
+title = "An agent does not change what you approved"
+question = "After you approved the statements, should an agent that finds a problem in them always ask you?"
+example = "You let an agent send work back twice. The code review finds a hole in a statement that you approved this morning. The agent asks you. It can still send back the code alone."
+default = "Yes. It asks me."
+alternatives = ["No. It may change them, and then I approve them again."]
+path.default = ["You approved the statements", "The review finds a hole in one", "You: change it, or go on"]
+path.1 = ["You approved the statements", "The review finds a hole in one", "The agent changes it", "New attack, new code", "You: approve it again"]
+
+[[question]]
+id = "no-round-left-asks"
+section = "readings"
+title = "Without an attack round left, an agent asks you"
+question = "When all attack rounds are used, should an agent that wants to change a statement ask you first?"
+example = "Round five found no gap, and then the review finds a missing case. New statements would need a new attack, and no round is left."
+default = "Yes. It asks me at once."
+alternatives = ["No. It changes them first, and then it asks me for more rounds."]
+path.default = ["The review finds a missing case", "You: allow the change, with new rounds", "New statements, new attack"]
+path.1 = ["The review finds a missing case", "The agent writes new statements", "You: allow more rounds", "New attack"]

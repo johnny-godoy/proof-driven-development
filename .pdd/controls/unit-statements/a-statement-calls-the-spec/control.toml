@@ -1,0 +1,7 @@
+unit = "library"
+expect = "the predicate calls `spec_ask_for_book` of the spec"
+
+[[edit]]
+file = "statements/library/debt_refuses_every_book.rs"
+old = "member.owes_money ==> out == Answer::RefuseDebt"
+new = "out == spec_ask_for_book(member, limit)"

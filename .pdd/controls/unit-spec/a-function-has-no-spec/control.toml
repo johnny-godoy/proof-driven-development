@@ -1,0 +1,7 @@
+unit = "library"
+expect = "no `pub open spec fn spec_return_book`"
+
+[[edit]]
+file = "plan/units/library.toml"
+old = "functions = [\"ask_for_book\"]"
+new = "functions = [\"ask_for_book\", \"return_book\"]"

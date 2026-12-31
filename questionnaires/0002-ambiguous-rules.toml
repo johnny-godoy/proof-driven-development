@@ -1,0 +1,370 @@
+# Questionnaire 0002: the Ambiguous rows of the source-coverage matrix (proposal 0001).
+# The source of questionnaires/0002-ambiguous-rules.html. Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0002-ambiguous-rules.toml
+# Each question has a default; `alternatives` are the other readings the method allows.
+
+id = "0002"
+title = "Questionnaire 0002"
+subtitle = "The Ambiguous rows of the source-coverage matrix"
+method_commit = "7836f0ca3d4d955d48b8042a19309c182eb93c96"
+source = "proposals/0001-pdd-spec-coverage.md, spec/coverage.toml"
+intro = "Each question has a default. Leave a question on its default, pick another reading, or write your own answer. A question you do not answer takes its default. Each answer becomes a decision record and resolves its rows. You are owner and auditor at once, so this review is not independent."
+
+[[section]]
+id = "machine"
+title = "Blockers: these shape the operation state machine"
+note = "The next unit is the operation state machine. It cannot start until these are answered or defaulted."
+
+[[section]]
+id = "freeze"
+title = "Freeze, audit and merge"
+
+[[section]]
+id = "limits"
+title = "Limits as gates"
+
+[[section]]
+id = "mutants"
+title = "Mutants and checks before the freeze"
+
+[[section]]
+id = "humans"
+title = "Humans, reports and setup"
+
+[[section]]
+id = "open"
+title = "Your open questions"
+note = "No sentence of the method states these, so they have no row. They stay open unless you answer."
+
+[[section]]
+id = "exclusions"
+title = "Exclusions to approve"
+note = "The matrix excludes 130 rows. The 58 v0-scope rows follow decision 0001. The other 72 need your approval. An excluded rule is not checked by pdd v0, but it can still guide how pdd itself is written."
+
+[[question]]
+id = "Q1"
+section = "machine"
+rows = ["R-0259", "R-0427", "R-0431", "R-0438"]
+question = "When an operation is blocked a second time, does the driver contact you directly, or does the orchestrator do it? The method says both."
+default = "The driver adds the question to the next questionnaire, marked as a second block. The orchestrator sends it, so only the orchestrator talks to humans."
+alternatives = ["The driver contacts the owner directly on a second block, outside the questionnaires."]
+
+[[question]]
+id = "Q2"
+section = "machine"
+rows = ["R-0123", "R-0429"]
+question = "When an operation passes all its gates, does it merge to main at once, or only after you approve its unit's batch? The method says both."
+default = "Done merges into the unit's branch. The unit merges to main only after the owner approves its batch."
+alternatives = ["Done merges to main at once; batch approval only makes the freeze final."]
+
+[[question]]
+id = "Q3"
+section = "machine"
+rows = ["R-0258"]
+question = "\"Only the orchestrator writes the plan.\" Does that cover plan/events.jsonl and plan/schedule.json, which the driver writes?"
+default = "No. The orchestrator is the only agent that writes repairs to plan/dag.json. The driver, as code, appends events and applies repairs."
+alternatives = ["Yes. The driver writes no file under plan/; it hands events to the orchestrator."]
+
+[[question]]
+id = "Q4"
+section = "machine"
+rows = ["R-0325"]
+question = "Does \"the orchestrator only proposes\" mean a repair takes effect only after the driver validates and applies it?"
+default = "Yes."
+alternatives = ["No. The orchestrator applies a repair itself, and the driver checks it afterwards."]
+
+[[question]]
+id = "Q5"
+section = "machine"
+rows = ["R-0398"]
+question = "May a plan repair add a gate without a proposal, although gate files change only through a proposal?"
+default = "A repair may attach an existing gate to an operation. A new gate file needs a proposal."
+alternatives = ["A repair may add any gate; a gate only makes checks stricter."]
+
+[[question]]
+id = "Q6"
+section = "machine"
+rows = ["R-0385"]
+question = "May a repair cancel the nodes of a unit that is no longer needed without you, although removals need your signed approval?"
+default = "Yes, if it removes no gate, statement or holdout. Cancelled work stays in history."
+alternatives = ["No. Every cancellation needs the owner's signed approval."]
+
+[[question]]
+id = "Q7"
+section = "machine"
+rows = ["R-0390"]
+question = "Which fields does a worker's result file hold? The method gives two different lists."
+default = "One schema with both lists: status, outputs, events, notes, concerns, deviations, findings, open questions."
+alternatives = ["Only status, outputs and events; the rest go inside events."]
+
+[[question]]
+id = "Q8"
+section = "machine"
+rows = ["R-0394"]
+question = "The method wants the state machine model-checked and its transition function in the verified core. Is a Verus proof over the transition function enough?"
+default = "Yes. In v0 the Verus proof is the model check. No separate model checker."
+alternatives = ["No. Also run a model checker (for example TLA+) on the state machine file."]
+
+[[question]]
+id = "Q9"
+section = "machine"
+rows = ["R-0407"]
+question = "The method names a Python driver on the Agent SDK, or a loop over claude -p --output-format json. You chose Rust. Is a Rust loop over claude -p acceptable?"
+default = "Yes. It is the method's second option."
+alternatives = ["No. Use a thin Python layer on the Agent SDK that calls the verified Rust core."]
+
+[[question]]
+id = "Q10"
+section = "freeze"
+rows = ["R-0091"]
+question = "Is every freeze provisional until you approve the unit's batch? (One of your open questions.)"
+default = "Yes. A hash locks the statement at once; the owner's batch approval makes the freeze final."
+alternatives = ["No. A freeze is final at once unless it is marked provisional."]
+
+[[question]]
+id = "Q11"
+section = "freeze"
+rows = ["R-0092", "R-0245"]
+question = "Do you approve a whole batch, or each statement? The method says both."
+default = "The owner reviews one batch per unit in one sitting and records approve or reject per statement. A rejection reopens only that statement and the work built on it."
+alternatives = ["One approve or reject for the whole batch."]
+
+[[question]]
+id = "Q12"
+section = "freeze"
+rows = ["R-0850"]
+question = "A proposal is Final only once its implementation exists, but statements freeze before that. Is a statement frozen when its proposal is Accepted?"
+default = "Yes. Final records that the implementation and its proof exist."
+alternatives = ["No. A statement is frozen only when its proposal is Final."]
+
+[[question]]
+id = "Q13"
+section = "freeze"
+rows = ["R-0821"]
+question = "The method rejects human review of every code change. You review and merge each pull request today. Keep that?"
+default = "Yes until the first release, while stage 0 is the gate. After it, the owner reviews only what no gate covers."
+alternatives = ["Stop now: the owner reviews only statements, the trusted base and proposals."]
+
+[[question]]
+id = "Q14"
+section = "freeze"
+rows = ["R-0570"]
+question = "When an agent reports an ambiguous source, who decides: the auditor (one rule) or the owner (other rules)?"
+default = "The owner. Here one person holds both roles; the driver records the decision with its citation."
+alternatives = ["The auditor."]
+
+[[question]]
+id = "Q15"
+section = "limits"
+rows = ["R-0120"]
+question = "\"About ten statements\" per loop unit: what exact limit should the gate use?"
+default = "The gate fails above 10; the value is in pdd.toml."
+alternatives = ["The gate fails above 12; the value is in pdd.toml."]
+
+[[question]]
+id = "Q16"
+section = "limits"
+rows = ["R-0128"]
+question = "\"About 400 changed lines\" per commit: what exact limit?"
+default = "The gate fails above 400 unless the commit has a Large-Commit trailer with a reason, as CLAUDE.md says."
+alternatives = ["The gate fails above 400, with no trailer exception."]
+
+[[question]]
+id = "Q17"
+section = "limits"
+rows = ["R-0121"]
+question = "What tells pdd that a turn \"cannot finish in one sitting\", so the statement must be split?"
+default = "The turn spends its retry budget in pdd.toml; the driver then asks for a split."
+alternatives = ["A wall-clock limit per turn in pdd.toml."]
+
+[[question]]
+id = "Q18"
+section = "limits"
+rows = ["R-0116"]
+question = "A new statement kills no mutant that the others let through. What happens?"
+default = "Its freeze is blocked, it is marked redundant or too weak, and the report lists it."
+alternatives = ["It freezes with a warning in the report."]
+
+[[question]]
+id = "Q19"
+section = "mutants"
+rows = ["R-0664"]
+question = "Does a mutant that does not compile count as killed? The method says \"killed by types\" in one place and \"only a refutation kills\" in another."
+default = "No. It is listed apart as rejected by types. This matches the stage 0 mutant gate, which the owner accepted."
+alternatives = ["Yes, as killed by types, counted apart from kills by statements (stage 0 changes through a proposal)."]
+
+[[question]]
+id = "Q20"
+section = "mutants"
+rows = ["R-0351"]
+question = "Is the set cover of mutation operators (each statement faces at least k operators) in v0, and what is k?"
+default = "Not in v0: it is a solver model, like the scheduler. v0 runs every operator that reaches a statement."
+alternatives = ["Yes, with k = 2."]
+
+[[question]]
+id = "Q21"
+section = "mutants"
+rows = ["R-0239"]
+question = "The method names an \"explorer\" attacker position but never defines it. Is it in v0?"
+default = "No. The v0 attackers are the mutant writer and the reviewer."
+alternatives = ["Yes; the owner will define it in the method."]
+
+[[question]]
+id = "Q22"
+section = "mutants"
+rows = ["R-0158"]
+question = "With Verus only, which tool runs the small-model check before proofs are written?"
+default = "An exhaustive Rust test over every state of the state machine up to a size in pdd.toml, at level BOUNDED ON CODE."
+alternatives = ["Kani on the Rust code, at level BOUNDED ON CODE."]
+
+[[question]]
+id = "Q23"
+section = "mutants"
+rows = ["R-0159"]
+question = "Which outputs and states are \"important\" for the reachability check?"
+default = "Every state of the state machine and every verdict and disposition value in pdd's data files."
+alternatives = ["Only the states of the operation state machine."]
+
+[[question]]
+id = "Q24"
+section = "mutants"
+rows = ["R-0067"]
+question = "v0 has no scheduler. May a claim step down because its cost exceeds a budget you set?"
+default = "Not in v0. Only \"the tool cannot express it\" and \"the retry budget is spent\" apply."
+alternatives = ["Yes, with a cost budget per claim in pdd.toml."]
+
+[[question]]
+id = "Q25"
+section = "humans"
+rows = ["R-0528", "R-0899"]
+question = "Seeded review is impossible while you are owner and auditor. Should v0 build the seeded-review channel?"
+default = "No. Every report says so. pdd.toml keeps the attention budget per gate."
+alternatives = ["Yes, ready for when a second auditor joins."]
+
+[[question]]
+id = "Q26"
+section = "humans"
+rows = ["R-0550"]
+question = "Does a report start with the decision to make, or with the blockers? The method says both."
+default = "A report that asks for one decision starts with it; a status report starts with the blockers."
+alternatives = ["Every report starts with the blockers."]
+
+[[question]]
+id = "Q27"
+section = "humans"
+rows = ["R-0369"]
+question = "Must v0 send each questionnaire before the end of your working day?"
+default = "No, that waits for the scheduler. pdd.toml records the owner's hours."
+alternatives = ["Yes: the orchestrator sends questionnaires before 23:00 Santiago time."]
+
+[[question]]
+id = "Q28"
+section = "humans"
+rows = ["R-0889"]
+question = "Should pdd.toml in v0 record your hours and time zone, with nothing scheduling by them?"
+default = "Yes."
+alternatives = ["No; add them with the scheduler."]
+
+[[question]]
+id = "Q29"
+section = "humans"
+rows = ["R-0907"]
+question = "Which setup steps does v0 do itself?"
+default = "It writes and checks pdd.toml and sets up the driver. Installing the plugin and a Verus skills pack is a documented manual step. No template."
+alternatives = ["Also install the plugin and the Verus skills pack."]
+
+[[question]]
+id = "Q30"
+section = "humans"
+rows = ["R-0875"]
+question = "Which wins: \"CI runs every gate on every change\" or the table \"When each check runs\"?"
+default = "The table."
+alternatives = ["Every gate on every change."]
+
+[[question]]
+id = "Q31"
+section = "humans"
+rows = ["R-0809"]
+question = "Should you write a proof sketch for each statement?"
+default = "Optional."
+alternatives = ["Yes, for each statement."]
+
+[[question]]
+id = "Q32"
+section = "humans"
+rows = ["R-0507"]
+question = "May agents that do not touch the trust root use routing or memory that learns from use?"
+default = "No, in v0 no agent does."
+alternatives = ["Yes, for agents that do not touch the trust root."]
+
+[[question]]
+id = "Q33"
+section = "humans"
+rows = ["R-0749"]
+question = "What evidence lets pdd drop a part of the method after a pilot with a new model?"
+default = "pdd drops nothing on its own. An ablation result goes to the owner as a proposal."
+alternatives = []
+
+[[question]]
+id = "Q34"
+section = "humans"
+rows = ["R-0074"]
+question = "Must each unit name exactly one source, or several sources in a ranked hierarchy?"
+default = "One source, which may be the written source hierarchy of the area."
+alternatives = ["Several sources, each with its rank."]
+
+[[question]]
+id = "Q35"
+section = "open"
+rows = []
+question = "Tiers of the method, or a minimal version?"
+default = "Open. pdd v0 implements one tier: the single-unit loop."
+alternatives = []
+
+[[question]]
+id = "Q36"
+section = "open"
+rows = []
+question = "Criteria to drop a unit?"
+default = "Open. v0 drops a unit only by the owner's decision, recorded as a cancelling repair (Q6)."
+alternatives = []
+
+[[question]]
+id = "Q37"
+section = "open"
+rows = []
+question = "Split the method into three documents?"
+default = "Open. No effect on v0."
+alternatives = []
+
+[[question]]
+id = "Q38"
+section = "open"
+rows = []
+question = "CP-SAT scheduling after v0?"
+default = "Open. v0 has none (decision 0001)."
+alternatives = []
+
+[[question]]
+id = "Q39"
+section = "exclusions"
+rows = ["R-0600", "R-0601", "R-0610", "R-0502"]
+question = "Exclude the 12 verifier-scope rows (Lean, Dafny and Comparator rules) from v0?"
+default = "Yes, except R-0502 (replay each counterexample of a model on the real code), which is not Lean-specific: move it to Formalized, unit levels."
+alternatives = ["Yes, all 12, R-0502 included."]
+
+[[question]]
+id = "Q40"
+section = "exclusions"
+rows = ["R-0776", "R-0060"]
+question = "Exclude the 31 project-guidance rows: advice that pdd cannot check, such as integers in the smallest unit or a pure core?"
+default = "Yes."
+alternatives = []
+
+[[question]]
+id = "Q41"
+section = "exclusions"
+rows = ["R-0870"]
+question = "Exclude the 29 restatement rows, each of which names the row it repeats?"
+default = "Yes."
+alternatives = []

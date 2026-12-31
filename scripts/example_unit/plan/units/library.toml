@@ -1,0 +1,6 @@
+id = "library"
+purpose = "Whether a member of a library may borrow one more book."
+requirements = ["requirements/library.toml"]
+directory = "core/src/library"
+functions = ["ask_for_book"]
+inputs = ["glossary.toml"]
