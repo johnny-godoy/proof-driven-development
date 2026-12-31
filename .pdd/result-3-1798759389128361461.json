@@ -1,0 +1,16 @@
+{
+  "status": "need-info",
+  "outputs": [],
+  "events": [
+    "need-info"
+  ],
+  "notes": [
+    "No repair fits: the block lists choices of the session and no missing work. No text in decisions/ or requirements/ is about them, and no other task of the plan settles them."
+  ],
+  "concerns": [],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [
+    "The module that saves the records of pdd seems to be written, but its session chose a few things that your task does not say. Do you accept these choices? (1) A local branch with the name pdd/records is not saved, because it is only a copy of the saved records. (2) Files whose names end in .part or .json.tmp are not saved, because the driver is still writing them. (3) Saving stops with an error while getting the records back is only half done, because it would save a mix of two versions. (4) Each local branch pdd/... is compared only with the saved branch of the same name. For example, computer B deletes pdd/op1 and makes it again from another commit. Computer A still has the old pdd/op1, so getting the records back gives an error there that names pdd/op1, although the old commit is still in the saved history. (5) Getting the records back is refused when it would move the branch that is checked out in the main checkout. The folders of old sessions in .pdd/work/ are not checked, so a branch can move under them. (6) A slow connection ends by itself only over HTTP. Over SSH, git could wait without end or ask a question, because the task allows no other change of remote_git in driver/src/cloud.rs. (7) Getting the records back does not take plan/lock, so the later task that connects it to `pdd run` must make sure that no run goes on. I recommend: accept 1 to 5 and 7, because each one refuses or leaves something out instead of losing work. For 6, I recommend that this task may also change remote_git so that SSH never asks a question and ends when nothing moves, because the task asks for that for every remote. If you use only HTTPS remotes, you can accept 6 as it is."
+  ]
+}
