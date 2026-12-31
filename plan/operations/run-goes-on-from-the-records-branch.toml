@@ -40,4 +40,4 @@ outputs = [
     "driver/src/cancel_and_reopen.rs", "driver/src/unit_decision.rs", "driver/tests/run_goes_on.rs", "plugin/skills/run/SKILL.md",
     "evidence/run-goes-on-on-another-computer.sh",
 ]
-after = ["save-records-on-a-branch", "skill-text-for-check-of-the-plan"]
+after = ["save-records-on-a-branch"]
