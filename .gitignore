@@ -5,7 +5,7 @@ questionnaires/*.html
 mutants/*/generated/
 # scripts/mutate_code.py
 mutants/*/code/
-# evidence/render_unit_loop.py
+# evidence/statement-cards.sh and others
 evidence/*.html
 # cargo build output
 target/

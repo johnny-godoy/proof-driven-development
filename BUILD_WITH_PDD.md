@@ -43,7 +43,7 @@ they win.
 | --- | --- | --- |
 | The records survive, also when your computer goes away | `records-on-a-branch` | First. Proposal 0024 has the design |
 | Checks of several tasks at once | `checks-at-once` | Second. The same proposal. It changes the CI, and that change is approved there |
-| `pdd check` reads the plan; receipts name the versions of the tools | `check-reads-the-plan`, `receipt-tool-versions` | Done and merged. See the warning below |
+| `pdd check` reads the plan; receipts name the versions of the tools | `check-reads-the-plan`, `receipt-tool-versions` | Done and merged |
 | The texts about `pdd check`, and small points of its review | `skill-text-for-check-of-the-plan` | Ready: a good first run, because it is small |
 | Who holds which files, as a proved function | `file-holders` | Ready: a unit file and its confirmed requirements are there |
 | The driver uses that function | `parallel-units` | Task, after `file-holders` |
@@ -59,10 +59,9 @@ they win.
 | Every rule of the method has its check | `check-for-each-rule` | See below |
 | README, changelog, marketplace file, tag `v0.1.0` | `release` | Last, with the owner's approval |
 
-**pdd does not know which tasks are finished, and `pdd run` with no name would do them again.** It knows this only from its records, and
-those were on another computer. So while the files of these four tasks are in `plan/operations/`, start each task by its name:
-`check-reads-the-plan`, `script-for-check-of-the-plan`, `receipt-tool-versions`, `plugin-line-in-receipt-tests`. The step
-`records-on-a-branch` ends this problem.
+**When a task is merged, remove its file from `plan/operations/`.** pdd knows only from its records that a task is finished, and those stay
+on the computer of the run. A later session on another computer would do the task again. When the task is in the list of the release in
+`plan/steps.toml`, write a step with `state = "done"` there. The step `records-on-a-branch` ends this problem.
 
 **The biggest part is the rules.** On 29 December 2026, 109 of the 686 rules that need a check by a program had one. 107 more
 had a check for a part, and 470 had none. The owner decided that the release waits for the whole method. The parts above give
@@ -112,8 +111,7 @@ In your checkout, work on branches from `main`. Do these in this order, because 
 ### 3. Repeat until the plan is empty
 
 1. Pull in `build`: `git pull --ff-only`. When `driver/` or `core/` changed, build the program again.
-2. Start `pdd run` in the background, with no name when no finished task is left in the plan (see the warning above). It hands out
-   everything that can start. Then start and stop the cloud sessions that
+2. Start `pdd run` in the background, with no name. It hands out everything that can start. Then start and stop the cloud sessions that
    `pdd handouts` names, until the run ends.
 3. During the run, prepare: between two looks at `pdd handouts`, write the next tasks and proposals in your checkout, and bring the open questions (`/pdd:answer`).
 4. When the run ends, open the pull requests of the finished work as `build/plugin/skills/run/SKILL.md` says. Not earlier: `git
