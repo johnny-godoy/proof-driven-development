@@ -33,7 +33,7 @@ with the reason. "Here today" is the state of this repository before the proposa
 
 | Aim | EBaMl for Python | EBaMl for Rust | Here today | pdd |
 | --- | --- | --- | --- | --- |
-| One format | `ruff format`, 120 columns | `rustfmt`, 120 columns | Nothing | Takes. JavaScript: `biome` |
+| One format | `ruff format`, 120 columns | `rustfmt`, 120 columns | Nothing | Takes. TypeScript: `oxfmt` |
 | All lint rules | `ruff` with `ALL`. Five rules are off, with reasons | clippy `all`, `pedantic`, `nursery`, `cargo`, and 15 lints against crashes, lossy numbers, prints and missing docs | Nothing | Takes |
 | Types | `pyrefly`, preset `strict`, and 19 more checks as errors | The compiler | Nothing | Takes: 764 findings today |
 | Every value has a type | `pyrefly coverage` at 100% | The compiler | Nothing | Takes |
