@@ -1,0 +1,31 @@
+{
+  "status": "done",
+  "outputs": [
+    "plugin/skills/task/SKILL.md",
+    "driver/src/init.rs",
+    "driver/src/update.rs",
+    "driver/src/main.rs",
+    "driver/src/run.rs",
+    "driver/tests/check_command.rs"
+  ],
+  "events": [],
+  "notes": [
+    "The task skill sends you to `/pdd:setup` only for a problem of the configuration. For a mistake in `plan/operations`, Claude corrects that file, lets you commit it, and runs `pdd check` again. For any other problem it shows you the reason and stops.",
+    "The task skill says that `pdd check` reads the operation files from the last commit, so it runs the check again after you commit new task files.",
+    "A damaged log is now a problem of `plan/events.jsonl`, not of `plan/ops`.",
+    "When git cannot read a commit that pdd needs, `pdd check` names the repository (`.`) and says so in plain words. Before, it named `plan/operations`, which had no fault.",
+    "Without the program git, `pdd check` says that git did not start. Before, it said that there is no repository.",
+    "No message of git itself reaches the terminal when the last commit is damaged.",
+    "A path with a NUL byte in `inputs` or `outputs` is a mistake in the operation file, for example: the entry \"a\\0.txt\" has a NUL byte, and no path can have one. `pdd run` stops for the same reason.",
+    "Comments in the driver now say exactly which problems `pdd check` shows, and which stay hidden until another problem is solved."
+  ],
+  "concerns": [
+    "`pdd run` and `pdd check` now also refuse a NUL byte in `inputs`. Before, only `outputs` failed. No file name can have this byte, so no plan that works is affected.",
+    "`pdd check` still knows an error of git by how its text starts (`git [`). Any other reason why git cannot start with a path, such as a path longer than the system allows for one argument, would still look like a damaged commit.",
+    "cargo fmt and cargo clippy are not installed in this session, so neither ran. All tests of pdd-driver passed, except one that is always ignored by default. `cargo verus` did not run."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [],
+  "shown_by": "nothing to see, only the words of rare error messages of pdd check, a skill text and comments change, and tests compare the messages"
+}

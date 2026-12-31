@@ -892,6 +892,10 @@ pub(crate) fn load_records(repo: &Path) -> Result<Records, String> {
 
 /// What is wrong with the paths of an operation, or with its kind when it ran before under another one.
 fn check_files(repo: &Path, plan: &Plan, stored: Option<&OpRecord>, op: &Operation) -> Result<(), String> {
+    // Git does not start with such a path, and that would look like an error of git.
+    if let Some(entry) = op.outputs.iter().chain(&op.inputs).find(|p| p.contains('\0')) {
+        return Err(format!("the operation '{}': the entry {entry:?} has a NUL byte, and no path can have one", op.id));
+    }
     let base = stored.and_then(|r| r.base.as_ref()).unwrap_or(&plan.commit);
     let paths = allowed_outputs(repo, base, &op.outputs).and_then(|_| Files::of(op).exec(&op.id));
     paths.map_err(|e| format!("the operation '{}': {e}", op.id))?;
