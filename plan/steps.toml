@@ -135,6 +135,22 @@ title = "Postponed problems of units"
 about = "A problem that you postpone in a unit becomes a task too."
 after = ["postponed-problems", "full-loop"]
 
+# The first tasks that real sessions did
+
+[[step]]
+id = "check-reads-the-plan"
+title = "`pdd check` reads the plan"
+about = "It finds a mistake in a task file before a run starts."
+after = ["tasks-at-once"]
+state = "done"
+
+[[step]]
+id = "receipt-tool-versions"
+title = "Receipts name the versions of the tools"
+about = "Each record of a check says which program ran it, with its version."
+after = ["tasks-at-once"]
+state = "done"
+
 # Sessions in the cloud (proposal 0024)
 
 [[step]]
