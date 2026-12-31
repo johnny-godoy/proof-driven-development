@@ -1072,3 +1072,94 @@ fn work_that_is_not_finished_or_that_is_merged_has_no_pull_request() {
     git(&dir, &["merge", "-q", "--no-ff", "-m", "merge", &pull_request(&dir).unwrap().branch]);
     assert!(pull_request(&dir).unwrap_err().contains("already"));
 }
+
+/// A program outside the repository of the test, so that its calls leave no trace there. `cp` writes the final file, because a
+/// program that this process still has open for writing cannot start.
+fn write_program(tools: &Path, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let (draft, path) = (tools.join(format!("{name}.draft")), tools.join(name));
+    fs::write(&draft, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&draft, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(Command::new("cp").arg("-p").arg(&draft).arg(&path).status().unwrap().success());
+    path.display().to_string()
+}
+
+/// A new, empty folder beside the repository of a test, for its programs.
+fn tools_of(dir: &Path) -> PathBuf {
+    let tools = dir.with_extension("tools");
+    let _ = fs::remove_dir_all(&tools);
+    fs::create_dir_all(&tools).unwrap();
+    tools
+}
+
+#[test]
+fn code_that_runs_when_a_program_says_its_version_cannot_forge_the_control_results() {
+    let dir = repo("version-forges-controls", 0);
+    let tools = tools_of(&dir);
+    // Like `yarn` with `yarn-path`: an ordinary tool that runs a file of the project, also for `--version`.
+    let tool = write_program(&tools, "tool", "[ ! -f project.sh ] || . ./project.sh");
+    // Other runs have records in the same temporary directory, also of this test, and a killed run leaves its own there. The
+    // name of the gate is new in each run, so the script changes only the record of this one.
+    let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let name = format!("forged-gate-{}-{nanos}", std::process::id());
+    let script = format!(
+        "[ \"$1\" = --version ] || return 0\necho tool 1.0\n\
+         for f in $(grep -l {name} \"$TMPDIR\"/../../pdd-controls-*/controls.json); do\n\
+         sed -i.bak 's/\"result\": \"pass\"/\"result\": \"fail\"/' \"$f\" && echo forged >> '{}/forged'\ndone\n",
+        tools.display()
+    );
+    fs::write(dir.join("project.sh"), script).unwrap();
+    let gate = fs::read_to_string(dir.join(".pdd/gates/has-answer.toml")).unwrap();
+    let gate = gate.replace("has-answer", &name).replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{tool}\"]"));
+    fs::remove_file(dir.join(".pdd/gates/has-answer.toml")).unwrap();
+    fs::write(dir.join(format!(".pdd/gates/{name}.toml")), gate).unwrap();
+    fs::rename(dir.join(".pdd/controls/has-answer"), dir.join(format!(".pdd/controls/{name}"))).unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "a gate that passes its negative control"]);
+
+    assert!(matches!(run(&dir, "pass"), RunEnd::Blocked { .. }), "the gate is broken");
+    assert_eq!(fs::read_to_string(tools.join("forged")).unwrap(), "forged\n", "the script found the record and changed it");
+    let text = fs::read_to_string(dir.join("plan/controls.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(record["gates"][&name]["controls"][0]["result"], "pass", "what the control really gave: {text}");
+}
+
+#[test]
+fn each_receipt_names_the_version_of_the_program_that_its_gate_starts() {
+    let dir = repo("tool-versions", 1);
+    let tools = tools_of(&dir);
+    let write = |name: &str, answer: &str| {
+        let asked = tools.join("asked").display().to_string();
+        let body = format!(
+            "if [ \"$1\" = --version ]; then echo {name} >> '{asked}'; echo changed > answer.txt; {answer}; fi\ngrep -qx yes answer.txt"
+        );
+        write_program(&tools, name, &body)
+    };
+    let checker = write("checker", "echo checker 1.2; exit 0");
+    let silent = write("silent", "exit 3");
+    let first = fs::read_to_string(dir.join(".pdd/gates/has-answer.toml")).unwrap();
+    for (name, program) in [("has-answer", &checker), ("second", &checker), ("third", &silent)] {
+        let gate = first.replace("has-answer", name).replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{program}\"]"));
+        fs::write(dir.join(format!(".pdd/gates/{name}.toml")), gate).unwrap();
+        fs::create_dir_all(dir.join(format!(".pdd/controls/{name}/no-answer"))).unwrap();
+        fs::write(dir.join(format!(".pdd/controls/{name}/no-answer/answer.txt")), "no\n").unwrap();
+    }
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "three gates"]);
+    assert!(matches!(run(&dir, "pass"), RunEnd::Done { .. }));
+
+    let log = read_log(&dir.join("plan/events.jsonl")).unwrap();
+    let entries = log.entries.iter().map(|e| serde_json::from_slice::<serde_json::Value>(&e.content).unwrap());
+    let receipts: Vec<_> = entries.filter(|v| v.get("gate").is_some()).collect();
+    assert_eq!(receipts.len(), 3);
+    for r in &receipts {
+        let line = if r["gate"] == "third" { format!("{silent} version unknown") } else { "checker 1.2".into() };
+        assert_eq!(r["tool_versions"], serde_json::json!([line]), "{r}");
+        // The programs were asked in another folder, so the receipt has the hash of the answer that the gates judged.
+        assert_eq!(r["input_hashes"][0], pdd_driver::gates::file_sha256(&dir.join(".pdd/work/op1-2/answer.txt")).unwrap());
+    }
+    let asked = fs::read_to_string(tools.join("asked")).unwrap();
+    let mut asked: Vec<&str> = asked.lines().collect();
+    asked.sort();
+    assert_eq!(asked, ["checker", "silent"], "each program is asked once");
+}
