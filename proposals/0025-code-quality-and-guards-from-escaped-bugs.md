@@ -12,7 +12,8 @@
 ## Abstract
 
 The method asks for a strict engineering standard, and names EBaMl as its model. Nothing here enforces it, and a user of pdd does not get
-it. This proposal brings all of it that fits, for this repository and for every project of pdd.
+it. This proposal brings all of it that fits, for this repository and for every project of pdd. The [complete
+list](../reports/quality-setup-of-ebaml.md) goes through every hook, workflow and rule of EBaMl, and says what pdd takes, adapts or leaves.
 
 One part is adapted. In EBaMl a bug fix ships with a test that fails on the old code. In pdd a bug that got through is more than a missing
 test: it is **a wrong version that every check accepted**, so a mutant that survived. pdd keeps that version, and the work is done only when
@@ -24,6 +25,7 @@ the strongest possible check rejects it.
 | --- | --- | --- |
 | The reviewer finds a bug | A session fixes it, and the same mistake can come back elsewhere | A check rejects this mistake from now on, and pdd has looked for it in the rest of the code |
 | pdd meets an input that nobody thought of | It can stop with a line for programmers | It cannot: code that could do this is refused, or says why it is safe |
+| A session writes something wrong | It learns that at the end, from a gate or a reviewer | It learns that seconds after the edit |
 | You read the code | Each session writes in its own style | One format, small files, and a reason beside each exception |
 | You start a project with pdd | It gets the gates, and no linter | It gets the strict tools of its languages. An old project starts from what it has, and can only get better |
 
@@ -35,9 +37,15 @@ On the driver and the scripts, on 31 December 2026:
 | --- | --- |
 | clippy with the groups `pedantic` and `nursery`, and the lints against crashes | 609 findings. 138 are list accesses that can crash, 24 are `unwrap` or `expect` |
 | rustfmt at 120 columns | Changes 49 files of the driver and none of the core |
-| ruff with its default rules | 254 findings |
+| ruff with its default rules, on the Python code | 254 findings |
+| Types of the Python code, with `pyrefly` in its strict form | 764 findings |
+| Copied code (`jscpd`) | 7 places in Rust, 8 in Python, 18 in the scripts for videos |
+| Unused code in Python (`vulture`) | 1 real case |
+| `shellcheck` | 71 findings, 34 of them only a missing first line |
+| `actionlint` and `zizmor` on the workflows | Nothing |
 | Files of more than 800 lines | 2: `operation.rs` (1306) and `run.rs` (1109) |
 | semgrep on the Rust code | 11 seconds for three trial rules. It cannot read some lines of the proofs |
+| clippy again after one change | 4 seconds, so it can run while a session works |
 
 ## Part 1: Guards from escaped bugs
 
@@ -89,49 +97,89 @@ pull request shows it to you.
 `pdd guards` lists each guard with the bug that made it, how often it found something, how often that was a false alarm, and its time. A
 guard with more false alarms than finds becomes a question to you. An agent never removes or weakens one.
 
-## Part 2: Linters at their strictest
+## Part 2: One list of checks, in five places
 
-- **Rust:** `rustfmt`, clippy with `all`, `pedantic`, `nursery` and `cargo`, and the lints against crashes: no `unwrap`, `expect`, `panic`,
-  unchecked list access or lossy conversion. `rustdoc` without warnings. `unsafe` stays forbidden.
-- **Python:** `ruff` with all rules and its format, complete types with a type checker, and a search for unused code.
-- **JavaScript, shell and workflows:** `biome`, `shellcheck`, `actionlint` and `zizmor`.
-- **The proved core** gets the same, except where a proof already answers the lint. That exception stands once, with its reason.
+All checks stand in one file, `prek.toml`, with pinned versions. `prek` runs them, as in EBaMl. The same list runs in each place, so no
+place says something else:
 
-**From many findings to none.** A file holds the number of findings for each rule and file. A change may lower a number and never
-raise one. A rule with no finding left becomes an error for good. So the tools count from the first day, and the cleaning is many small
-tasks that run at the same time.
+| Where | What runs | When it fails |
+| --- | --- | --- |
+| After each edit of a Claude session | The quick checks, on that file | The session gets the errors with the fix, and corrects them at once |
+| Before a Claude session ends | All quick checks, on everything it changed. This also catches a file that it changed through the shell | It cannot end yet. After three tries it may, and the gate decides |
+| Before a commit of a person or a lead session | All quick checks, and the form of the message | No commit |
+| The gate `quality` of pdd | The whole list, from the base branch | The task does not go on |
+| CI | The whole list, from the base branch | No merge |
 
-## Part 3: Design rules
+One more hook of Claude Code refuses `--no-verify`, a skipped hook, and a write to a protected file. It says why.
 
-- **Pattern rules** in `rules/`, run by semgrep, each with a good and a bad example. The first ones come from bugs that this
-  repository had. Part 1 adds the others. Semgrep cannot read all proof code, so the core keeps the axiom gate for that.
-- **Size:** a file has at most 800 lines before its tests, and a function 100.
-- **Layers:** which part of the driver may use which, checked by a program. Only named files may start other programs or write files.
-- **Copies:** a search for copied code, and one place for each shared function.
-- **Names:** no single letters and no empty names such as `tmp` or `val`, outside of short closures and proofs.
+**The hooks help, and the gate decides.** An agent can get around a hook on its own computer, so only the last two places count as evidence.
+
+**What must differ from EBaMl.** pdd makes the commits of its sessions itself, with git hooks switched off. It also throws away the result
+of a session when somebody changes the git hooks during a run. So the start hook installs git hooks only in a session that a person started.
+Sessions of pdd get the hooks of Claude Code, and the gate.
+
+**First a trial.** Nobody has checked here yet that these hooks run in a session started with `claude -p` and in a cloud session. That is
+the first task. Where they do not run, the brief tells the session to run the same command, and the gate stays.
+
+## Part 3: The checks
+
+| Aim | Rust | Python | JavaScript, shell, workflows |
+| --- | --- | --- | --- |
+| One format | `rustfmt` | `ruff format` | `biome` |
+| All lint rules | clippy with every group, and the lints against crashes | `ruff` with `ALL` | `biome`, `shellcheck`, `actionlint`, `zizmor` |
+| Types | The compiler | `pyrefly` strict, with a type for every value | Types in comments, checked by `tsc` |
+| Unused code and dependencies | The compiler, `cargo machete` | `vulture` | `biome` |
+| Copied code | `jscpd` | `jscpd` | `jscpd` |
+| Who may use whom | A program that reads the `use` lines | `import-linter` | |
+| Design rules | `semgrep` and `disallowed-methods` | `semgrep` and banned libraries | `semgrep` |
+| Size of files and functions | clippy and a small program | `ruff` and the same program | The same program |
+| Docs of the code | `cargo doc` with warnings as errors | `ruff` | |
+
+- **Files and secrets:** broken links, merge marks, line ends, large files, private keys and secrets in the history.
+- **Shared parts:** a list of the shared functions with one owner each. The brief of a session shows it, and a check finds a second one for the same job.
+- **Names:** no single letters and no empty names such as `tmp` or `val`, outside of short closures and proofs. A rename reaches every use.
+- **The proved core** gets the same, except where a proof already answers the lint. Semgrep cannot read all proof code, so the axiom gate stays.
+
+**From many findings to none.** A file holds the number of findings for each rule and file. A change may lower a number and never raise one.
+A rule with no finding left becomes an error for good. So the tools count from the first day, and the cleaning is many small tasks that run
+at the same time.
+
+**The first design rules** come from this repository: a `match` on our own types names every case, only named files start programs or write
+files, no bare message of git or Rust reaches a person, and each wait has a limit. Part 1 adds more. Each has a good and a bad example, and
+a check runs them.
 
 ## Part 4: Honest exceptions
 
-An exception to any tool stands beside its line and says why the code cannot change. In Rust it is `#[expect(…, reason = "…")]`, which
-fails when the cause is gone. A program checks each tool's form, refuses an empty reason, and fails when one cause has more than three exceptions,
-because then the cause needs one fix.
+An exception to any tool stands beside its line and says why the code cannot change. In Rust it is `#[expect(…, reason = "…")]`, which fails
+when the cause is gone. A program knows the form of each tool, refuses an empty reason, and fails when one cause has more than three
+exceptions, because then the cause needs one fix. `pdd ci` lists all exceptions.
 
-## Part 5: Dependencies, secrets and releases
+## Part 5: Commits, dependencies and releases
 
-- A check for known security holes and licenses, `cargo deny` for Rust. It runs each week too, because a new hole needs no change of ours.
-- New versions of dependencies wait seven days, except for a security fix.
-- A search for secrets in each change.
-- A line for the changelog with each change that a user sees, and a check that finds a broken promise of the commands and files of pdd.
+- The form of each commit message and of the title of a pull request, checked by a program.
+- Known security holes and licenses: `cargo deny` and `trivy`, at each change of a dependency and once a week, because a new hole needs no change of ours.
+- New versions come once a week, in one pull request, and wait seven days. A security fix may come at once, and that exception ends by itself.
+- A changelog line with each change that a user sees. The commands, the JSON and the settings of pdd are its promise, and a change that breaks one needs
+  such a line.
 
 ## Part 6: Tests that would notice
 
-- The lines that a change adds to the driver have tests, measured in CI. The number for old code only rises, as in part 2.
-- Code mutants for the driver, on the changed lines only. Today only the proved core has them. A survivor is an escape, so part 1 takes it.
+- **Coverage** of lines and branches, for the driver and the scripts. Changed lines have tests, and the number for old code only rises.
+- **Mutants outside the core**, on the changed lines at each pull request and on all once a week: `cargo-mutants` and `cosmic-ray`. A
+  survivor is an escape, so part 1 takes it.
+- **Tests with made-up inputs** for each part that reads a text or a file.
+- **Every command in the README and in the skills runs** in a test, and every link leads somewhere.
+
+## Part 7: Rules for agents
+
+One short file for each kind of rule in `.claude/rules/`, loaded only for the files that it is about. Each names the check that enforces it,
+or says that no program can check it. A check finds a rule with neither.
 
 ## For every project of pdd
 
-`pdd init` looks at the languages of the project, says which tools it found, and writes one gate `quality` with the strict settings. A project
-with old code starts from its present numbers. Part 1 works in every language, because it needs only the tests and the
+`pdd init` looks at the languages of the project and writes the list, the settings, the rules and the gate `quality`, in their strict form. A project
+that has linters keeps its own settings, and pdd adds what is missing. The hooks of Claude Code come with the plugin, so they work in every project
+of pdd. On GitLab the same list runs. A project with old code starts from its present numbers. Part 1 works in every language, because it needs only the tests and the
 rules of the project. `pdd update` brings new settings and keeps the changes of the user. Each tool has a pinned version. Sessions get
 the findings with the fix in the message, so they correct themselves before the review.
 
@@ -147,30 +195,33 @@ the findings with the fix in the message, so they correct themselves before the 
 
 ## What this costs
 
-- **Time in CI.** The linters are one more job, at the same time as the others. For each stored wrong version the guard runs once, so this
+- **Time while a session works:** some seconds for each edit. A check that takes longer runs only at the end.
+- **Time in CI.** The list is one more job, at the same time as the others. Coverage and mutants of the driver are more. For each stored wrong version the guard runs once, so this
   grows. It gets shared among jobs, as the mutants are.
 - **Sessions.** An escape needs one more session than a plain fix.
-- **Cleaning.** About 900 findings, most of them small.
+- **Cleaning.** About 1,700 findings, most of them small. The three largest groups are types in Python (764), clippy (609) and ruff (254).
 
 ## Changes to the trusted base
 
 Accepting this proposal approves these. Each one lands in the pull request that needs it:
 
-1. New gates in `.pdd/gates/` with their controls: `format`, `quality`, `rules`, `exceptions` and `escapes`.
+1. New gates in `.pdd/gates/` with their controls: `quality` and `escapes`.
 2. In `pdd.toml` and its schema: the settings of these gates.
-3. In `stage0/` and `.github/workflows/`: one job that runs them here, a weekly workflow for part 5, and the coverage and mutants of part 6.
-4. `rules/`, the files with the numbers and `mutants/escaped/` join the protected files: an agent may add a rule or lower a number, and anything
-   else needs you.
+3. In `stage0/` and `.github/workflows/`: one job that runs the list here, weekly workflows for parts 5 and 6, a check of titles and
+   messages, the coverage and the mutants, and the settings of Dependabot.
+4. `prek.toml`, the settings of each tool, `.claude/settings.json`, `.claude/rules/`, the hooks in `plugin/`, `rules/`, the files with the
+   numbers and `mutants/escaped/` join the protected files: an agent may add a rule or lower a number, and anything else needs you.
 5. The entry of the new unit in `trusted.toml`.
 
 ## Order of the work
 
 1. The format of the driver, before other work starts, because it touches almost every file. It needs nothing from this proposal.
-2. The gates `format` and `quality` for Rust, with the numbers of today. From here on nothing gets worse.
+2. The trial of the hooks. Then the list with its five places, for the files, secrets, workflows and Rust, with the numbers of today. From here on nothing
+   gets worse, also while the build with many sessions goes on.
 3. The interview and the unit for escapes, then the driver part. At the same time, the cleaning by small tasks. The lints against crashes come first.
-4. Pattern rules, sizes, layers and exceptions. Then `run.rs` and `operation.rs` get smaller, which also lets more tasks run at once.
-5. Python and the other languages.
-6. Dependencies, secrets, coverage and the mutants of the driver.
+4. Types and the other checks for Python, then JavaScript and shell.
+5. Design rules, layers, sizes, copies, shared parts and exceptions. Then `run.rs` and `operation.rs` get smaller, which also lets more tasks run at once.
+6. Commits, dependencies and changelog. Then coverage and mutants outside the core.
 
 Each step brings its part for the users of pdd in the same or the next pull request.
 
@@ -182,10 +233,16 @@ Each step brings its part for the users of pdd in the same or the next pull requ
 | All findings fixed before the tools count | New findings would come in during the weeks of cleaning |
 | A sentence for each bug in the instructions of the agents | The list grows, and nothing fails when an agent forgets it |
 | Rules that an agent writes and turns on alone, in every project | A wrong rule stops good work. Each rule reaches you in the pull request |
+| Only hooks, without a gate | An agent can get around a hook. The method says that hooks guide and CI decides |
+| Only a gate, without hooks | The session learns of a mistake minutes later, and each round costs a session |
+| Another list for each place | The lists drift apart, and a session passes in one place and fails in the next |
 | Tools of EBaMl for BAML, notebooks, Nagini and Lean | This repository has none of these |
-| The Python libraries of EBaMl (`attrs`, `structlog`, `msgspec`) | Our scripts use only the standard library, so CI has nothing to install that could change its results |
+| The Python libraries of EBaMl (`attrs`, `structlog`, `msgspec`) | Our scripts use only the standard library, so a project can run them with nothing to install |
 
 ## Change History
 
 - 2026-12-31: Draft. The owner asked in chat for the code quality setup of EBaMl, and said about the plan: "we need all of that proposal. ine
   thing to consider, their bug guarding is closer to tdd and should be adapted. the rest we need."
+- 2026-12-31: The owner found the first text too thin: "type checking, dead code analysis, import linter, code duplication analysis, semgrep, etc etc...be
+  more thorough stufying ebaml precommits and ci, it also seems like we're missing precommit and claude hooks that enfore running them". Parts 2 to
+  7 are new or wider, and the complete list is a report of its own.
