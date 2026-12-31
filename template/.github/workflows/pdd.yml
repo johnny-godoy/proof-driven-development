@@ -1,0 +1,39 @@
+# The gates of pdd on each pull request. The gates and their lists of harmless paths come from the base branch, so a pull request
+# cannot loosen its own checks. The table of what ran, and why, is in the summary of the job.
+name: pdd
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # What your own tests need goes into .pdd/ci_setup.sh. A step that only GitHub has, such as a cache, goes here.
+
+      - name: Install pdd
+        run: |
+          # The ready program, when .pdd/programs.sha256 has its hash. Exit code 3 says that there is none for this version.
+          sh .pdd/tools/install_pdd.sh 0.1.0 .pdd/programs.sha256 "$HOME/.local/bin" || { [ $? = 3 ] && \
+            cargo install --locked --git https://github.com/johnny-godoy/proof-driven-development --tag v0.1.0 pdd-driver; }
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install the pinned Verus
+        if: hashFiles('.pdd/tools/install_verus.sh') != ''
+        run: echo "VERUS=$(bash .pdd/tools/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
+
+      - name: Run the gates that this change can affect
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -o pipefail
+          . .pdd/ci_setup.sh
+          pdd ci --base "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"

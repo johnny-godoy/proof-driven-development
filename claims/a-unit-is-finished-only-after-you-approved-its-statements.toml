@@ -1,0 +1,60 @@
+# A claim about the whole program (proposal 0020). `python3 scripts/claims.py` works out how strong each part is.
+claim = "A unit is finished only after you approved its statements, and the approved text is the text that the code was proved against."
+source = 'proposals/0014-full-loop-in-the-driver.md: "A unit is finished only when you approved every statement, and the approved text is the text that the code was proved against."'
+
+[[part]]
+name = "order"
+says = "In the rules of the loop, no order of events finishes a unit without your approval of the text that was proved."
+lemma = "core/src/unit_loop/complete.rs::finished_unit_has_one_text_attacked_approved_proved_and_checked"
+
+[[part]]
+name = "code"
+says = "The code of the loop waits for the approval before the last check."
+proof = "statements/unit_loop/code_goes_on_without_the_approval_and_the_last_check_waits_for_it.rs"
+
+[[part]]
+name = "yes"
+says = "A merge of the statements without your yes is no approval."
+test = "driver/tests/units.rs::a_merge_without_a_yes_is_no_approval"
+[[part.fault]]
+says = "The merge alone counts as the approval."
+file = "driver/src/run/units.rs"
+old = "filter(|s| s.said_yes && !s.at.approved)"
+new = "filter(|s| !s.at.approved)"
+
+[[part]]
+name = "merge"
+says = "Your yes without the merge of the statements is no approval."
+test = "driver/tests/units.rs::a_unit_is_finished_after_the_approval_and_the_merge_of_its_statements"
+[[part.fault]]
+says = "The yes alone counts as the approval."
+file = "driver/src/run/units.rs"
+old = "if !state.statements.as_ref().is_some_and(is_merged) {"
+new = "if !state.statements.as_ref().is_some_and(is_merged) && false {"
+
+[[link]]
+from = "order"
+to = "code"
+says = "The code of the loop moves a unit on exactly as the rules say, also at the last check."
+proof = "statements/unit_loop/passed_step_leads_only_to_the_step_after_it.rs"
+
+[[link]]
+from = "yes"
+to = "order"
+says = "The approval counts only for the text that the unit works on."
+proof = "statements/unit_loop/approval_counts_only_after_the_statement_review_and_for_the_same_text.rs"
+
+[[link]]
+from = "merge"
+to = "order"
+says = "The driver stops when a statement or the spec in your branch is no longer the text that you approved."
+test = "driver/tests/units.rs::a_text_that_changed_after_the_approval_stops_the_unit"
+[[link.fault]]
+says = "The driver does not compare the two texts."
+file = "driver/src/run/units.rs"
+old = "if !same_text(&repo, &unit, &read, &joined)? {"
+new = "if !same_text(&repo, &unit, &read, &joined)? && false {"
+
+[[condition]]
+says = "The yes comes from you. pdd cannot tell who hands in the answers."
+home = "assumed"

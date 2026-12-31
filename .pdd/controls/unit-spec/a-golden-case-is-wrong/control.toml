@@ -1,0 +1,7 @@
+unit = "library"
+expect = "it does not verify (verify-fail)"
+
+[[edit]]
+file = "core/src/library/spec.rs"
+old = "{ books: 2, owes_money: false }, 3) == Answer::Lend"
+new = "{ books: 2, owes_money: false }, 3) == Answer::RefuseLimit"

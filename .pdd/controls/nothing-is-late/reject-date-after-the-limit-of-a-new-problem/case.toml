@@ -1,0 +1,5 @@
+# A new problem follows the same limit.
+today = "2027-01-15"
+changed = ["docs/a.md"]
+expect = "fail"
+says = "more than 30 days"

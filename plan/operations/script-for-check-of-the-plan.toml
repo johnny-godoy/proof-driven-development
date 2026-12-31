@@ -1,0 +1,42 @@
+# pdd added this task, because the task check-reads-the-plan was stuck. It is done when this file is on your main branch.
+id = "script-for-check-of-the-plan"
+kind = "driver-code"
+position = "implementer"
+repairs = "check-reads-the-plan"
+task = """
+A new script, evidence/check-of-the-plan.sh, shows what `pdd check` prints for a good plan and for a plan with a circle.
+
+Why: the task check-reads-the-plan runs after this one. It makes `pdd check` read the files in plan/operations/ too. A
+change in driver/src/ that a person can see must name a script in evidence/ that shows it, and that task may not write
+one. It will name this script, so the path must be exactly evidence/check-of-the-plan.sh. Do not change `pdd check`
+yourself.
+
+The script builds pdd from this repository, or finds it, in the way that the other scripts in evidence/ do. In a
+temporary folder, which it removes at the end, it makes two small git repositories. Each has a configuration that
+`pdd check` accepts and complete operation files, and everything is committed, because pdd reads the plan from the last
+commit. driver/tests/plan.rs shows the form of an operation file.
+1. A good plan: the operations "a", "b" and "c", where "a" has after = ["b", "c"].
+2. A circle: "a" has after = ["b"], and "b" has after = ["a"].
+For each repository the script prints a heading that says which plan it is, then the output of `pdd check`, and then
+its exit code.
+
+The script must work before and after the change to `pdd check`. Today the command does not read the plan, so both
+repositories give exit code 0 and no field "plan". After the change, the good plan gives "plan": ["b", "c", "a"] and exit
+code 0, and the circle gives a reason in "problems" and exit code 1. So the script prints what it gets and does not
+require one of the two results: it ends with exit code 0 in both cases. It ends with another code when it cannot build
+pdd or cannot make a repository. A comment at the top says what it shows and how to run it.
+
+The test is to run the script twice from the root of this repository. Each time it must end with exit code 0, print
+both headings, both outputs and both exit codes, and leave `git status` without a new file. Check that neither output
+has a problem of the configuration, because that would hide what the script is for. Add no Rust test: the task
+check-reads-the-plan tests the command.
+"""
+inputs = [
+    "evidence/setup-of-a-project.sh",
+    "evidence/repair-of-a-plan.sh",
+    "evidence/picture-of-the-plan.sh",
+    "driver/src/waits.rs",
+    "driver/tests/plan.rs",
+]
+outputs = ["evidence/check-of-the-plan.sh"]
+after = []

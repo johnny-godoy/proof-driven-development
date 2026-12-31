@@ -1,0 +1,1 @@
+../../../scripts/rust_shapes.py

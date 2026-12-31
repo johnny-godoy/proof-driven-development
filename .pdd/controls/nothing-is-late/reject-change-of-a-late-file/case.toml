@@ -1,0 +1,5 @@
+# The date was yesterday, and the change touches the file of the problem.
+today = "2027-01-15"
+changed = ["src/names.py"]
+expect = "fail"
+says = "add-names-later-1 is late since 2027-01-14"
