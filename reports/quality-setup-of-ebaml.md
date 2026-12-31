@@ -10,9 +10,9 @@ with the reason. "Here today" is the state of this repository before the proposa
 
 | EBaMl | Here today | pdd |
 | --- | --- | --- |
-| Hook of Claude Code after each edit: all checks for that file, and the session gets the errors | Nothing | Takes |
+| Hook of Claude Code after each edit: all checks for that file, up to five minutes, and the session gets the errors | Nothing | Adapts: only quick guards, with a limit of 5 seconds. A session runs slower ones for the part that it changed |
 | Hook of Claude Code at the start: installs the git hooks | Nothing | Adapts: never in a session that pdd started, because pdd throws away a result when the git hooks change during a run |
-| Git hook before a commit: 54 hooks from one list, with pinned versions, run at the same time | Nothing | Takes, with the same runner `prek` |
+| Git hook before a commit: the 54 hooks of one list, with pinned versions, run at the same time | Nothing | Adapts: the same runner `prek`, with a limit of 15 seconds |
 | Git hook for the message: form, style and size of the commit | Only the size, in CI | Takes |
 | A job in CI runs the same list on all files | Nothing | Takes, and pdd also runs it as a gate |
 | Rule: never go around a hook | A sentence in `CLAUDE.md` | Adapts: a hook refuses it, and the gate runs the list anyway |

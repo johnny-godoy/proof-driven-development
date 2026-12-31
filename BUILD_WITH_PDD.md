@@ -45,7 +45,7 @@ they win.
 | Checks of several tasks at once | `checks-at-once` | Second. The same proposal. It changes the CI, and that change is approved there |
 | `pdd check` reads the plan; receipts name the versions of the tools | `check-reads-the-plan`, `receipt-tool-versions` | Done and merged |
 | The texts about `pdd check`, and small points of its review | `skill-text-for-check-of-the-plan` | Ready: a good first run, because it is small |
-| One list of strict checks, run by hooks after each edit and before each commit, and by a gate | `strict-code-quality` | Early, so that nothing gets worse. Proposal 0025, when it is accepted. The cleaning is many small tasks, good for many sessions at once |
+| One list of strict checks, the quick ones in hooks, the affected ones while a session works, all of them in a gate | `strict-code-quality` | Early, so that nothing gets worse. Proposal 0025, when it is accepted. The cleaning is many small tasks, good for many sessions at once |
 | A bug that got through becomes a check | `guards-from-escaped-bugs` | The same proposal: interview, then a unit, then tasks |
 | Who holds which files, as a proved function | `file-holders` | Ready: a unit file and its confirmed requirements are there |
 | The driver uses that function | `parallel-units` | Task, after `file-holders` |

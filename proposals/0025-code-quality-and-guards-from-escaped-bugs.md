@@ -97,18 +97,58 @@ pull request shows it to you.
 `pdd guards` lists each guard with the bug that made it, how often it found something, how often that was a false alarm, and its time. A
 guard with more false alarms than finds becomes a question to you. An agent never removes or weakens one.
 
-## Part 2: One list of checks, in five places
+## Part 2: One list of guards, at three speeds
 
-All checks stand in one file, `prek.toml`, with pinned versions. `prek` runs them, as in EBaMl. The same list runs in each place, so no
-place says something else:
+Here a guard is anything that can say no: a format, a lint, a type, a pattern rule, a test, a proof, a mutant, a control of a gate, a check
+of a page. All stand in one list with pinned versions: `prek.toml` for the quick ones, `pdd.toml` for the gates. No place has a list of
+its own.
 
-| Where | What runs | When it fails |
+**The rule: a quick guard always runs by itself, a slow guard never makes anyone wait in a hook, and between the two a session runs the part that
+matters for its change.** EBaMl goes less far: its hook after an edit runs every check that fits the file, with a limit of five minutes.
+
+| Speed | When | What runs | Limit |
+| --- | --- | --- | --- |
+| **Quick** | A hook, after each edit of a Claude session | Format, lints, types and pattern rules, for that file | 5 seconds |
+| **Quick** | A hook, before a session ends or a person commits | The same for all changed files, and copies, unused code, sizes, exceptions, secrets and the commit message | 15 seconds |
+| **Focused** | The session starts it while it works | The tests, proofs, mutants, controls and page checks that the change can affect | About a minute. The session chooses |
+| **Full** | The gates of pdd, and CI | Everything that the change can affect, from the base branch. All of it on `main` and once a week | None that counts here |
+
+What the guards of this repository take, so the limits are real:
+
+| Guard | A part | All of it |
 | --- | --- | --- |
-| After each edit of a Claude session | The quick checks, on that file | The session gets the errors with the fix, and corrects them at once |
-| Before a Claude session ends | All quick checks, on everything it changed. This also catches a file that it changed through the shell | It cannot end yet. After three tries it may, and the gate decides |
-| Before a commit of a person or a lead session | All quick checks, and the form of the message | No commit |
-| The gate `quality` of pdd | The whole list, from the base branch | The task does not go on |
-| CI | The whole list, from the base branch | No merge |
+| Format, `ruff`, `pyrefly` | Less than 0.2 seconds for a file | |
+| `semgrep` | 1.3 seconds for a file | 11 seconds |
+| `clippy`, after a change | | 3 to 4 seconds |
+| Copies in the driver | | 0.6 seconds |
+| Tests of the driver | 2 seconds for two files of tests | 69 seconds |
+| Proofs of the core | 5 seconds for one module | 10 seconds |
+| Controls of stage 0 | | 43 seconds |
+| Mutants of the core | About 10 seconds for one | Many minutes, on many machines |
+
+**The limits hold themselves.** The list says for each guard how fast it is, and the hooks measure it. A quick guard that is too slow three times is
+reported, with its time. Then it gets faster, or it moves to the focused guards. A hook that reaches its limit stops, lets the
+session go on, and names the guards that did not finish. It never says that they passed.
+
+**A focused run.** `pdd check --affected` lists the guards that the change can affect, with the last time of each, and runs those that fit in a
+minute, the quickest first. It uses the same knowledge as proposal 0018: which files a guard reads, and which code uses which. For
+tests it also uses a record of the code that each test ran. When it cannot tell, it says so and names more, not less. For example:
+
+| The change | A focused run |
+| --- | --- |
+| One function of the driver | The tests that ran this function, and mutants of the changed lines only |
+| One lemma of the core | The proof of its module |
+| A gate | The controls of that gate |
+| A pattern rule | Its good and bad examples, and the files that it is about |
+| A questionnaire | The page check of that one page |
+
+**A session knows its change best.** So it may choose fewer or other guards: `pdd check --only NAME`. It may also write a small check of its
+own for the question that it has now, such as one input or one mutant. A small check that found a mistake becomes a permanent guard. Any
+other one is deleted before the session ends. The brief says so, and asks the session to run a focused check after each step of its work, and never
+the full one. Before a session ends, the hook names the affected guards that it did not run, once, and does not stop it.
+
+**A quick or focused run is never evidence.** The session chose it, so it could leave out the guard that would fail. Only the full run
+counts. When the full run fails on a guard that the focused run did not name, pdd records it, and the choice gets better.
 
 One more hook of Claude Code refuses `--no-verify`, a skipped hook, and a write to a protected file. It says why.
 
@@ -195,7 +235,8 @@ the findings with the fix in the message, so they correct themselves before the 
 
 ## What this costs
 
-- **Time while a session works:** some seconds for each edit. A check that takes longer runs only at the end.
+- **Time while a session works:** at most 5 seconds for each edit and 15 at the end. Everything slower is the choice of the session.
+- **A mistake may show later.** What only a slow guard finds shows at the gate, unless the session ran that guard before.
 - **Time in CI.** The list is one more job, at the same time as the others. Coverage and mutants of the driver are more. For each stored wrong version the guard runs once, so this
   grows. It gets shared among jobs, as the mutants are.
 - **Sessions.** An escape needs one more session than a plain fix.
@@ -216,7 +257,7 @@ Accepting this proposal approves these. Each one lands in the pull request that 
 ## Order of the work
 
 1. The format of the driver, before other work starts, because it touches almost every file. It needs nothing from this proposal.
-2. The trial of the hooks. Then the list with its five places, for the files, secrets, workflows and Rust, with the numbers of today. From here on nothing
+2. The trial of the hooks. Then the list with its three speeds and `pdd check --affected`, for the files, secrets, workflows and Rust, with the numbers of today. From here on nothing
    gets worse, also while the build with many sessions goes on.
 3. The interview and the unit for escapes, then the driver part. At the same time, the cleaning by small tasks. The lints against crashes come first.
 4. Types and the other checks for Python, then JavaScript and shell.
@@ -235,6 +276,8 @@ Each step brings its part for the users of pdd in the same or the next pull requ
 | Rules that an agent writes and turns on alone, in every project | A wrong rule stops good work. Each rule reaches you in the pull request |
 | Only hooks, without a gate | An agent can get around a hook. The method says that hooks guide and CI decides |
 | Only a gate, without hooks | The session learns of a mistake minutes later, and each round costs a session |
+| Every guard in the hooks, as in EBaMl | Each edit would wait for minutes. Then nobody gets quick feedback, and people look for a way around the hook |
+| A focused run counts as evidence | The session that is checked would choose its own checks |
 | Another list for each place | The lists drift apart, and a session passes in one place and fails in the next |
 | Tools of EBaMl for BAML, notebooks, Nagini and Lean | This repository has none of these |
 | The Python libraries of EBaMl (`attrs`, `structlog`, `msgspec`) | Our scripts use only the standard library, so a project can run them with nothing to install |
@@ -246,3 +289,6 @@ Each step brings its part for the users of pdd in the same or the next pull requ
 - 2026-12-31: The owner found the first text too thin: "type checking, dead code analysis, import linter, code duplication analysis, semgrep, etc etc...be
   more thorough stufying ebaml precommits and ci, it also seems like we're missing precommit and claude hooks that enfore running them". Parts 2 to
   7 are new or wider, and the complete list is a report of its own.
+- 2026-12-31: The owner asked for more than EBaMl has: "fast things should always run in hooks, but for example, a full test suite shouldn't since
+  it's slow and will make development insane without any quick feedback - however, claude can generally make a shorter quicker test for its speciric
+  needs", and "this isn't just about unit tests, but more general guard running". Part 2 has three speeds now.

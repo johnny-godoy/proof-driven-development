@@ -211,7 +211,7 @@ after = ["file-holders", "tasks-at-once"]
 [[step]]
 id = "strict-code-quality"
 title = "Strict code quality"
-about = "One list of checks: format, linters, types, unused and copied code, layers and size. Hooks run it after each edit and before each commit, and a gate decides."
+about = "One list of checks: format, linters, types, unused and copied code, layers and size. Hooks run the quick ones, a session runs those that its change affects, and a gate decides."
 after = ["fast-ci"]
 
 [[step]]
