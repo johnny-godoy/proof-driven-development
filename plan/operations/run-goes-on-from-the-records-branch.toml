@@ -32,7 +32,7 @@ and the second one that goes on. evidence/cloud-session-for-each-task.sh shows h
 the finished task is done again.
 """
 inputs = [
-    "proposals/0024-one-cloud-session-per-task.md", "driver/src/records_branch.rs", "driver/src/own_writes.rs", "driver/src/cloud.rs",
+    "proposals/0024-one-cloud-session-per-task.md", "driver/src/own_writes.rs", "driver/src/cloud.rs",
     "driver/tests/cloud.rs", "evidence/cloud-session-for-each-task.sh",
 ]
 outputs = [
