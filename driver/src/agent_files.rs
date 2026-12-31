@@ -82,8 +82,9 @@ impl AgentFiles {
             return Ok(AgentFiles::default());
         }
         let text = in_commit(repo, commit, "pdd.toml")?.ok_or("pdd.toml is not in the commit HEAD: commit it")?;
-        let project = read_project(Path::new("pdd.toml"), &String::from_utf8_lossy(&text))
-            .map_err(|ps| ps.iter().map(|p| format!("{} of the commit HEAD: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "))?;
+        let project = read_project(Path::new("pdd.toml"), &String::from_utf8_lossy(&text)).map_err(|ps| {
+            ps.iter().map(|p| format!("{} of the commit HEAD: {}", p.file, p.reason)).collect::<Vec<_>>().join("; ")
+        })?;
         let has_reviewer = project.review.has_reviewer();
         if has_reviewer {
             wanted.insert(REVIEWER.into());
@@ -113,7 +114,8 @@ impl AgentFiles {
                 if let Place::Installed(dir) = &plugin.place {
                     outside.push(dir.join(&path));
                 }
-                let missing = || format!("{} has no agent file for the position '{position}': write {own}", plugin.name());
+                let missing =
+                    || format!("{} has no agent file for the position '{position}': write {own}", plugin.name());
                 (text.ok_or_else(missing)?, Some(plugin.name()))
             };
             if text.is_empty() {
@@ -156,7 +158,8 @@ impl Plugin {
         };
         let mut plugin = Plugin { place, version: String::new() };
         let manifest = ".claude-plugin/plugin.json";
-        let text = plugin.file(repo, commit, manifest)?.ok_or_else(|| format!("{} has no {manifest}", plugin.place()))?;
+        let text =
+            plugin.file(repo, commit, manifest)?.ok_or_else(|| format!("{} has no {manifest}", plugin.place()))?;
         let json: Value = serde_json::from_slice(&text).map_err(|e| format!("{}: {manifest}: {e}", plugin.place()))?;
         let version = json["version"].as_str().unwrap_or_default();
         if json["name"] != "pdd" || !version.starts_with(PLUGIN_SERIES) {
@@ -297,7 +300,8 @@ fn place_in_list(answer: &[u8], repo: &Path) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
 
-    const ENTRY: &str = r#"{"id": "pdd@proof-driven-development", "version": "0.1.0", "enabled": true, "installPath": "/a"}"#;
+    const ENTRY: &str =
+        r#"{"id": "pdd@proof-driven-development", "version": "0.1.0", "enabled": true, "installPath": "/a"}"#;
 
     fn found(list: &str) -> Result<PathBuf, String> {
         place_in_list(list.as_bytes(), Path::new("/here"))

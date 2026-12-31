@@ -173,7 +173,10 @@ pub(crate) fn all_finished(repo: &Path, plan: &Plan, records: &Records, op: &Ope
     };
     // The state of a unit that nobody can read counts as not finished.
     op.after_units.iter().all(|u| is_unit_merged(repo, u, base).unwrap_or(false))
-        && predecessors_done(&op.after.iter().map(|p| bytes(p)).collect(), &plan.operations.iter().map(status).collect())
+        && predecessors_done(
+            &op.after.iter().map(|p| bytes(p)).collect(),
+            &plan.operations.iter().map(status).collect(),
+        )
 }
 
 /// The operations that hold their files, seen from a worktree that starts from `base`. An operation holds them from its
@@ -187,7 +190,8 @@ fn holders<'a>(repo: &Path, records: &'a Records, base: &str, asking: &str) -> V
     let is_later = |r: &OpRecord| r.reopened && mine.is_some_and(|m| m.held_since < r.held_since);
     // The steps of one unit come one after the other, on the same files.
     let unit = records.get(asking).and_then(|r| r.unit.as_ref());
-    let is_other = |r: &OpRecord| (unit.is_none() || r.unit.as_ref() != unit) && !is_above(records, &r.operation, asking);
+    let is_other =
+        |r: &OpRecord| (unit.is_none() || r.unit.as_ref() != unit) && !is_above(records, &r.operation, asking);
     let holds = |r: &OpRecord| is_other(r) && r.state != "Cancelled" && !is_merged(repo, r, base) && !is_later(r);
     let held = records.iter().filter_map(|(name, r)| r.held.as_ref().filter(|_| holds(r)).map(|h| (name.as_str(), h)));
     held.collect()
@@ -237,7 +241,9 @@ pub(crate) fn how_far_each_is(repo: &Path, plan: &Plan, records: &Records, stuck
         let far = match records.get(&op.id) {
             Some(r) if is_merged(repo, r, &plan.commit) => finished.into(),
             // This is during a run, so a session can work on it.
-            Some(r) if matches!(r.state.as_str(), "Ready" | "Running" | "Gating") && r.held.is_some() => "is in work".into(),
+            Some(r) if matches!(r.state.as_str(), "Ready" | "Running" | "Gating") && r.held.is_some() => {
+                "is in work".into()
+            }
             _ => how_far(repo, records, &op.id, &plan.commit),
         };
         lines.push(format!("- the task `{}` {far}", op.id));
@@ -291,7 +297,8 @@ pub(crate) fn waits_for(repo: &Path, plan: &Plan, records: &Records, op: &Operat
     let files = Files::of(op).and(records.get(&op.id).and_then(|r| r.held.as_ref()));
     for (name, held) in holders(repo, records, base, &op.id) {
         if name != op.id && operations_conflict(&files.exec(&op.id)?, &held.exec(name)?) {
-            let mut why = format!("{}; it {}", shared_file(&op.id, &files, name, held)?, how_far(repo, records, name, base));
+            let mut why =
+                format!("{}; it {}", shared_file(&op.id, &files, name, held)?, how_far(repo, records, name, base));
             if plan.get(name).is_none() {
                 why += ", and its file is no longer in the plan";
             }

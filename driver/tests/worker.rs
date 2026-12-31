@@ -9,9 +9,9 @@
 use pdd_core::machine::spec::Event;
 use pdd_driver::worker::{create_worktree, event_of, read_result, run_worker, write_brief, Brief, WorkerEnd};
 use std::fs;
-use std::sync::atomic::AtomicBool;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -183,7 +183,10 @@ fn an_old_result_file_never_passes_for_the_new_session() {
     let b = brief(1);
     let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
-    assert!(matches!(run_worker(&stub("done"), &wt, &brief_path, &b, LONG, "test-mark", &AtomicBool::new(false)), WorkerEnd::Result(_)));
+    assert!(matches!(
+        run_worker(&stub("done"), &wt, &brief_path, &b, LONG, "test-mark", &AtomicBool::new(false)),
+        WorkerEnd::Result(_)
+    ));
     let end = run_worker(&stub("none"), &wt, &brief_path, &b, LONG, "test-mark", &AtomicBool::new(false));
     assert!(matches!(end, WorkerEnd::NoValidResult(_)), "got {end:?}");
 }
@@ -206,7 +209,15 @@ fn a_command_that_cannot_start_is_no_session() {
     let b = brief(1);
     let wt = create_worktree(&repo, &b.operation, b.phase, "HEAD").unwrap();
     let brief_path = write_brief(&wt, &b).unwrap();
-    let end = run_worker(&["/nonexistent/claude".to_string()], &wt, &brief_path, &b, LONG, "test-mark", &AtomicBool::new(false));
+    let end = run_worker(
+        &["/nonexistent/claude".to_string()],
+        &wt,
+        &brief_path,
+        &b,
+        LONG,
+        "test-mark",
+        &AtomicBool::new(false),
+    );
     assert!(matches!(end, WorkerEnd::NotStarted(_)), "got {end:?}");
 }
 

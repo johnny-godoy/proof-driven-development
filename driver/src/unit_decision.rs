@@ -83,7 +83,10 @@ pub(crate) fn does_not_count(at: &LoopState, d: &UnitDecision) -> Option<String>
         return Some("the next session needs your reason: add --why".into());
     }
     if d.text != at.text {
-        return Some(format!("it is about text {}, and the unit works on text {}: read that one first", d.text, at.text));
+        return Some(format!(
+            "it is about text {}, and the unit works on text {}: read that one first",
+            d.text, at.text
+        ));
     }
     let stage = at.stage.as_str();
     let has_code = matches!(stage, "Code" | "CodeReview" | "BranchCheck" | "Done");
@@ -150,7 +153,8 @@ mod tests {
     /// The plain words must agree with the core, or the command would accept a decision that then changes nothing.
     #[test]
     fn a_decision_that_the_command_accepts_changes_the_unit() {
-        let stages = ["Spec", "Statements", "Attack", "Kill", "StatementReview", "Code", "CodeReview", "BranchCheck", "Done"];
+        let stages =
+            ["Spec", "Statements", "Attack", "Kill", "StatementReview", "Code", "CodeReview", "BranchCheck", "Done"];
         let mut accepted = 0;
         for stage in stages {
             for (approved, rounds_left, text) in [(false, 0, 7), (true, 3, 7), (false, 3, 7), (false, 3, 6)] {

@@ -27,7 +27,8 @@ fn status(repo: &Path) -> Result<String, String> {
     let entries = String::from_utf8_lossy(&out).into_owned();
     // Each entry is two letters, a space and the path.
     let is_ours = |path: &str| {
-        path.starts_with(".pdd/work/") || (path.starts_with("plan/") && !["plan/operations/", "plan/units/"].iter().any(|p| path.starts_with(p)))
+        path.starts_with(".pdd/work/")
+            || (path.starts_with("plan/") && !["plan/operations/", "plan/units/"].iter().any(|p| path.starts_with(p)))
     };
     let others = entries.split('\0').filter(|e| e.get(3..).is_some_and(|path| !is_ours(path)));
     Ok(others.collect::<Vec<_>>().join("\n"))
@@ -148,7 +149,8 @@ impl OwnWrites {
     pub(crate) fn receipt(&mut self, receipt: &Receipt) -> Result<(), String> {
         let path = log_path(&self.repo);
         self.write(&path, || {
-            let reasons = |ps: Vec<crate::config::Problem>| ps.into_iter().map(|p| p.reason).collect::<Vec<_>>().join("; ");
+            let reasons =
+                |ps: Vec<crate::config::Problem>| ps.into_iter().map(|p| p.reason).collect::<Vec<_>>().join("; ");
             write_receipt(&path, receipt).map(|_| ()).map_err(reasons)
         })
     }

@@ -13,7 +13,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let who = ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main", "-c", "commit.gpgSign=false"];
+    let who = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@invalid",
+        "-c",
+        "init.defaultBranch=main",
+        "-c",
+        "commit.gpgSign=false",
+    ];
     let out = Command::new("git").args(who).args(args).current_dir(dir).output().unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -54,7 +63,8 @@ fn project(test: &str) -> PathBuf {
 type Session = fn(&Path, &Handout) -> bool;
 
 fn result_file(clone: &Path) -> String {
-    let brief: serde_json::Value = serde_json::from_str(&fs::read_to_string(clone.join(".pdd/brief.json")).unwrap()).unwrap();
+    let brief: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(clone.join(".pdd/brief.json")).unwrap()).unwrap();
     brief["result_file"].as_str().unwrap().to_string()
 }
 

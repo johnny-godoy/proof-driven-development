@@ -35,14 +35,21 @@ fn project(test: &str, tables: &str) -> Project {
     fs::create_dir_all(p.root.join("notes")).unwrap();
     let claude = p.root.join("claude");
     let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plan/stub-claude.sh");
-    fs::write(&claude, format!(
+    fs::write(
+        &claude,
+        format!(
         "#!/bin/sh\nif [ \"$1 $2 $3\" = 'plugin list --json' ]; then pwd > {root}/asked; exec cat {root}/list; fi\n\
          if [ -f {root}/hook ]; then . {root}/hook; fi\n\
          exec sh {} {root}/notes 'a=pass' \"$1\"\n",
         stub.display(), root = p.root.display(),
-    )).unwrap();
+    ),
+    )
+    .unwrap();
     assert!(Command::new("chmod").arg("+x").arg(&claude).status().unwrap().success());
-    p.write("pdd.toml", &format!("[budgets.retries]\ncode = 0\n[worker]\ncommand = [\"{}\"]\n{tables}", claude.display()));
+    p.write(
+        "pdd.toml",
+        &format!("[budgets.retries]\ncode = 0\n[worker]\ncommand = [\"{}\"]\n{tables}", claude.display()),
+    );
     p.write(
         ".pdd/gates/no-no.toml",
         "name = \"no-no\"\nkinds = [\"code\"]\nwhen = \"every-commit\"\ncost_rank = 1\n\
@@ -239,7 +246,10 @@ fn the_reviewer_stays_off_when_an_operation_has_the_position_reviewer() {
     p.write("plan/operations/a.toml", &op.replace("a.txt", "notes.md"));
     p.commit();
     let end = p.run().unwrap().operations.pop().unwrap().1;
-    assert!(matches!(&end, RunEnd::NoChange { no_reviewer: Some(why) } if why.contains("turns the reviewer off")), "{end:?}");
+    assert!(
+        matches!(&end, RunEnd::NoChange { no_reviewer: Some(why) } if why.contains("turns the reviewer off")),
+        "{end:?}"
+    );
 }
 
 #[test]
@@ -394,7 +404,9 @@ fn the_driver_finds_the_plugin_that_the_real_claude_code_installed() {
     let claude_command = |args: &[&str]| {
         let mut command = Command::new(&claude);
         command.args(args).env("CLAUDE_CONFIG_DIR", p.root.join("config")).env("GIT_CONFIG_COUNT", "1");
-        command.env("GIT_CONFIG_KEY_0", format!("url.file://{}.insteadOf", market.display())).env("GIT_CONFIG_VALUE_0", url);
+        command
+            .env("GIT_CONFIG_KEY_0", format!("url.file://{}.insteadOf", market.display()))
+            .env("GIT_CONFIG_VALUE_0", url);
         command
     };
     let run = |args: &[&str]| {

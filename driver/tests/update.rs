@@ -99,11 +99,17 @@ fn the_changes_of_the_owner_and_of_each_new_version_stay() {
     };
     let done = to(&dir, "0.2.0", two).unwrap();
     assert_eq!((&done.joined[..], &done.conflicts[..]), (&[FORMAT.to_string()][..], &[][..]), "{done:?}");
-    assert_eq!((done.written, done.removed), (vec![TOOL.into(), ".pdd/tools/new.py".into()], vec![".pdd/tools/claims.py".to_string()]));
+    assert_eq!(
+        (done.written, done.removed),
+        (vec![TOOL.into(), ".pdd/tools/new.py".into()], vec![".pdd/tools/claims.py".to_string()])
+    );
     assert_eq!(own(FORMAT), format!("Version two.\n{format}\nThe owner's line.\n"));
     assert!(own(TOOL).starts_with("# version two\n") && own(".pdd/tools/new.py") == "new\n");
     assert!(!dir.join(".pdd/tools/claims.py").exists());
-    assert_eq!((own(".pdd/ci_setup.sh"), own("core/src/lib.rs"), own("trusted.toml")), ("npm ci\n".into(), "// a unit\n".into(), "allow = []\n".into()));
+    assert_eq!(
+        (own(".pdd/ci_setup.sh"), own("core/src/lib.rs"), own("trusted.toml")),
+        ("npm ci\n".into(), "// a unit\n".into(), "allow = []\n".into())
+    );
     commit(&dir);
 
     // The same version again changes nothing.
@@ -113,7 +119,10 @@ fn the_changes_of_the_owner_and_of_each_new_version_stay() {
     // No commit has the text of version two alone, and the next update still knows it. A new clone does too.
     let clone = dir.with_extension("clone");
     let _ = fs::remove_dir_all(&clone);
-    git(&dir, &["clone", "-q", "--no-local", "--depth", "1", &format!("file://{}", dir.display()), clone.to_str().unwrap()]);
+    git(
+        &dir,
+        &["clone", "-q", "--no-local", "--depth", "1", &format!("file://{}", dir.display()), clone.to_str().unwrap()],
+    );
     let done = to(&clone, "0.10.0", |all| {
         two(all);
         prepend(all, FORMAT, "Version ten.\n");
@@ -147,7 +156,11 @@ fn a_clash_is_marked_and_git_takes_the_update_back() {
         prepend(all, TOOL, "# version two\n");
     })
     .unwrap();
-    assert_eq!((&done.conflicts[..], &done.written[..]), (&[FORMAT.to_string()][..], &[TOOL.to_string()][..]), "{done:?}");
+    assert_eq!(
+        (&done.conflicts[..], &done.written[..]),
+        (&[FORMAT.to_string()][..], &[TOOL.to_string()][..]),
+        "{done:?}"
+    );
     let (json, ready) = done.report();
     assert!(!ready && json["update"] == "not complete" && json["next"].as_str().unwrap().contains("same place"));
     let now = read(&dir, FORMAT);
@@ -238,7 +251,10 @@ fn the_command_says_that_a_new_project_has_the_files_of_this_version() {
     let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("update").current_dir(&dir).output().unwrap();
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!((out.status.code(), &json["update"]), (Some(0), &"done".into()), "{json}");
-    assert!(json["next"].as_str().unwrap().starts_with("nothing changed") && json["left"].as_array().unwrap().is_empty(), "{json}");
+    assert!(
+        json["next"].as_str().unwrap().starts_with("nothing changed") && json["left"].as_array().unwrap().is_empty(),
+        "{json}"
+    );
     assert!(git(&dir, &["status", "--porcelain"]).is_empty());
     fs::remove_file(dir.join("a.txt")).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("update").current_dir(&dir).output().unwrap();

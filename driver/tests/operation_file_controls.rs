@@ -1,8 +1,8 @@
 //! Every control of the files that a person writes, in `.pdd/controls/`: operation, unit, requirements and glossary, and this repository's own configuration (proposal 0010, parts 1 and 3).
 
 use pdd_driver::config::{load, read_operation, read_unit, Problem};
-use pdd_driver::interview::{read_glossary, read_requirements};
 use pdd_driver::gates::{control_results, result_name, Record};
+use pdd_driver::interview::{read_glossary, read_requirements};
 use pdd_driver::update::read_record;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,7 +52,11 @@ fn every_control_behaves_as_expected(kind: &str, file: &str, read: impl Fn(&Path
             ("reject", Err(ps)) => ps.iter().any(|p| p.reason.contains(reason)),
             _ => false,
         };
-        if verdict == "accept" { seen.0 += 1 } else { seen.1 += 1 }
+        if verdict == "accept" {
+            seen.0 += 1
+        } else {
+            seen.1 += 1
+        }
         if !ok {
             failed.push(format!("{}: expected {verdict} '{reason}', got {result:?}", case.display()));
         }

@@ -71,7 +71,11 @@ pub fn read_requirements(path: &Path, text: &str) -> Result<Requirements, Vec<Pr
     for r in read.requirement.iter().filter(|r| !seen.insert(&r.id)) {
         problems.push(problem(path, format!("two requirements have the number {}", r.id)));
     }
-    if problems.is_empty() { Ok(read) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(read)
+    } else {
+        Err(problems)
+    }
 }
 
 /// Check the text of a glossary: its form, that no word is there twice, and that no word is one to avoid.
@@ -89,7 +93,11 @@ pub fn read_glossary(path: &Path, text: &str) -> Result<Glossary, Vec<Problem>> 
             problems.push(problem(path, format!("'{word}' is a word, and '{}' says to avoid it", term.word)));
         }
     }
-    if problems.is_empty() { Ok(read) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(read)
+    } else {
+        Err(problems)
+    }
 }
 
 /// Whether a source of a unit comes from an interview. Any other source, such as a standard, has no numbers to check.
@@ -109,7 +117,9 @@ pub fn problems_of(unit: &Unit, text_of: impl Fn(&str) -> Result<Option<String>,
         let path = Path::new(name);
         match text_of(name) {
             Ok(Some(text)) => problems.extend(check(path, &text).err().into_iter().flatten()),
-            Ok(None) => problems.push(problem(path, format!("the unit '{}' needs this file, and it is not there", unit.id))),
+            Ok(None) => {
+                problems.push(problem(path, format!("the unit '{}' needs this file, and it is not there", unit.id)))
+            }
             Err(e) => problems.push(problem(path, e)),
         }
     };
@@ -119,7 +129,10 @@ pub fn problems_of(unit: &Unit, text_of: impl Fn(&str) -> Result<Option<String>,
     check(GLOSSARY, &|path, text| read_glossary(path, text).map(drop));
     if !unit.inputs.iter().any(|i| i == GLOSSARY) {
         let file = format!("plan/units/{}.toml", unit.id);
-        problems.push(problem(Path::new(&file), format!("add \"{GLOSSARY}\" to `inputs`, so that each session sees the words")));
+        problems.push(problem(
+            Path::new(&file),
+            format!("add \"{GLOSSARY}\" to `inputs`, so that each session sees the words"),
+        ));
     }
     problems
 }
@@ -139,7 +152,8 @@ pub fn make_round(repo: &Path, file: &Path) -> Result<Round, String> {
     let text = fs::read_to_string(file).map_err(|e| failed(e.to_string()))?;
     let round: toml::Value = toml::from_str(&text).map_err(|e| failed(e.to_string()))?;
     let number = round.get("round").and_then(toml::Value::as_integer);
-    let number = number.filter(|n| *n > 0).ok_or_else(|| failed("a round of an interview needs `round`, its number".into()))?;
+    let number =
+        number.filter(|n| *n > 0).ok_or_else(|| failed("a round of an interview needs `round`, its number".into()))?;
     let questions = round.get("question").and_then(toml::Value::as_array).map_or(0, Vec::len);
     if questions == 0 {
         return Err(failed("a round needs a question".into()));
@@ -158,7 +172,9 @@ pub fn check_files(repo: &Path, unit: &str) -> Result<Requirements, Vec<Problem>
     let source = format!("requirements/{unit}.toml");
     let name = format!("plan/units/{unit}.toml");
     let file = Path::new(&name);
-    let text = text_of(&name).map_err(|e| vec![problem(file, e)])?.ok_or_else(|| vec![problem(file, "it is not there".into())])?;
+    let text = text_of(&name)
+        .map_err(|e| vec![problem(file, e)])?
+        .ok_or_else(|| vec![problem(file, "it is not there".into())])?;
     let read = read_unit(file, &text)?;
     if !read.requirements.contains(&source) {
         return Err(vec![problem(file, format!("add \"{source}\" to `requirements`"))]);

@@ -182,7 +182,11 @@ fn check(value: &Value, schema: &str, source: &Path) -> Result<(), Vec<Problem>>
         .iter_errors(value)
         .map(|e| problem(source, format!("schema: {e} at '{}'", e.instance_path)))
         .collect();
-    if errors.is_empty() { Ok(()) } else { Err(errors) }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 /// Check a brief, as JSON, against the brief schema.
@@ -234,8 +238,7 @@ pub fn write_brief(worktree: &Path, brief: &Brief) -> Result<PathBuf, Vec<Proble
 /// Check a result file against its schema.
 pub fn read_result(path: &Path) -> Result<ResultFile, Vec<Problem>> {
     let text = fs::read_to_string(path).map_err(|e| vec![problem(path, format!("cannot read: {e}"))])?;
-    let value: Value =
-        serde_json::from_str(&text).map_err(|e| vec![problem(path, format!("not valid JSON: {e}"))])?;
+    let value: Value = serde_json::from_str(&text).map_err(|e| vec![problem(path, format!("not valid JSON: {e}"))])?;
     check(&value, RESULT_SCHEMA, path)?;
     serde_json::from_value(value)
         .map_err(|e| vec![problem(path, format!("schema passed but the driver cannot read it: {e}"))])
@@ -431,7 +434,14 @@ mod tests {
         assert!(names.iter().any(|n| n.starts_with("accept")), "no positive control");
         assert!(names.contains(&"reject-unknown-field".to_string()), "no control with an extra field");
         for field in [
-            "operation", "kind", "phase", "position", "agent-file", "inputs", "result-file", "result-schema",
+            "operation",
+            "kind",
+            "phase",
+            "position",
+            "agent-file",
+            "inputs",
+            "result-file",
+            "result-schema",
             "budget-seconds",
         ] {
             assert!(names.contains(&format!("reject-missing-{field}")), "no control for a brief without '{field}'");

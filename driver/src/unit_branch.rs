@@ -183,7 +183,8 @@ fn named(unit: &Unit) -> Result<Vec<ExecAllowedOutput>, String> {
 }
 
 fn covers(entries: &Vec<ExecAllowedOutput>, path: &str) -> bool {
-    let is_file = entries.iter().any(|e| matches!(e, ExecAllowedOutput::Directory(p) if p.join(&b'/') == path.as_bytes()));
+    let is_file =
+        entries.iter().any(|e| matches!(e, ExecAllowedOutput::Directory(p) if p.join(&b'/') == path.as_bytes()));
     is_file || path_allowed(&path.split('/').map(|p| p.as_bytes().to_vec()).collect(), entries)
 }
 
@@ -267,7 +268,12 @@ pub(crate) fn same_files_with_message(repo: &Path, commit: &str, message: &str) 
 
 /// A commit on top of `commit` that also has these files, or `commit` itself when it has them. No working tree is needed, so no
 /// link of a session can lead the driver to another place.
-pub(crate) fn commit_with_files(repo: &Path, commit: &str, files: &BTreeMap<String, String>, message: &str) -> Result<String, String> {
+pub(crate) fn commit_with_files(
+    repo: &Path,
+    commit: &str,
+    files: &BTreeMap<String, String>,
+    message: &str,
+) -> Result<String, String> {
     let index = Index::new(repo, repo)?;
     index.run(&["read-tree", commit], b"")?;
     let mut entries = Vec::new();
@@ -366,7 +372,13 @@ pub fn session_folder(repo: &Path, unit: &Unit, position: Position, commit: &str
 
 /// What changed between two commits, as a diff of the files that `position` may read, so that a reviewer finds no mutant
 /// in it.
-pub(crate) fn visible_change(repo: &Path, unit: &Unit, position: Position, from: &str, to: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn visible_change(
+    repo: &Path,
+    unit: &Unit,
+    position: Position,
+    from: &str,
+    to: &str,
+) -> Result<Vec<u8>, String> {
     let tree = |commit: &str| {
         let index = Index::new(repo, repo)?;
         index.put(&visible(repo, unit, position, commit)?)?;
@@ -407,8 +419,7 @@ pub fn take_changes(
     let index = Index::new(repo, folder)?;
     index.put(&visible(repo, unit, position, commit)?)?;
     let before = index.tree()?;
-    let ours: Vec<String> =
-        SESSION_FILES.iter().chain(&[".pdd/result-*"]).map(|p| format!(":(exclude){p}")).collect();
+    let ours: Vec<String> = SESSION_FILES.iter().chain(&[".pdd/result-*"]).map(|p| format!(":(exclude){p}")).collect();
     let add = [&["add", "-A", "--", "."][..], &ours.iter().map(String::as_str).collect::<Vec<_>>()].concat();
     index.run(&add, b"")?;
     let after = index.tree()?;
@@ -436,7 +447,10 @@ pub fn take_changes(
             refused.push(format!("{path}: the {} may not change it", position.name()));
         } else if part_of(unit, path) == Part::Mutant && of_earlier_rounds.iter().any(|(_, old)| old == path) {
             // Each round judges every earlier mutant again (duty T2 of the unit `unit_loop`), so none may get easier.
-            refused.push(format!("{path}: the {} may add a mutant, and not change or delete an earlier one", position.name()));
+            refused.push(format!(
+                "{path}: the {} may add a mutant, and not change or delete an earlier one",
+                position.name()
+            ));
         } else if mode == "160000" {
             refused.push(format!("{path}: it is a git repository of its own"));
         } else {
@@ -517,7 +531,11 @@ fn marked(text: &str, mark: Mark) -> Result<String, String> {
             _ => out.push_str(line),
         }
     }
-    if found { Ok(out) } else { Err("it has no line `pdd-status:`".into()) }
+    if found {
+        Ok(out)
+    } else {
+        Err("it has no line `pdd-status:`".into())
+    }
 }
 
 /// The statements of the unit in a commit: the path and the text.
@@ -562,7 +580,8 @@ pub(crate) fn mark_statements(repo: &Path, unit: &Unit, commit: &str, mark: Mark
 /// Whether two commits have the same text of the unit: its spec, and its statements whatever their marks say.
 pub(crate) fn same_text(repo: &Path, unit: &Unit, one: &str, other: &str) -> Result<bool, String> {
     let hashes = |commit: &str| -> Result<Vec<(String, String)>, String> {
-        let mut all: Vec<_> = files_of(repo, commit)?.into_iter().filter(|(_, p)| part_of(unit, p) == Part::Spec).collect();
+        let mut all: Vec<_> =
+            files_of(repo, commit)?.into_iter().filter(|(_, p)| part_of(unit, p) == Part::Spec).collect();
         all.extend(statements_of(repo, unit, commit)?.into_iter().map(|(path, text)| (statement_hash(&text), path)));
         Ok(all)
     };
@@ -593,7 +612,10 @@ pub(crate) fn merge_base_into(repo: &Path, unit: &Unit, commit: &str, base: &str
         Some(0) => {}
         Some(1) => {
             let names: Vec<&str> = names.collect();
-            return Err(format!("your branch and the unit both changed {}, and git cannot join them", names.join(", ")));
+            return Err(format!(
+                "your branch and the unit both changed {}, and git cannot join them",
+                names.join(", ")
+            ));
         }
         _ => return Err(format!("git merge-tree: {}", String::from_utf8_lossy(&out.stderr).trim())),
     }

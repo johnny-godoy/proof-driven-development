@@ -120,12 +120,21 @@ pub fn picture(repo: &Path, config: &Config) -> Result<Picture, String> {
     let asks = waiting(repo, config)?.waits_for_owner();
     let mut nodes = Vec::new();
     let node = |id: &str, title: String, about: &str, kind, state, after: &[String], outputs: &[String]| Node {
-        id: id.into(), title, about: shortened(about, 400), kind, state, after: after.to_vec(), row: 0, outputs: outputs.to_vec(),
+        id: id.into(),
+        title,
+        about: shortened(about, 400),
+        kind,
+        state,
+        after: after.to_vec(),
+        row: 0,
+        outputs: outputs.to_vec(),
     };
     for op in &plan.operations {
         let state = match records.get(&op.id) {
             Some(r) if is_merged(repo, r, base) || r.state == "Cancelled" => State::Done,
-            Some(r) if r.state == "Done" && (r.last_commit == r.base || parent_of(&records, &op.id).is_some()) => State::Done,
+            Some(r) if r.state == "Done" && (r.last_commit == r.base || parent_of(&records, &op.id).is_some()) => {
+                State::Done
+            }
             Some(r) if r.state == "Done" || r.state == "Blocked" => State::You,
             Some(r) if r.base.is_some() => State::Now,
             _ => State::Next,
@@ -136,14 +145,28 @@ pub fn picture(repo: &Path, config: &Config) -> Result<Picture, String> {
             _ => "task",
         };
         let about = op.due.as_ref().map_or(op.task.clone(), |due| format!("Until {due}. {}", op.task));
-        nodes.push(node(&op.id, words_of(&op.id), &about, kind, state, &[&op.after[..], &op.after_units].concat(), &op.outputs));
+        nodes.push(node(
+            &op.id,
+            words_of(&op.id),
+            &about,
+            kind,
+            state,
+            &[&op.after[..], &op.after_units].concat(),
+            &op.outputs,
+        ));
     }
     let states = unit_states(repo)?;
     for id in unit_ids(repo, base)? {
         let Some(text) = unit_text(repo, base, &id)? else { continue };
         let unit = parse_unit(&id, &text)?;
         let state = match states.get(&id) {
-            Some(s) if s.at.stage == "Done" => if is_in(repo, &s.commit, base) { State::Done } else { State::You },
+            Some(s) if s.at.stage == "Done" => {
+                if is_in(repo, &s.commit, base) {
+                    State::Done
+                } else {
+                    State::You
+                }
+            }
             _ if asks.contains(&id) => State::You,
             Some(_) => State::Now,
             None => State::Next,
@@ -212,8 +235,14 @@ impl Picture {
             }
             let after = [vec![record.operation.clone()], p.after.clone()].concat();
             self.nodes.push(Node {
-                id: p.id.clone(), title: words_of(&p.id), about: String::new(), kind: "postponed problem", state: State::Waits, after,
-                row: 0, outputs: vec![],
+                id: p.id.clone(),
+                title: words_of(&p.id),
+                about: String::new(),
+                kind: "postponed problem",
+                state: State::Waits,
+                after,
+                row: 0,
+                outputs: vec![],
             });
         }
         self
@@ -231,18 +260,25 @@ impl Picture {
         }
         let mine: Vec<&Node> = self.nodes.iter().filter(|n| here.contains(&n.id)).collect();
         let is_mine = |n: &&Node| here.contains(&n.id);
-        let before: Vec<&Node> = self.nodes.iter().filter(|n| !is_mine(n) && mine.iter().any(|m| m.after.contains(&n.id))).collect();
-        let after: Vec<&Node> = self.nodes.iter().filter(|n| !is_mine(n) && n.after.iter().any(|a| here.contains(a))).collect();
+        let before: Vec<&Node> =
+            self.nodes.iter().filter(|n| !is_mine(n) && mine.iter().any(|m| m.after.contains(&n.id))).collect();
+        let after: Vec<&Node> =
+            self.nodes.iter().filter(|n| !is_mine(n) && n.after.iter().any(|a| here.contains(a))).collect();
         let is_shown = |n: &&Node| before.iter().chain(&after).any(|o| o.id == n.id);
         let is_open = |n: &&Node| n.state != State::Done;
-        let beside: Vec<&Node> = self.nodes.iter()
+        let beside: Vec<&Node> = self
+            .nodes
+            .iter()
             .filter(|n| !is_mine(n) && !is_shown(n) && is_open(n) && mine.iter().any(|m| share(&m.outputs, &n.outputs)))
             .collect();
         let mut out = String::from("```mermaid\nflowchart LR\n");
         let mut names: BTreeMap<&str, String> = BTreeMap::new();
         let mut words = Vec::new();
         for (what, list, class) in [
-            ("This pull request", &mine, "here"), ("Before it", &before, ""), ("After it", &after, ""), ("With the same files", &beside, ""),
+            ("This pull request", &mine, "here"),
+            ("Before it", &before, ""),
+            ("After it", &after, ""),
+            ("With the same files", &beside, ""),
         ] {
             // What is still open comes first, because the reader may have to do something about it.
             let mut list = list.clone();
@@ -251,12 +287,19 @@ impl Picture {
             for n in shown {
                 let name = format!("n{}", names.len());
                 let (sign, _) = n.state.words();
-                let label = if class.is_empty() { format!("{sign} {}", in_mermaid(&n.title)) } else { in_mermaid(&n.title) };
+                let label =
+                    if class.is_empty() { format!("{sign} {}", in_mermaid(&n.title)) } else { in_mermaid(&n.title) };
                 let class = if class.is_empty() { format!("{:?}", n.state).to_lowercase() } else { class.into() };
                 out += &format!("  {name}[\"{label}\"]:::{class}\n");
                 names.insert(&n.id, name);
             }
-            let said = shown.iter().map(|n| if class.is_empty() { format!("{} ({})", crate::pull_request::plain(&n.title), n.state.words().1) } else { crate::pull_request::plain(&n.title) });
+            let said = shown.iter().map(|n| {
+                if class.is_empty() {
+                    format!("{} ({})", crate::pull_request::plain(&n.title), n.state.words().1)
+                } else {
+                    crate::pull_request::plain(&n.title)
+                }
+            });
             let mut said: Vec<String> = said.collect();
             if list.len() > shown.len() {
                 said.push(format!("{} more", list.len() - shown.len()));
@@ -267,7 +310,9 @@ impl Picture {
         }
         let mut lines = BTreeSet::new();
         for n in self.nodes.iter().filter(|n| names.contains_key(n.id.as_str())) {
-            for a in n.after.iter().filter(|a| names.contains_key(a.as_str()) && (here.contains(a) || here.contains(&n.id))) {
+            for a in
+                n.after.iter().filter(|a| names.contains_key(a.as_str()) && (here.contains(a) || here.contains(&n.id)))
+            {
                 lines.insert(format!("  {} --> {}\n", names[a.as_str()], names[n.id.as_str()]));
             }
         }
@@ -278,9 +323,12 @@ impl Picture {
         out.extend(lines);
         // Dark text on a light box, so the picture can be read in both themes of GitHub.
         for (class, style) in [
-            ("here", "fill:#1c6f9e,stroke:#10223a,stroke-width:4px,color:#ffffff"), ("done", "fill:#dff0df,stroke:#2c6b2f,color:#10223a"),
-            ("now", "fill:#d9eefb,stroke:#1c6f9e,color:#10223a"), ("you", "fill:#ffe6d1,stroke:#a84300,stroke-width:3px,color:#10223a"),
-            ("next", "fill:#ffffff,stroke:#10223a,color:#10223a"), ("waits", "fill:#eef1f4,stroke:#66798c,stroke-dasharray:5 4,color:#10223a"),
+            ("here", "fill:#1c6f9e,stroke:#10223a,stroke-width:4px,color:#ffffff"),
+            ("done", "fill:#dff0df,stroke:#2c6b2f,color:#10223a"),
+            ("now", "fill:#d9eefb,stroke:#1c6f9e,color:#10223a"),
+            ("you", "fill:#ffe6d1,stroke:#a84300,stroke-width:3px,color:#10223a"),
+            ("next", "fill:#ffffff,stroke:#10223a,color:#10223a"),
+            ("waits", "fill:#eef1f4,stroke:#66798c,stroke-dasharray:5 4,color:#10223a"),
         ] {
             if out.contains(&format!(":::{class}\n")) {
                 out += &format!("  classDef {class} {style}\n");
@@ -293,7 +341,10 @@ impl Picture {
     pub(crate) fn has_neighbours(&self, id: &str) -> bool {
         self.get(id).is_some_and(|m| {
             !m.after.is_empty()
-                || self.nodes.iter().any(|n| n.after.iter().any(|a| a == id) || (n.id != id && n.state != State::Done && share(&m.outputs, &n.outputs)))
+                || self.nodes.iter().any(|n| {
+                    n.after.iter().any(|a| a == id)
+                        || (n.id != id && n.state != State::Done && share(&m.outputs, &n.outputs))
+                })
         })
     }
 
@@ -334,12 +385,19 @@ pub(crate) fn in_pull_request(repo: &Path, config: &Config, id: &str, record: Op
             Some(record) => all.with_postponed(record),
             None => all,
         };
-        if all.has_neighbours(id) { all.near(&[id.to_string()]).map(Some) } else { Ok(None) }
+        if all.has_neighbours(id) {
+            all.near(&[id.to_string()]).map(Some)
+        } else {
+            Ok(None)
+        }
     });
     match drawn {
         Ok(None) => String::new(),
         Ok(Some(text)) => format!("\n## Where this is in the plan\n\n{text}"),
-        Err(why) => format!("\n## Where this is in the plan\n\npdd cannot draw the plan: {}\n", crate::pull_request::plain(&why)),
+        Err(why) => format!(
+            "\n## Where this is in the plan\n\npdd cannot draw the plan: {}\n",
+            crate::pull_request::plain(&why)
+        ),
     }
 }
 
@@ -349,16 +407,32 @@ mod tests {
 
     fn node(id: &str, after: &[&str], state: State) -> Node {
         let after = after.iter().map(|a| a.to_string()).collect();
-        Node { id: id.into(), title: words_of(id), about: String::new(), kind: "step", state, after, row: 0, outputs: vec![] }
+        Node {
+            id: id.into(),
+            title: words_of(id),
+            about: String::new(),
+            kind: "step",
+            state,
+            after,
+            row: 0,
+            outputs: vec![],
+        }
     }
 
     #[test]
     fn a_box_waits_until_everything_before_it_is_done() {
         let rows = in_rows(vec![
-            node("last", &["b", "a"], State::Next), node("a", &[], State::Done), node("b", &["a"], State::Next), node("c", &["a"], State::You),
-        ]).unwrap();
+            node("last", &["b", "a"], State::Next),
+            node("a", &[], State::Done),
+            node("b", &["a"], State::Next),
+            node("c", &["a"], State::You),
+        ])
+        .unwrap();
         let said: Vec<(&str, usize, State)> = rows.iter().map(|n| (n.id.as_str(), n.row, n.state)).collect();
-        assert_eq!(said, [("a", 0, State::Done), ("c", 1, State::You), ("b", 1, State::Next), ("last", 2, State::Waits)]);
+        assert_eq!(
+            said,
+            [("a", 0, State::Done), ("c", 1, State::You), ("b", 1, State::Next), ("last", 2, State::Waits)]
+        );
     }
 
     #[test]
@@ -374,7 +448,11 @@ mod tests {
 
     #[test]
     fn the_part_around_a_box_has_only_its_neighbours_and_no_sign_of_mermaid_from_a_title() {
-        let mut nodes = vec![node("before", &[], State::Done), node("here", &["before"], State::Now), node("far", &["n0"], State::Waits)];
+        let mut nodes = vec![
+            node("before", &[], State::Done),
+            node("here", &["before"], State::Now),
+            node("far", &["n0"], State::Waits),
+        ];
         nodes.extend((0..7).map(|n| node(&format!("n{n}"), &["here"], State::Waits)));
         nodes[0].title = "A \"title\"] --> end; <b>".into();
         let text = Picture { title: String::new(), nodes }.near(&["here".into()]).unwrap();

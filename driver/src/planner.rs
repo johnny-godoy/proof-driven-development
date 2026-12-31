@@ -43,13 +43,15 @@ struct AllowedRepair {
 
 /// Read the text of `.pdd/repairs.toml`.
 fn read_allowed(text: &str) -> Result<Allowed, String> {
-    let json = check_toml(Path::new(REPAIRS_FILE), text, REPAIRS_SCHEMA).map_err(|p| format!("{REPAIRS_FILE}: {}", p[0].reason))?;
+    let json = check_toml(Path::new(REPAIRS_FILE), text, REPAIRS_SCHEMA)
+        .map_err(|p| format!("{REPAIRS_FILE}: {}", p[0].reason))?;
     serde_json::from_value(json).map_err(|e| format!("{REPAIRS_FILE}: {e}"))
 }
 
 /// Read the text of a proposal.
 pub(crate) fn read_proposal(text: &str) -> Result<Proposed, String> {
-    let json = check_toml(Path::new(PROPOSAL), text, REPAIR_SCHEMA).map_err(|p| format!("{PROPOSAL}: {}", p[0].reason))?;
+    let json =
+        check_toml(Path::new(PROPOSAL), text, REPAIR_SCHEMA).map_err(|p| format!("{PROPOSAL}: {}", p[0].reason))?;
     serde_json::from_value(json).map_err(|e| format!("{PROPOSAL}: {e}"))
 }
 
@@ -95,15 +97,25 @@ pub(crate) fn begin(
     let mut inputs = Vec::new();
     let mut put = |path: &str, text: &[u8]| -> Result<(), String> {
         let file = dir.path().join(path);
-        fs::create_dir_all(file.parent().unwrap_or(dir.path())).and_then(|()| fs::write(&file, text)).map_err(|e| format!("{path}: {e}"))?;
+        fs::create_dir_all(file.parent().unwrap_or(dir.path()))
+            .and_then(|()| fs::write(&file, text))
+            .map_err(|e| format!("{path}: {e}"))?;
         inputs.push(path.to_string());
         Ok(())
     };
     let why = record.pending.as_ref().map(|p| p.why.clone()).unwrap_or_default();
-    let log = record.failures_so_far().filter(|l| !why.contains(l.as_str())).map(|l| format!("\n\n# Its attempts\n\n{l}")).unwrap_or_default();
+    let log = record
+        .failures_so_far()
+        .filter(|l| !why.contains(l.as_str()))
+        .map(|l| format!("\n\n# Its attempts\n\n{l}"))
+        .unwrap_or_default();
     put("block.md", format!("# Why {} is stuck\n\n{why}{log}\n", record.operation).as_bytes())?;
     let repairs: Vec<String> = allowed.repair.iter().map(|r| format!("- `{}`: {}", r.name, r.does)).collect();
-    let known: Vec<&str> = kinds.iter().filter(|k| !k.gates.is_empty() && !KINDS.contains(&k.kind.as_str())).map(|k| k.kind.as_str()).collect();
+    let known: Vec<&str> = kinds
+        .iter()
+        .filter(|k| !k.gates.is_empty() && !KINDS.contains(&k.kind.as_str()))
+        .map(|k| k.kind.as_str())
+        .collect();
     let limits = format!(
         "# What a repair may do\n\n{}\n\nAt most {} new tasks.\n\nKinds of a task: {}\n\n# Paths that no new task may change\n\n{}\n",
         repairs.join("\n"),
@@ -117,16 +129,21 @@ pub(crate) fn begin(
     put("repair-schema.json", REPAIR_SCHEMA.as_bytes())?;
     for path in file_names(repo, &plan.commit)?.lines() {
         let is_text = [".md", ".toml"].iter().any(|end| path.ends_with(end));
-        if is_text && ["plan/operations/", "plan/units/", "decisions/", "requirements/"].iter().any(|d| path.starts_with(d)) {
+        if is_text
+            && ["plan/operations/", "plan/units/", "decisions/", "requirements/"].iter().any(|d| path.starts_with(d))
+        {
             put(path, &git_bytes(repo, &["show", &format!("{}:{path}", plan.commit)])?)?;
         }
     }
     // A repair can have added tasks that no commit has yet.
     for op in &plan.operations {
         if !dir.path().join(path_of(&op.id)).exists() {
-            let text = format!("id = {:?}\ntask = {:?}\noutputs = {:?}\nafter = {:?}\n", op.id, op.task, op.outputs, op.after);
+            let text =
+                format!("id = {:?}\ntask = {:?}\noutputs = {:?}\nafter = {:?}\n", op.id, op.task, op.outputs, op.after);
             let file = dir.path().join(path_of(&op.id));
-            fs::create_dir_all(file.parent().unwrap_or(dir.path())).and_then(|()| fs::write(&file, text)).map_err(|e| e.to_string())?;
+            fs::create_dir_all(file.parent().unwrap_or(dir.path()))
+                .and_then(|()| fs::write(&file, text))
+                .map_err(|e| e.to_string())?;
         }
     }
     let phase = record.phase;
@@ -173,7 +190,11 @@ pub(crate) fn proposal(planning: &Planning, end: WorkerEnd) -> Result<Proposed, 
         WorkerEnd::NoValidResult(ps) => Err(format!("its session left no valid result: {}", list(&ps))),
         WorkerEnd::Result(r) if r.status != "done" || !r.events.is_empty() || !r.open_questions.is_empty() => {
             let words = [r.open_questions, r.concerns, r.notes].concat();
-            Err(if words.is_empty() { "it found no repair".into() } else { format!("it found no repair, and it says: {}", words.join(" ")) })
+            Err(if words.is_empty() {
+                "it found no repair".into()
+            } else {
+                format!("it found no repair, and it says: {}", words.join(" "))
+            })
         }
         WorkerEnd::Result(_) => {
             let path = planning.dir.path().join(PROPOSAL);

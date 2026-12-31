@@ -34,12 +34,15 @@ use crate::gates::{clone_at, input_sha256, program_versions, result_name, run_ki
 use crate::git::{git, git_line};
 use crate::own_writes::{OwnWrites, CONTROLS};
 use crate::postponed::{commit_driver_files, driver_files, new_id, wrong_after, Postponed};
-use crate::repair::{Answered, Repair};
 use crate::receipts::{log_contents, verify_log, Receipt};
-use crate::unit_branch::{session_folder, same_files_with_message, take_changes, NotTaken};
+use crate::repair::{Answered, Repair};
+use crate::unit_branch::{same_files_with_message, session_folder, take_changes, NotTaken};
 use crate::unit_state::{UnitStep, CHECK};
 use crate::waits::{read_plan, Files, Wait};
-use crate::worker::{create_worktree, event_of, remove_worktree, write_session_files, Brief, AGENT_COPY, SCHEMA_COPY, SESSION_FILES, UNIT, WorkerEnd};
+use crate::worker::{
+    create_worktree, event_of, remove_worktree, write_session_files, Brief, WorkerEnd, AGENT_COPY, SCHEMA_COPY,
+    SESSION_FILES, UNIT,
+};
 use pdd_core::events::filter::filtered_step;
 use pdd_core::events::spec::{Filter, FilteredStep, Refusal, Tag};
 use pdd_core::gate_plan::spec::Verdict;
@@ -437,7 +440,8 @@ pub fn deliver(
     ev: Event,
     f: Facts,
 ) -> Result<Stepped, String> {
-    let state = state_of(&record.state).ok_or_else(|| format!("the record names an unknown state '{}'", record.state))?;
+    let state =
+        state_of(&record.state).ok_or_else(|| format!("the record names an unknown state '{}'", record.state))?;
     let op = Op { state, retries_left: record.retries_left, blocks: record.blocks };
     let name = event_name(&ev);
     let out = filtered_step(Filter { phase: record.phase }, op, Tag { phase: tag_phase }, ev, f);
@@ -491,7 +495,9 @@ fn why_blocked(event: &str, record: &OpRecord) -> String {
         }
         "GateFails" => format!("A gate fails and no retry is left:\n{log}"),
         "NeedInfo" => format!("The session asks for information, failed, or lists a deviation:\n{log}"),
-        "TimeoutOrBudgetSpent" => format!("The session ran past its timeout. Its worktree is kept.\n{log}").trim_end().into(),
+        "TimeoutOrBudgetSpent" => {
+            format!("The session ran past its timeout. Its worktree is kept.\n{log}").trim_end().into()
+        }
         "ResultFileWritten" if !log.is_empty() => log,
         "ResultFileWritten" => "The session left no valid result file.".into(),
         other => format!("The event {other} blocked the operation."),
@@ -553,7 +559,8 @@ fn commit_worktree(
         return Err(format!("git add: {}", String::from_utf8_lossy(&add.stderr)));
     }
     let missing = shown_by.filter(|line| {
-        line.starts_with("evidence/") && !git_line(worktree, &["ls-files", "-s", "--", line]).is_ok_and(|l| l.starts_with("100"))
+        line.starts_with("evidence/")
+            && !git_line(worktree, &["ls-files", "-s", "--", line]).is_ok_and(|l| l.starts_with("100"))
     });
     let shown_by = shown_by.filter(|_| missing.is_none());
     let head = git_line(worktree, &["rev-parse", "--verify", "HEAD^{commit}"])?;
@@ -612,7 +619,8 @@ fn checks_of(op: &Operation, gates: &[GateFile], folder: &Path) -> Option<String
         }
     }
     let list = commands.join(" and ");
-    (!commands.is_empty()).then(|| format!("Before you end, run in your folder: {list}. The driver runs the same check."))
+    (!commands.is_empty())
+        .then(|| format!("Before you end, run in your folder: {list}. The driver runs the same check."))
 }
 
 /// Prepare the worker session of the live phase: its worktree and its brief. A new worktree starts from `head`, or from
@@ -628,7 +636,9 @@ pub(crate) fn begin_session(
 ) -> Result<Start, String> {
     let phase = record.phase;
     let folder = match &op.step {
-        Some(step) => Some(Arc::new(session_folder(writes.repo(), &step.unit, step.position, &commit_of(record, step))?)),
+        Some(step) => {
+            Some(Arc::new(session_folder(writes.repo(), &step.unit, step.position, &commit_of(record, step))?))
+        }
         None => None,
     };
     let worktree = match &folder {
@@ -655,9 +665,8 @@ pub(crate) fn begin_session(
         change: None,
         decided: record.decided.clone(),
     };
-    let brief_path = write_session_files(&worktree, &brief, &agent.text).map_err(|ps| {
-        ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; ")
-    })?;
+    let brief_path = write_session_files(&worktree, &brief, &agent.text)
+        .map_err(|ps| ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "))?;
     let mark = new_mark(record);
     record.agent = Some(agent.used.clone());
     record.running = Some(mark.clone());
@@ -735,7 +744,8 @@ pub(crate) fn finish_session(
             Ok(Committed { commit, missing }) => {
                 invalid.extend(missing);
                 invalid.extend(forbidden_changes(repo, &base, &commit, &outputs)?);
-                let commit = if invalid.is_empty() { commit_driver_files(repo, &op.id, &commit, &own)? } else { commit };
+                let commit =
+                    if invalid.is_empty() { commit_driver_files(repo, &op.id, &commit, &own)? } else { commit };
                 let branch = format!("refs/heads/pdd/{}/{}", record.operation, start.brief.phase);
                 git_line(repo, &["update-ref", &branch, &commit])?;
                 record.last_commit = Some(commit);
@@ -912,7 +922,9 @@ impl GateJob {
         let round = if whole { Some(run_all(WHOLE_ROUND)?) } else { None };
         // `run_kind` just wrote it. A program below can run code of the candidate when it is asked for its version.
         let controls = fs::read(&controls).map_err(|e| format!("cannot read the record of the control runs: {e}"))?;
-        let ran = |g: &GateFile| run.runs.iter().chain(round.iter().flat_map(|r| &r.runs)).any(|r| r.name == g.name.as_bytes());
+        let ran = |g: &GateFile| {
+            run.runs.iter().chain(round.iter().flat_map(|r| &r.runs)).any(|r| r.name == g.name.as_bytes())
+        };
         let programs: Vec<&str> =
             self.gates.iter().filter(|g| ran(g)).filter_map(|g| g.command.first()).map(String::as_str).collect();
         let versions = program_versions(&programs, &self.repo, &self.commit, &self.base, &self.mark)?;
@@ -989,7 +1001,9 @@ pub(crate) fn finish_gates(
     }
     let mut survivors = Vec::new();
     let own = run.runs.iter().zip(&run.outputs).map(|r| (false, r));
-    for (of_the_round, (g, output)) in own.chain(round.iter().flat_map(|r| r.runs.iter().zip(&r.outputs)).map(|r| (true, r))) {
+    for (of_the_round, (g, output)) in
+        own.chain(round.iter().flat_map(|r| r.runs.iter().zip(&r.outputs)).map(|r| (true, r)))
+    {
         let name = String::from_utf8_lossy(&g.name).into_owned();
         let file = config.gates.iter().find(|f| f.name == name).ok_or("a gate of the run has no file")?;
         // Which instructions produced the change: the hash of the agent file, and the version of the plugin that has it.
@@ -1105,7 +1119,10 @@ pub(crate) fn check_record(repo: &Path, record: &OpRecord) -> Result<(), String>
     if steps.iter().rev().take(2).any(|s| *s == now) {
         return Ok(());
     }
-    Err(format!("the record of '{}' says {} in phase {}, but the log does not", record.operation, record.state, record.phase))
+    Err(format!(
+        "the record of '{}' says {} in phase {}, but the log does not",
+        record.operation, record.state, record.phase
+    ))
 }
 
 /// How `pdd answer` ended.
@@ -1166,15 +1183,21 @@ fn refused(repo: &Path, record: &OpRecord, owner: &OwnerRules, answer: &Answer) 
         return Ok(Some(AnswerEnd::NotValid(mistakes(&record.findings, answer, owner))));
     }
     // A wrong name in the file of the new task would stop every later run.
-    let after: Vec<String> = answer.findings.iter().flat_map(|d| match d {
-        Decision::Deferred { after, .. } => after.clone(),
-        _ => vec![],
-    }).collect();
+    let after: Vec<String> = answer
+        .findings
+        .iter()
+        .flat_map(|d| match d {
+            Decision::Deferred { after, .. } => after.clone(),
+            _ => vec![],
+        })
+        .collect();
     if after.is_empty() {
         return Ok(None);
     }
     if record.unit.is_some() {
-        return Ok(Some(AnswerEnd::NotValid(vec!["a problem of a unit cannot wait for a task yet: leave `after` out".into()])));
+        return Ok(Some(AnswerEnd::NotValid(vec![
+            "a problem of a unit cannot wait for a task yet: leave `after` out".into(),
+        ])));
     }
     let plan = read_plan(repo)?;
     let known = |name: &str| {

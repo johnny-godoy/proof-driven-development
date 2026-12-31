@@ -39,14 +39,19 @@ fn last_approval(repo: &Path) -> Result<Option<String>, String> {
 
 /// The scripts of the repository that the gate commands name.
 pub(crate) fn scripts(gates: &[GateFile]) -> Vec<&str> {
-    let words = gates.iter().flat_map(|g| &g.command).flat_map(|a| a.split(|c: char| c.is_whitespace() || "'\";|&()<>".contains(c)));
+    let words = gates
+        .iter()
+        .flat_map(|g| &g.command)
+        .flat_map(|a| a.split(|c: char| c.is_whitespace() || "'\";|&()<>".contains(c)));
     words.filter_map(|w| w.strip_prefix(BASE)?.strip_prefix('/')).collect()
 }
 
 /// The text of a statement without its status, which the driver changes itself. Only a person writes `reopened`, which ends an
 /// approval, so that one stays.
 fn without_status(text: Option<String>) -> Option<String> {
-    text.map(|t| t.lines().filter(|l| !l.starts_with("// pdd-status:") || l.contains("reopened")).collect::<Vec<_>>().join("\n"))
+    text.map(|t| {
+        t.lines().filter(|l| !l.starts_with("// pdd-status:") || l.contains("reopened")).collect::<Vec<_>>().join("\n")
+    })
 }
 
 fn is_protected(repo: &Path, scripts: &[&str], path: &str, old: &str, new: &str) -> Result<bool, String> {

@@ -159,7 +159,8 @@ fn a_new_project_gets_a_gate_that_judges_the_work_of_a_session() {
     assert!(matches!(end, RunEnd::Blocked { .. }), "{end:?}");
     let log = read_log(&dir.join("plan/events.jsonl")).unwrap();
     let results = log.entries.iter().map(|e| serde_json::from_slice::<Value>(&e.content).unwrap());
-    let results: Vec<_> = results.filter(|e| e["gate"] == "tests").map(|e| e["result"].as_str().unwrap().to_string()).collect();
+    let results: Vec<_> =
+        results.filter(|e| e["gate"] == "tests").map(|e| e["result"].as_str().unwrap().to_string()).collect();
     assert_eq!(results, ["pass", "fail", "fail", "fail"], "two retries, then a block");
     let status = Command::new("git").args(["status", "--porcelain"]).current_dir(&dir).output().unwrap();
     assert_eq!(String::from_utf8(status.stdout).unwrap(), "", "git ignores the files of the driver");
@@ -219,7 +220,10 @@ fn a_file_that_exists_stays_and_its_new_content_is_printed() {
     assert!(before.iter().all(|(file, text)| after[file] == *text));
     assert!(done.has_gate && done.written.len() == 8, "{done:?}");
     let not_written: BTreeMap<_, _> = done.not_written.iter().map(|n| (n.file.as_str(), n.content.as_str())).collect();
-    assert_eq!(not_written[".gitignore"], "# Files of pdd that nobody commits\n.pdd/work/\n!plan/operations/\n!plan/units/\n!plan/steps.toml\n");
+    assert_eq!(
+        not_written[".gitignore"],
+        "# Files of pdd that nobody commits\n.pdd/work/\n!plan/operations/\n!plan/units/\n!plan/steps.toml\n"
+    );
     assert!(not_written["pdd.toml"].contains("code = 2"));
     assert!(done.warnings[0].contains("files in plan/"));
     assert!(done.report().1);
@@ -285,7 +289,8 @@ fn a_link_in_the_commit_leads_no_write_out_of_the_project() {
     let control = dir.join(".pdd/controls/tests/broken-file");
     for path in ["data/link.txt", "way/new.txt"] {
         fs::write(control.join("path"), path).unwrap();
-        let out = Command::new("sh").arg(dir.join(".pdd/run_tests.sh")).arg(TEST).current_dir(&control).output().unwrap();
+        let out =
+            Command::new("sh").arg(dir.join(".pdd/run_tests.sh")).arg(TEST).current_dir(&control).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{path}: {out:?}");
     }
     assert_eq!(content(&outside), BTreeMap::from([("file".to_string(), b"precious".to_vec())]));
@@ -411,20 +416,38 @@ fn a_project_that_ignores_the_files_of_the_gate_is_told() {
 
 /// Everything that pdd can bring.
 fn everything() -> Wanted {
-    Wanted { parts: Parts { proofs: true, visible: vec!["src/pages/".into(), "a \"file\".html".into()], ci: Some(Ci::GitHub) }, ..wanted() }
+    Wanted {
+        parts: Parts {
+            proofs: true,
+            visible: vec!["src/pages/".into(), "a \"file\".html".into()],
+            ci: Some(Ci::GitHub),
+        },
+        ..wanted()
+    }
 }
 
 #[test]
 fn a_project_gets_the_files_of_the_parts_that_it_wants() {
     let dir = project("parts");
     let done = prepare(&dir, &everything()).unwrap();
-    assert!(done.report().1 && done.not_written.is_empty() && done.held_back.is_empty() && done.warnings.is_empty(), "{done:?}");
-    for file in ["core/src/lib.rs", ".github/workflows/evidence.yml", ".pdd/ci_setup.sh", ".pdd/controls/shown/accept-reason/head/page.py"] {
+    assert!(
+        done.report().1 && done.not_written.is_empty() && done.held_back.is_empty() && done.warnings.is_empty(),
+        "{done:?}"
+    );
+    for file in [
+        "core/src/lib.rs",
+        ".github/workflows/evidence.yml",
+        ".pdd/ci_setup.sh",
+        ".pdd/controls/shown/accept-reason/head/page.py",
+    ] {
         assert!(done.written.iter().any(|f| f == file), "{file}: {:?}", done.written);
     }
     let kinds = done.check.as_ref().unwrap();
     assert_eq!(kinds[0].gates, ["shown", "approved", "tests", "claims"]);
-    assert!(kinds.iter().all(|k| k.kind == "code" || !k.gates.is_empty()), "each step of a unit has its gate: {kinds:?}");
+    assert!(
+        kinds.iter().all(|k| k.kind == "code" || !k.gates.is_empty()),
+        "each step of a unit has its gate: {kinds:?}"
+    );
     let now = content(&dir);
     let text = |file: &str| String::from_utf8(now[file].clone()).unwrap();
     let trusted: toml::Table = text("trusted.toml").parse().unwrap();
@@ -453,7 +476,11 @@ fn a_project_gets_the_files_of_the_parts_that_it_wants() {
 fn pdd_takes_the_ci_that_belongs_to_the_address_of_the_repository() {
     let mut w = wanted();
     w.parts.ci = None;
-    for (n, url, github) in [(0, "git@github.com:a/b.git", true), (1, "https://git.example.org/github/b", false), (2, "git@gitlab.com:a/b.git", false)] {
+    for (n, url, github) in [
+        (0, "git@github.com:a/b.git", true),
+        (1, "https://git.example.org/github/b", false),
+        (2, "git@gitlab.com:a/b.git", false),
+    ] {
         let dir = project(&format!("address-{n}"));
         git(&dir, &["remote", "add", "a", "https://github.com/a/fork"]);
         git(&dir, &["remote", "add", "origin", url]);
@@ -468,7 +495,11 @@ fn pdd_takes_the_ci_that_belongs_to_the_address_of_the_repository() {
 #[test]
 fn files_of_the_owner_stay_beside_the_ones_of_pdd() {
     let dir = project("own-files");
-    for (file, text) in [("Cargo.toml", "[workspace]\n"), (".github/PULL_REQUEST_TEMPLATE.md", "mine\n"), ("trusted.toml", "mine = 1\n")] {
+    for (file, text) in [
+        ("Cargo.toml", "[workspace]\n"),
+        (".github/PULL_REQUEST_TEMPLATE.md", "mine\n"),
+        ("trusted.toml", "mine = 1\n"),
+    ] {
         write(&dir, file, text);
     }
     commit(&dir);

@@ -45,7 +45,10 @@ fn usage() -> String {
 #[test]
 fn the_plugin_has_the_six_skills_and_each_command_in_them_exists() {
     let skills = all();
-    assert_eq!(skills.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["answer", "handoff", "interview", "run", "setup", "task"]);
+    assert_eq!(
+        skills.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(),
+        ["answer", "handoff", "interview", "run", "setup", "task"]
+    );
     let (usage, mut found) = (usage(), 0);
     for (name, text) in &skills {
         assert!(text.starts_with(&format!("---\nname: {name}\ndescription: ")), "{name}");
@@ -119,8 +122,12 @@ fn the_run_skill_explains_every_end_that_the_program_prints() {
     let printed: BTreeSet<&str> =
         source.split("\"end\": \"").skip(1).map(|s| s.split('"').next().unwrap()).filter(|e| *e != "plan").collect();
     let text = skill("run");
-    let explained: BTreeSet<&str> =
-        text.lines().filter_map(|l| l.strip_prefix("| `")).map(|l| l.split('`').next().unwrap()).filter(|e| *e != "end").collect();
+    let explained: BTreeSet<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("| `"))
+        .map(|l| l.split('`').next().unwrap())
+        .filter(|e| *e != "end")
+        .collect();
     assert_eq!(explained, printed);
 }
 
@@ -130,7 +137,11 @@ fn project(test: &str) -> PathBuf {
     let dir = empty(test);
     let task = block(&skill("task"), "toml");
     let later = task.replace("\"reject-empty-names\"", "\"later\"") + "after = [\"reject-empty-names\"]\n";
-    write(&dir, "pdd.toml", "[budgets.retries]\ncode = 0\n[worker]\ncommand = [\"true\"]\n[review]\nreviewer = false\n");
+    write(
+        &dir,
+        "pdd.toml",
+        "[budgets.retries]\ncode = 0\n[worker]\ncommand = [\"true\"]\n[review]\nreviewer = false\n",
+    );
     write(&dir, ".claude/agents/implementer.md", "Work.\n");
     write(&dir, ".gitignore", "plan/*\n!plan/operations/\n.pdd/work/\n");
     write(&dir, "plan/operations/reject-empty-names.toml", &task);
@@ -213,11 +224,34 @@ fn the_setup_skill_names_the_fields_and_the_ends_of_an_update() {
     let not_done = pdd(&dir, &["update"]);
     names("setup", &not_done, &["update", "reason"]);
     write(&dir, ".git/broken", "x");
-    let options = ["init", "--test", "test ! -f broken || { echo no; exit 1; }", "--broken", ".git/broken", "--as", "broken", "--says", "no"];
+    let options = [
+        "init",
+        "--test",
+        "test ! -f broken || { echo no; exit 1; }",
+        "--broken",
+        ".git/broken",
+        "--as",
+        "broken",
+        "--says",
+        "no",
+    ];
     pdd(&dir, &options);
     commit(&dir);
     let done = pdd(&dir, &["update"]);
-    let fields = ["update", "from", "to", "written", "joined", "conflicts", "removed", "left", "not_written", "held_back", "warnings", "next"];
+    let fields = [
+        "update",
+        "from",
+        "to",
+        "written",
+        "joined",
+        "conflicts",
+        "removed",
+        "left",
+        "not_written",
+        "held_back",
+        "warnings",
+        "next",
+    ];
     names("setup", &done, &fields);
     assert_eq!((&not_done["update"], &done["update"]), (&"not done".into(), &"done".into()));
     let part = &text[text.find("<update>").unwrap()..];
@@ -230,7 +264,8 @@ fn the_setup_skill_names_the_fields_and_the_ends_of_an_update() {
 fn the_setup_skill_names_the_fields_and_the_ends_of_init() {
     let dir = project("init");
     write(&dir, ".git/broken", "x");
-    let options = ["init", "--test", "test ! -f broken || { echo no; exit 1; }", "--broken", ".git/broken", "--as", "broken"];
+    let options =
+        ["init", "--test", "test ! -f broken || { echo no; exit 1; }", "--broken", ".git/broken", "--as", "broken"];
     let text = skill("setup");
     let not_done = pdd(&dir, &options);
     names("setup", &not_done, &["init", "reason", "output"]);
@@ -288,10 +323,14 @@ fn the_plugin_has_the_instructions_of_every_position_of_a_unit() {
         let text = fs::read_to_string(agents.join(format!("{name}.md"))).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(text.starts_with(&format!("---\nname: {name}\ndescription: ")), "{name}");
         for needed in ["result_file", "result_schema", "need-info"] {
-            assert!(name == "reviewer" && needed == "need-info" || text.contains(needed), "{name} does not say {needed}");
+            assert!(
+                name == "reviewer" && needed == "need-info" || text.contains(needed),
+                "{name} does not say {needed}"
+            );
         }
         let example = text.split("<example>\n").nth(1).unwrap().split("\n</example>").next().unwrap();
-        let example: serde_json::Value = serde_json::from_str(&example.replace('\n', "")).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let example: serde_json::Value =
+            serde_json::from_str(&example.replace('\n', "")).unwrap_or_else(|e| panic!("{name}: {e}"));
         let schema = fs::read_to_string(agents.join("../../.pdd/schemas/result.schema.json")).unwrap();
         let schema: serde_json::Value = serde_json::from_str(&schema).unwrap();
         assert!(jsonschema::is_valid(&schema, &example), "{name}: its example is no valid result");
@@ -376,8 +415,11 @@ fn a_ready_program_is_installed_only_with_the_hash_of_the_list() {
     let version = env!("CARGO_PKG_VERSION");
     // The list has a line for each target of the script, or none before the first release.
     let script = fs::read_to_string(setup.join("install_pdd.sh")).unwrap();
-    let mut targets: Vec<&str> =
-        script.lines().filter_map(|l| l.split_once(") target=")?.1.strip_suffix(" ;;")).filter(|t| *t != "none").collect();
+    let mut targets: Vec<&str> = script
+        .lines()
+        .filter_map(|l| l.split_once(") target=")?.1.strip_suffix(" ;;"))
+        .filter(|t| *t != "none")
+        .collect();
     targets.sort();
     let list = fs::read_to_string(setup.join("programs.sha256")).unwrap();
     let lines: Vec<&str> = list.lines().filter(|l| !l.starts_with('#')).collect();
@@ -387,7 +429,14 @@ fn a_ready_program_is_installed_only_with_the_hash_of_the_list() {
     assert!(targets.len() == 4 && (names.is_empty() || names == want), "{names:?}");
 
     let dir = empty("install");
-    let sh = |text: &str| Command::new("sh").args(["-c", text]).current_dir(&dir).env("PDD_DOWNLOADS", format!("file://{}", dir.display())).output().unwrap();
+    let sh = |text: &str| {
+        Command::new("sh")
+            .args(["-c", text])
+            .current_dir(&dir)
+            .env("PDD_DOWNLOADS", format!("file://{}", dir.display()))
+            .output()
+            .unwrap()
+    };
     write(&dir, "pdd", "#!/bin/sh\necho a stand-in\n");
     let made = sh(&format!(
         "chmod +x pdd && mkdir v9.9.9 && for t in {}; do tar -czf v9.9.9/pdd-v9.9.9-$t.tar.gz pdd; done && cd v9.9.9 && \
@@ -395,7 +444,9 @@ fn a_ready_program_is_installed_only_with_the_hash_of_the_list() {
         targets.join(" ")
     ));
     assert!(made.status.success(), "{made:?}");
-    let install = |version: &str, list: &str| sh(&format!("sh '{}' {version} {list} bin", setup.join("install_pdd.sh").display()));
+    let install = |version: &str, list: &str| {
+        sh(&format!("sh '{}' {version} {list} bin", setup.join("install_pdd.sh").display()))
+    };
     assert_eq!(install("9.9.8", "list").status.code(), Some(3), "a version that is not on the list");
     assert_eq!(install("9.9.9", "no-list").status.code(), Some(3), "a project without a list");
     sh("sed 's/^......../00000000/' list > wrong");

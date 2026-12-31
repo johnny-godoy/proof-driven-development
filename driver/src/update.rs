@@ -10,7 +10,9 @@
 use crate::config::{check_toml, load, Problem};
 use crate::gates::TempDir;
 use crate::git::{git, git_bytes, git_line};
-use crate::init::{core_is_ours, existing, has_place, has_own_format, ignore_lines, is_tool, new_file, write_new, NewFile, NotWritten};
+use crate::init::{
+    core_is_ours, existing, has_own_format, has_place, ignore_lines, is_tool, new_file, write_new, NewFile, NotWritten,
+};
 use crate::init::{SCRIPT, SCRIPT_TEXT};
 use crate::start::{check, KindPlan};
 use crate::template::{self, is_of_the_owner, Ci, Parts};
@@ -123,7 +125,10 @@ pub struct Updated {
 enum Step {
     /// The new text goes there as it is.
     Write,
-    Join { text: Vec<u8>, conflict: bool },
+    Join {
+        text: Vec<u8>,
+        conflict: bool,
+    },
     Remove,
     Leave(&'static str),
     CannotWrite,
@@ -186,20 +191,30 @@ pub fn update(repo: &Path) -> Result<Updated, String> {
 }
 
 /// The same with the files of another version, for the tests.
-pub fn update_to(repo: &Path, version: &str, files_of: impl Fn(&Parts, Ci) -> Vec<(String, Vec<u8>)>) -> Result<Updated, String> {
+pub fn update_to(
+    repo: &Path,
+    version: &str,
+    files_of: impl Fn(&Parts, Ci) -> Vec<(String, Vec<u8>)>,
+) -> Result<Updated, String> {
     let repo = &fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
     let top = git_line(repo, &["rev-parse", "--show-toplevel"])?;
     if fs::canonicalize(&top).ok().as_deref() != Some(repo) {
         return Err(format!("run this in the top directory of the repository: {top}"));
     }
-    let record = record_of(repo)?.ok_or_else(|| format!("{RECORD} is not there: prepare the project with pdd init first"))?;
+    let record =
+        record_of(repo)?.ok_or_else(|| format!("{RECORD} is not there: prepare the project with pdd init first"))?;
     if numbers(&record.version) > numbers(version) {
-        return Err(format!("pdd {} wrote the files of this project, and this is pdd {version}: install the newer one", record.version));
+        return Err(format!(
+            "pdd {} wrote the files of this project, and this is pdd {version}: install the newer one",
+            record.version
+        ));
     }
     let changed = git_bytes(repo, &["status", "--porcelain", "--untracked-files=all"])?;
     if !changed.is_empty() {
         let list = String::from_utf8_lossy(&changed).lines().take(5).collect::<Vec<_>>().join(", ");
-        return Err(format!("some changes are in no commit: {list}. Commit or stash them, so you can take the update back"));
+        return Err(format!(
+            "some changes are in no commit: {list}. Commit or stash them, so you can take the update back"
+        ));
     }
 
     let has = &record.parts;
@@ -238,7 +253,9 @@ pub fn update_to(repo: &Path, version: &str, files_of: impl Fn(&Parts, Ci) -> Ve
             }
             (Some(_), None) => Step::Leave("you removed it"),
             (None, there) => match (there, existing(repo, file)) {
-                (None, None) if path.starts_with("core/") && !core_fits => Step::Leave("the directory core/ holds something else"),
+                (None, None) if path.starts_with("core/") && !core_fits => {
+                    Step::Leave("the directory core/ holds something else")
+                }
                 (None, None) if has_own_format(repo, path) => Step::Leave("you have your own format"),
                 (None, None) => Step::Write,
                 _ if is_of_the_owner(path) => Step::Nothing,
@@ -250,13 +267,21 @@ pub fn update_to(repo: &Path, version: &str, files_of: impl Fn(&Parts, Ci) -> Ve
         };
         steps.push((file, step));
     }
-    let gone: Vec<NewFile> = record.files.keys().filter(|p| !is_of_the_owner(p) && !new.iter().any(|f| f.path == **p)).map(|p| new_file(p.as_str(), "")).collect();
+    let gone: Vec<NewFile> = record
+        .files
+        .keys()
+        .filter(|p| !is_of_the_owner(p) && !new.iter().any(|f| f.path == **p))
+        .map(|p| new_file(p.as_str(), ""))
+        .collect();
     for file in &gone {
-        steps.push((file, match head.get(&file.path) {
-            None => Step::Nothing,
-            Some(now) if now.as_ref() == record.files.get(&file.path) => Step::Remove,
-            Some(_) => Step::Leave("pdd does not use it any more, and you changed it"),
-        }));
+        steps.push((
+            file,
+            match head.get(&file.path) {
+                None => Step::Nothing,
+                Some(now) if now.as_ref() == record.files.get(&file.path) => Step::Remove,
+                Some(_) => Step::Leave("pdd does not use it any more, and you changed it"),
+            },
+        ));
     }
 
     // The gates and CI call the tools, and nobody tried a mix of old and new ones. So then no file changes.
@@ -277,7 +302,9 @@ pub fn update_to(repo: &Path, version: &str, files_of: impl Fn(&Parts, Ci) -> Ve
     let mut files = record.files.clone();
     let put = |path: &str, text: &[u8]| -> Result<(), String> {
         if !has_place(repo, path) {
-            return Err(format!("{path} is behind a link or a file. Take the update back with git stash --include-untracked"));
+            return Err(format!(
+                "{path} is behind a link or a file. Take the update back with git stash --include-untracked"
+            ));
         }
         if repo.join(path).exists() {
             fs::write(repo.join(path), text).map_err(|e| format!("{path}: {e}"))
@@ -332,9 +359,9 @@ pub fn update_to(repo: &Path, version: &str, files_of: impl Fn(&Parts, Ci) -> Ve
                 }
                 done.left.push(Left { file: path, why });
             }
-            Step::CannotWrite => {
-                done.not_written.push(NotWritten { file: path, content: String::from_utf8_lossy(&file.content).into_owned() })
-            }
+            Step::CannotWrite => done
+                .not_written
+                .push(NotWritten { file: path, content: String::from_utf8_lossy(&file.content).into_owned() }),
             Step::Accept => {
                 files.insert(path.clone(), hash_of[path.as_str()].clone());
             }
@@ -368,7 +395,8 @@ pub fn update_to(repo: &Path, version: &str, files_of: impl Fn(&Parts, Ci) -> Ve
 impl Updated {
     /// The report as JSON, and whether the project is ready.
     pub fn report(&self) -> (serde_json::Value, bool) {
-        let ready = self.conflicts.is_empty() && self.not_written.is_empty() && self.held_back.is_empty() && self.check.is_ok();
+        let ready =
+            self.conflicts.is_empty() && self.not_written.is_empty() && self.held_back.is_empty() && self.check.is_ok();
         let nothing = [&self.written, &self.joined, &self.removed].iter().all(|l| l.is_empty());
         let next = if !self.conflicts.is_empty() {
             "you and the new version changed the same place: decide in each file of conflicts, and remove the marks of git"
@@ -403,6 +431,10 @@ mod tests {
 
     #[test]
     fn a_version_is_compared_by_its_numbers() {
-        assert!(numbers("0.10.0") > numbers("0.9.2") && numbers("1.0.0") > numbers("0.99.0") && numbers("0.1.0") == numbers("0.1.0"));
+        assert!(
+            numbers("0.10.0") > numbers("0.9.2")
+                && numbers("1.0.0") > numbers("0.99.0")
+                && numbers("0.1.0") == numbers("0.1.0")
+        );
     }
 }

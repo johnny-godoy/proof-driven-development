@@ -12,10 +12,16 @@ struct Project {
     repo: PathBuf,
 }
 
-const LIB: &str = "use vstd::prelude::*;\nverus! {\npub mod statements;\npub mod alpha;\npub mod beta;\npub mod gamma;\n}\n";
+const LIB: &str =
+    "use vstd::prelude::*;\nverus! {\npub mod statements;\npub mod alpha;\npub mod beta;\npub mod gamma;\n}\n";
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@invalid"]).args(args).current_dir(dir).output().unwrap();
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@invalid"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -77,7 +83,8 @@ impl Project {
         self.commit("a change");
         let _ = fs::remove_file(self.root.join("ran"));
         let checked = check_change(&self.repo, "main").unwrap();
-        let mut ran: Vec<String> = fs::read_to_string(self.root.join("ran")).unwrap_or_default().lines().map(str::to_string).collect();
+        let mut ran: Vec<String> =
+            fs::read_to_string(self.root.join("ran")).unwrap_or_default().lines().map(str::to_string).collect();
         ran.sort();
         (ran, checked)
     }
@@ -85,7 +92,8 @@ impl Project {
 
 /// The gates of the last check, for each of these units.
 fn of(units: &[&str]) -> Vec<String> {
-    let mut all: Vec<String> = units.iter().flat_map(|u| ["code", "kill", "spec"].map(|s| format!("unit-{s} {u}"))).collect();
+    let mut all: Vec<String> =
+        units.iter().flat_map(|u| ["code", "kill", "spec"].map(|s| format!("unit-{s} {u}"))).collect();
     all.sort();
     all
 }
@@ -95,7 +103,11 @@ fn with_tests(units: &[&str]) -> Vec<String> {
 }
 
 fn result<'a>(c: &'a Checked, gate: &str, unit: Option<&str>) -> &'a str {
-    &c.rows.iter().find(|r| r.gate == gate && r.unit.as_deref() == unit).unwrap_or_else(|| panic!("no row {gate}: {c:?}")).result
+    &c.rows
+        .iter()
+        .find(|r| r.gate == gate && r.unit.as_deref() == unit)
+        .unwrap_or_else(|| panic!("no row {gate}: {c:?}"))
+        .result
 }
 
 #[test]
@@ -155,7 +167,8 @@ fn a_change_cannot_loosen_its_own_checks() {
     assert!(!checked.passed && result(&checked, "tests", None) == "fail");
     assert!(checked.notes.iter().any(|n| n.contains("the new ones count after the merge")), "{:?}", checked.notes);
     assert!(as_markdown(&checked).contains("the file bad is here"));
-    let careful = "Read these files with care, because they decide what counts as checked: .pdd/gates/tests.toml, gate.sh";
+    let careful =
+        "Read these files with care, because they decide what counts as checked: .pdd/gates/tests.toml, gate.sh";
     assert!(checked.notes.iter().any(|n| n == careful), "{:?}", checked.notes);
 }
 
@@ -203,7 +216,11 @@ fn a_commit_over_the_limit_needs_a_reason() {
     let checked = p.check().1;
     assert!(!checked.passed);
     let row = checked.rows.iter().find(|r| r.gate == "commit size").unwrap();
-    assert!(row.output.contains("\"a change\" changes 22 lines, and the most is 10") && row.output.lines().count() == 1, "{}", row.output);
+    assert!(
+        row.output.contains("\"a change\" changes 22 lines, and the most is 10") && row.output.lines().count() == 1,
+        "{}",
+        row.output
+    );
 
     // What does not count: a lock file, a file of pdd, a moved file, a file that is no text, two small commits, a merge.
     change();
@@ -224,13 +241,20 @@ fn a_commit_over_the_limit_needs_a_reason() {
     assert_eq!(result(&p.check().1, "commit size", None), "pass");
 
     // A reason counts only as a trailer, and the reader sees it.
-    for (message, want) in [("big\n\nLarge-Commit: a table of codes", "pass"), ("big\n\nLarge-Commit:", "fail"), ("Large-Commit: x\n\nbig", "fail")] {
+    for (message, want) in [
+        ("big\n\nLarge-Commit: a table of codes", "pass"),
+        ("big\n\nLarge-Commit:", "fail"),
+        ("Large-Commit: x\n\nbig", "fail"),
+    ] {
         change();
         p.write("docs/codes.md", &lines(30));
         p.commit(message);
         let checked = p.check().1;
         assert_eq!(result(&checked, "commit size", None), want, "{message}");
-        assert_eq!(checked.notes.iter().any(|n| n.contains("changes 30 lines. Its reason: a table of codes")), want == "pass");
+        assert_eq!(
+            checked.notes.iter().any(|n| n.contains("changes 30 lines. Its reason: a table of codes")),
+            want == "pass"
+        );
     }
     // A limit of nothing is an error, and does not switch the check off.
     change();
@@ -336,11 +360,17 @@ fn the_command_prints_the_table_and_its_exit_code_says_whether_the_change_passes
     p.write("docs/guide.md", "x");
     p.commit("a change");
     let (said, code) = run();
-    assert!(code == Some(0) && said.contains("| left out | tests |") && said.ends_with("This change passes.\n"), "{said}");
+    assert!(
+        code == Some(0) && said.contains("| left out | tests |") && said.ends_with("This change passes.\n"),
+        "{said}"
+    );
     p.write("bad", "x");
     p.commit("a bad change");
     let (said, code) = run();
-    assert!(code == Some(1) && said.contains("| fail | tests |") && said.ends_with("This change does not pass.\n"), "{said}");
+    assert!(
+        code == Some(1) && said.contains("| fail | tests |") && said.ends_with("This change does not pass.\n"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -348,7 +378,10 @@ fn a_gate_of_the_whole_project_gets_the_commit_where_the_change_left_the_base() 
     let p = Project::new("fork-commit");
     git(&p.repo, &["checkout", "-q", "main"]);
     // It fails when the change, as this gate sees it, holds the file of somebody else.
-    p.write("gate.sh", "[ ! -e bad ] || exit 1\n[ -e IS_CONTROL ] || ! git diff --name-only \"$PDD_STEP_BASE\" HEAD | grep somebody\n");
+    p.write(
+        "gate.sh",
+        "[ ! -e bad ] || exit 1\n[ -e IS_CONTROL ] || ! git diff --name-only \"$PDD_STEP_BASE\" HEAD | grep somebody\n",
+    );
     p.commit("a gate that looks at the change");
     git(&p.repo, &["checkout", "-q", "-B", "change"]);
     git(&p.repo, &["checkout", "-q", "main"]);

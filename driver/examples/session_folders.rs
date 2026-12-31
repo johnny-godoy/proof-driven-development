@@ -23,7 +23,8 @@ fn main() {
     let build = &|position| {
         let folder = session_folder(repo, &unit, position, &head).unwrap();
         let mut verus = Command::new(&verus);
-        let out = verus.current_dir(folder.path()).args(["--crate-type=lib", "--no-verify", "core/src/lib.rs"]).output();
+        let out =
+            verus.current_dir(folder.path()).args(["--crate-type=lib", "--no-verify", "core/src/lib.rs"]).output();
         let out = out.unwrap();
         assert!(out.status.success(), "{position:?} cannot build: {}", String::from_utf8_lossy(&out.stderr));
     };

@@ -293,7 +293,8 @@ fn read_named<T: serde::de::DeserializeOwned>(
 /// Check the text of a `pdd.toml`. `path` is for messages.
 pub(crate) fn read_project(path: &Path, text: &str) -> Result<Project, Vec<Problem>> {
     let json = check_toml(path, text, PDD_SCHEMA)?;
-    serde_json::from_value(json).map_err(|e| vec![problem(path, format!("schema passed but the driver cannot read it: {e}"))])
+    serde_json::from_value(json)
+        .map_err(|e| vec![problem(path, format!("schema passed but the driver cannot read it: {e}"))])
 }
 
 /// Everything the driver read at start, in a fixed order: the gate files sorted by file name.
@@ -323,14 +324,17 @@ fn read_checked(path: &Path, schema: &str) -> Result<serde_json::Value, Vec<Prob
 /// Check the text of one TOML file against `schema`. `path` is for messages.
 pub(crate) fn check_toml(path: &Path, text: &str, schema: &str) -> Result<serde_json::Value, Vec<Problem>> {
     let value: toml::Value = toml::from_str(text).map_err(|e| vec![problem(path, format!("not valid TOML: {e}"))])?;
-    let json = serde_json::to_value(value).map_err(|e| vec![problem(path, format!("not representable as JSON: {e}"))])?;
+    let json =
+        serde_json::to_value(value).map_err(|e| vec![problem(path, format!("not representable as JSON: {e}"))])?;
     let schema: serde_json::Value = serde_json::from_str(schema).expect("the committed schema is valid JSON");
     let validator = jsonschema::validator_for(&schema).expect("the committed schema is a valid JSON schema");
-    let errors: Vec<Problem> = validator
-        .iter_errors(&json)
-        .map(|e| problem(path, format!("schema: {e} at '{}'", e.instance_path)))
-        .collect();
-    if errors.is_empty() { Ok(json) } else { Err(errors) }
+    let errors: Vec<Problem> =
+        validator.iter_errors(&json).map(|e| problem(path, format!("schema: {e} at '{}'", e.instance_path))).collect();
+    if errors.is_empty() {
+        Ok(json)
+    } else {
+        Err(errors)
+    }
 }
 
 /// Read `pdd.toml` and every `.pdd/gates/*.toml` under `repo`, check each against its schema, and check that no two
@@ -390,5 +394,9 @@ pub fn load(repo: &Path) -> Result<Config, Vec<Problem>> {
 
     problems.extend(crate::start::scripts_outside_base(repo, &gates));
 
-    if problems.is_empty() { Ok(Config { project, gates }) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(Config { project, gates })
+    } else {
+        Err(problems)
+    }
 }
