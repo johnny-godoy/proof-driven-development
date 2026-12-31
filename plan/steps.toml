@@ -130,6 +130,13 @@ after = ["planner"]
 state = "done"
 
 [[step]]
+id = "progress-of-ci"
+title = "The progress of CI in the pull request"
+about = "One comment says how far CI is, and shows the error of a failed job at once."
+after = ["fast-ci"]
+state = "done"
+
+[[step]]
 id = "postponed-problems-of-units"
 title = "Postponed problems of units"
 about = "A problem that you postpone in a unit becomes a task too."

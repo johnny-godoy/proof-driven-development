@@ -29,6 +29,7 @@ There is no release yet, so "has it" means that it is in the program or in the p
 | A check in CI that the approved text of a unit did not change: its statements, its spec and the wrong versions that they refuse | The gate `approved`, after `pdd init --proofs` |
 | The table of claims, with the strength of the evidence for each one, and a gate that refuses a wrong table | `pdd claims`, after `pdd init --proofs` |
 | CI that runs only what a change can affect, with one table that says why | `pdd ci`, and the workflow that `pdd init` writes |
+| One comment on each pull request that says how far CI is, and shows the error of a failed job at once | The workflow `progress.yml`, after `pdd init` for a project on GitHub. In a private repository you switch it on, because it uses minutes. GitLab shows the same by itself in the merge request |
 | A visible change says how it is shown, and the evidence is in the pull request | The gate `shown`, the field `shown_by` in the result of a session, and the workflow `evidence.yml`, after `pdd init --visible PATH` |
 | What a script prints becomes a video of a terminal, with captions, at the top of the evidence. Tools for a video of your own are there too | The workflow `evidence.yml` and `.pdd/tools/page_check/` |
 | A check in a real browser that a page of the project works for everyone: keyboard, contrast, names, narrow screens | `.pdd/tools/page_check/check.mjs`, after `pdd init --visible PATH`. A session runs it in its evidence script |

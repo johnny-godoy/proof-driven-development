@@ -1,0 +1,39 @@
+# Shows how far CI is in one comment on the pull request, and what failed as soon as it fails. It covers every workflow of the
+# project. It checks nothing, and nothing waits for it. After you run a failed job again, run this one again too.
+# It runs as long as the others do. That is free in a public repository. In a private one it uses minutes of your plan, so there it
+# runs only when you set the variable PDD_PROGRESS to true (Settings, Secrets and variables, Actions, Variables).
+name: progress
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # This job can write a comment. So it runs nothing of the change: its script comes from the base branch, and it reads the names
+  # and the logs of the other jobs as data. A pull request from a fork gets no such right.
+  progress:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository
+      && (!github.event.repository.private || vars.PDD_PROGRESS == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Keep the comment up to date until the others end
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The pull request that brings the template has no such script in its base.
+          if [ ! -f .pdd/tools/ci_progress.py ]; then echo "the comment comes from the next pull request on"; exit 0; fi
+          python3 -I .pdd/tools/ci_progress.py

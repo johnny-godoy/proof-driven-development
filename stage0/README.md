@@ -43,6 +43,9 @@ python3 stage0/run.py --base origin/main
 
 CI (`.github/workflows/stage0.yml`) runs the self-test first, then the gates against the pull request base.
 
+While CI runs, `ci_progress.py` keeps one comment on the pull request up to date (`progress.yml`): how far the jobs are, and the lines
+before the first error of a failed job. It checks nothing, and no job waits for it.
+
 A pull request leaves out the slow jobs that it cannot affect (proposal 0017): `changed.py` has the lists of harmless files, and a
 file on no list runs everything. CI takes the lists from the base branch. A push to `main` always runs everything.
 

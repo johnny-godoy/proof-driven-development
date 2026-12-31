@@ -43,6 +43,9 @@ fn is_wanted(path: &str, parts: &Parts, ci: Ci) -> bool {
     if path.starts_with(".github/") {
         return ci == Ci::GitHub && (visible || path != ".github/workflows/evidence.yml");
     }
+    if path == ".pdd/tools/ci_progress.py" {
+        return ci == Ci::GitHub;
+    }
     if path == GITLAB_CI || path.starts_with(".gitlab/") {
         return ci == Ci::GitLab;
     }

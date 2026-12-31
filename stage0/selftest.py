@@ -43,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import ci_progress  # noqa: E402
 import evidence  # noqa: E402
 from changed import JOBS, affected, changed_files, needed, tree, unit_jobs, verdict  # noqa: E402
 from lib import commit_tree, part_of  # noqa: E402
@@ -173,6 +174,117 @@ def check_parts():
     ):
         broken = text.replace(old, new)
         yield f"workflow/reject-{name}", broken != text and any(reason in p for p in workflow_problems(broken))
+
+
+def progress_problems(text, script):
+    """How the workflow that writes the progress of CI could run code of the change. `script` is the line that starts it."""
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    problems = []
+    if re.findall(r"^          (?!if |git |fetch|ref|persist|[A-Z_]+:)(\S.*)$", text, re.M) != [script] or text.count("run: ") != 1:
+        problems.append("it runs something else than its script")
+    from_base = 'git show "$BASE:stage0/ci_progress.py" > "$RUNNER_TEMP/ci_progress.py" ||' in text and "BASE: ${{ github.event.pull_request.base.sha }}" in text
+    if not from_base and "\n          ref: ${{ github.event.pull_request.base.sha }}\n" not in text:
+        problems.append("its script does not come from the base branch")
+    if (sorted(re.findall(r"^ +([\w-]+: write(?:-all)?)$", text, re.M)) != ["pull-requests: write"] or "write-all" in text
+            or "github.event.pull_request.head.repo.full_name == github.repository" not in text):
+        problems.append("it has more rights than it needs")
+    if re.findall(r"^on:\n((?: .*\n)+)", text, re.M) != ["  pull_request:\n"]:
+        problems.append("it runs for something else than a pull request")
+    return problems
+
+
+def check_progress():
+    """(name, whether it is as expected) for the comment with the progress of CI, and for the workflows that write it."""
+    here = Path(__file__).resolve().parent.parent
+    ours, theirs = 'python3 -I "$RUNNER_TEMP/ci_progress.py"', "python3 -I .pdd/tools/ci_progress.py"
+    text = (here / ".github/workflows/progress.yml").read_text()
+    template = (here / "template/.github/workflows/progress.yml").read_text()
+    for name, one, script in (("this-one", text, ours), ("the-one-of-a-project", template, theirs)):
+        problems = progress_problems(one, script)
+        yield f"progress/accept-{name}" + "".join(f": {p}" for p in problems), not problems
+    for name, one, script, old, new, reason in (
+        ("a-script-of-the-change", text, ours, f"          {ours}", f"          bash x.sh\n          {ours}", "something else"),
+        ("another-step", template, theirs, "      - name: Keep", "      - run: bash x.sh\n      - name: Keep", "something else"),
+        ("the-change-brings-the-script", text, ours, 'git show "$BASE:', 'git show "HEAD:', "from the base branch"),
+        ("the-project-takes-the-change", template, theirs, "base.sha }}\n          persist", "head.sha }}\n          persist", "from the base branch"),
+        ("the-right-to-push", text, ours, "      contents: read", "      contents: write", "more rights"),
+        ("a-fork", text, ours, "github.event.pull_request.head.repo.full_name == github.repository", "always()", "more rights"),
+        ("the-event-with-all-rights", text, ours, "  pull_request:\n", "  pull_request_target:\n", "something else than a pull request"),
+    ):
+        broken = one.replace(old, new)
+        yield f"progress/reject-{name}", broken != one and any(reason in p for p in progress_problems(broken, script))
+
+    def job(name, status="completed", conclusion="success", number=0):
+        return {"id": number or name, "name": name, "status": status, "conclusion": conclusion, "html_url": "https://log",
+                "steps": [{"name": "Tests of @someone", "conclusion": conclusion}]}
+
+    def said(jobs, over, logs=None):
+        return ci_progress.comment(jobs, logs or {}, over, "0" * 40, "https://checks")
+
+    bad, runs, waits = job("bad <b>x</b>", conclusion="failure"), job("m 2", "in_progress", None), job("m 10", "queued", None)
+    text = said([job("ok"), bad, runs, waits], False, {bad["id"]: "```\nno @one"})
+    yield "progress/a-run-that-goes-on", "## ⏳ CI is running: 2 of 4 jobs finished, 1 failed\n" in text and "| 🔄 Running | 1 | m 2 |" in text
+    yield "progress/a-failure-shows-its-log-at-once", "````text\n```\nno @one\n````" in text
+    yield "progress/names-of-the-change-stay-words", "@someone" not in text and "<b>" not in text
+    yield "progress/numbers-stand-together", "| ✅ Passed | 3 | m 2, 10; n |" in said([job("m 10"), job("n"), job("m 2")], True)
+    skipped = job("s", conclusion="skipped")
+    for name, jobs, title in (("passed", [job("ok"), skipped], "✅ CI passed: 1 job"), ("failed", [job("ok"), bad], "❌ CI failed: 1 of 2 jobs"),
+                              ("timed-out", [job("slow", conclusion="timed_out")], "❌ CI failed: 1 of 1 job"),
+                              ("cancelled", [job("ok"), job("c", conclusion="cancelled")], "🚫 CI did not finish"),
+                              ("unknown", [job("ok"), job("u", conclusion=None), runs], "🚫 CI did not finish")):
+        yield f"progress/the-end-{name}", f"## {title}\n" in said(jobs, True)
+    long = {n: "x" * 9000 for n in range(1, 60)}
+    text = said([job(f"j {n}", conclusion="failure", number=n) for n in long], True, {n: ci_progress.first_error("x\n" * 9 + t) for n, t in long.items()})
+    yield "progress/many-failures-fit-in-a-comment", len(text) < 65536 and text.count("### ❌") == 59
+    log = "2026-12-30T05:35:45.1234567Z ##[group]Run it\n" + "2026-12-30T05:35:45.1234567Z fine\n" * 99 \
+        + "2026-12-30T05:35:45.1234567Z \x1b[31mthe reason\x1b[0m\n2026-12-30T05:35:45.1234567Z ##[error]exit 1\nlater\n"
+    found = ci_progress.first_error(log)
+    yield "progress/the-reason-stands-before-the-error", found.endswith("fine\nthe reason\n##[error]exit 1") and found.count("\n") < ci_progress.LINES
+
+    # A stand-in for GitHub: each look sees the next state, and the comment is there once.
+    def watched(states, heads=(), other="stage0"):
+        written, looks = [], []
+
+        def api(method, path, data=None, text=False):
+            if path.endswith("/pulls/7"):
+                return {"head": {"sha": (list(heads) or ["head"])[min(len(looks), len(heads) or 1) - 1]}}
+            if "/actions/runs?" in path:
+                looks.append(path)
+                if len(looks) == 2:
+                    raise ci_progress.Refused("GitHub is slow")
+            jobs, over = states[min(len(looks), len(states)) - 1]
+            if "/actions/runs?" in path:
+                run = {"id": 1, "event": "pull_request", "workflow_id": 1, "run_number": 2, "path": "a", "status": "completed" if over else "in_progress"}
+                return {"workflow_runs": [run | {"name": other}, run | {"id": 9, "name": other, "run_number": 1}]}
+            if "/jobs?" in path:
+                return {"jobs": jobs if "/runs/1/" in path else [job("of an old run")]}
+            if path.endswith("/logs"):
+                return "why\n##[error]no\n"
+            if method == "GET":
+                return [{"id": 3, "user": {"login": "somebody"}, "body": ci_progress.MARK}]
+            written.append((method, data["body"]))
+            return {"id": 5}
+
+        real, ci_progress.api = ci_progress.api, api
+        now = [0]
+        try:
+            env = {"GITHUB_REPOSITORY": "a/b", "NUMBER": "7", "HEAD_SHA": "head", "GITHUB_SERVER_URL": "https://x", "GITHUB_WORKFLOW": "progress"}
+            with contextlib.redirect_stdout(io.StringIO()):
+                end = ci_progress.watch(env, lambda s: now.__setitem__(0, now[0] + s), lambda: now[0])
+        finally:
+            ci_progress.api = real
+        return end, written
+
+    end, written = watched([([runs], False), ([runs], False), ([runs], False), ([runs, bad], False), ([job("m 2"), bad], True)])
+    yield "progress/one-comment-that-changes", [method for method, _ in written] == ["POST", "PATCH", "PATCH"]
+    yield "progress/the-error-comes-before-the-end", "why" in written[1][1] and "CI is running" in written[1][1]
+    yield "progress/it-ends-with-the-others", end == "every other workflow ended" and "❌ CI failed" in written[-1][1] and "old run" not in str(written)
+    end, written = watched([([runs], False), *[([job(f"n {n}"), runs], False) for n in range(12)], ([job("m 2")], True)])
+    yield "progress/it-does-not-write-each-minute", len(written) == 4 and "CI passed" in written[-1][1]
+    end, written = watched([([runs], False), ([runs], False), ([bad], True)], ["head", "head", "newer"])
+    yield "progress/a-newer-commit-ends-it", "newer commit" in end and len(written) == 1
+    end, written = watched([([runs], False)], other="progress")
+    yield "progress/alone-it-writes-nothing", "no other workflow" in end and not written
 
 
 def check_changes():
@@ -437,7 +549,7 @@ def check_units():
 
 def main():
     failed = 0
-    for name, ok in [*check_parts(), *check_changes(), *check_evidence(), *check_evidence_of_a_stack(), *check_links(), *check_units()]:
+    for name, ok in [*check_parts(), *check_changes(), *check_progress(), *check_evidence(), *check_evidence_of_a_stack(), *check_links(), *check_units()]:
         print(f"{'ok  ' if ok else 'FAIL'}  {name}")
         failed += not ok
     for gate in GATES:

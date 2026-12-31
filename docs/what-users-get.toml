@@ -22,6 +22,7 @@
 "job stage0" = "template/.github/workflows/pdd.yml"
 "job unit" = "template/.github/workflows/pdd.yml"
 "job evidence" = "template/.github/workflows/evidence.yml"
+"job progress" = "template/.github/workflows/progress.yml"
 "job show-evidence" = "template/.github/workflows/evidence.yml"
 "scripts/render_questionnaire.py" = "driver/src/questions.rs"
 
