@@ -2,9 +2,10 @@
 
     python3 -I stage0/ci_progress.py
 
-A workflow of its own runs this (progress.yml). It looks once a minute at every other workflow of the same commit, and changes its
-comment when a job changed. When a job fails, the comment shows the lines before the first error at once, so nobody waits for the
-slow jobs or searches in a log. It ends when the others ended, or when the pull request has a newer commit.
+A workflow of its own runs this (progress.yml). It looks once a minute at every other workflow of the same commit. It changes its
+comment at once for an error and for the end, and otherwise at most every five minutes. When a job fails, the comment shows the lines
+before the first error, so nobody waits for the slow jobs or searches in a log. It ends when the others ended, or when the pull
+request has a newer commit.
 
 It has the right to write a comment. So CI takes it from the base branch, it runs nothing of the change, and it reads the names of the
 jobs and their logs as data. It checks nothing: a pull request does not wait for it, and its comment is no proof that a check passed.
@@ -22,6 +23,9 @@ BOT = "github-actions[bot]"
 # GitHub allows a repository 1000 requests of its workflows in an hour, for all pull requests together. One look needs one request, and
 # one more for each other workflow. After a refusal the next look waits longer, up to SLOWEST.
 EVERY, SLOWEST = 60, 900
+# Each change of the comment wakes a Claude session that watches the pull request, and that costs. So only an error and the end are
+# written at once, and the rest at most this often.
+CALM = 300
 LONGEST = 5 * 3600
 # So long nobody else may be there: then this commit has no other workflow.
 ALONE = 180
@@ -178,7 +182,7 @@ def write(repo, number, text, known):
 def watch(env, sleep=time.sleep, clock=time.monotonic):
     name, number, sha = env["GITHUB_REPOSITORY"], int(env["NUMBER"]), env["HEAD_SHA"]
     repo, page = f"repos/{name}", f"{env['GITHUB_SERVER_URL']}/{name}/pull/{number}/checks"
-    start, posted, known, logs, wait = clock(), None, None, {}, EVERY
+    start, posted, known, logs, wait, news, written = clock(), None, None, {}, EVERY, None, 0
     while clock() - start < LONGEST:
         try:
             jobs, over = look(repo, sha, env["GITHUB_WORKFLOW"])
@@ -187,11 +191,12 @@ def watch(env, sleep=time.sleep, clock=time.monotonic):
             missing = len(logs)
             read_logs(repo, jobs, logs)
             text = comment(jobs, logs, over, sha, page)
-            if jobs and text != posted:
+            urgent = (over, sum(state_of(job) == "failed" for job in jobs), len(logs))
+            if jobs and text != posted and (urgent != news or clock() - written >= CALM):
                 if api("GET", f"{repo}/pulls/{number}")["head"]["sha"] != sha:
                     return "the pull request has a newer commit, and its own run writes the comment"
                 known = write(repo, number, text, known)
-                posted = text
+                posted, news, written = text, urgent, clock()
             wait = EVERY
             wanted = min(LOGS, sum(state_of(job) == "failed" for job in jobs))
             # At the end, one more look for a log that was not there yet, as long as each look finds one.

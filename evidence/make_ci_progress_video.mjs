@@ -26,11 +26,11 @@ const html = text => text.replace(/<!--.*?-->/s, '').trim().split(/\n\n(?=(?:[^`
   return `<p>${line(part)}</p>`;
 }).join('');
 
-const FAST = 0.5;
+const FAST = 1.5;
 let time = 0;
 const captions = [], beats = [];
 texts.forEach((t, i) => {
-  if (i === 0) captions.push([time, 'One comment on the pull request says how far CI is. It changes by itself.']);
+  if (i === 0) captions.push([time, 'One comment on the pull request says how far CI is. It changes by itself, about every five minutes.']);
   if (i === failed) captions.push([time, `Minute ${t.minute}: a job failed. The comment shows its error at once, ${early} minutes before the end of CI.`]);
   if (i === failed + 1) captions.push([time, 'The other jobs go on, and the error stays in view.']);
   if (i === last) captions.push([time, `Minute ${t.minute}: the result. It is still the same comment.`]);

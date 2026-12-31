@@ -279,6 +279,8 @@ def check_progress():
     yield "progress/one-comment-that-changes", [method for method, _ in written] == ["POST", "PATCH", "PATCH"]
     yield "progress/the-error-comes-before-the-end", "why" in written[1][1] and "CI is running" in written[1][1]
     yield "progress/it-ends-with-the-others", end == "every other workflow ended" and "❌ CI failed" in written[-1][1] and "old run" not in str(written)
+    end, written = watched([([runs], False), *[([job(f"n {n}"), runs], False) for n in range(12)], ([job("m 2")], True)])
+    yield "progress/it-does-not-write-each-minute", len(written) == 4 and "CI passed" in written[-1][1]
     end, written = watched([([runs], False), ([runs], False), ([bad], True)], ["head", "head", "newer"])
     yield "progress/a-newer-commit-ends-it", "newer commit" in end and len(written) == 1
     end, written = watched([([runs], False)], other="progress")
