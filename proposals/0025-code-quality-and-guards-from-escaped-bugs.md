@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2026-12-31), as orchestrator |
 | Method | `docs/method/` at `a9ae6bc9dbb9cfc225624bb01aecf85972ae4d34`: "The engineering standard" and "Self-healing guards" |
@@ -345,3 +345,4 @@ Each step brings its part for the users of pdd in the same or the next pull requ
 - 2026-12-31: The owner said that pdd "could it principle write any programming language [...] it's not limited to the languages used by pdd", and
   asked about TypeScript or Elm in place of JavaScript, with "oxfmt+tsgo". So the tools stand in language packs now, and our JavaScript
   becomes TypeScript.
+- 2026-12-31: Accepted. The owner merged the pull request of this proposal, which said that merging approves it.
