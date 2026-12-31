@@ -30,8 +30,9 @@ use crate::config::{Config, Operation, Place, Problem};
 use crate::git::{entry_type, git, git_line};
 use crate::operation::{
     begin_gates, begin_session, check_log, check_record, deliver, event_name, finish_gates, finish_session,
-    give_up_reservation, load_record, now, record_path, reserve, start_again, take_left_answers, valid_operation,
-    write_pending, GateJob, GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped, TakenAnswer, NO_FACTS,
+    give_up_reservation, load_record, log_path, now, record_path, reserve, start_again, take_left_answers,
+    valid_operation, write_pending, GateJob, GatesRan, Lock, OpRecord, RunEnd, Settings, Start, Stepped, TakenAnswer,
+    NO_FACTS,
 };
 use crate::own_writes::OwnWrites;
 use crate::planner::{self, Planning};
@@ -930,12 +931,18 @@ fn check_operations(repo: &Path, plan: &Plan, kinds: &[KindPlan], records: &mut 
     Ok(())
 }
 
-/// Every mistake for which `check_operations` stops a run, for `pdd check`. This writes nothing. Without `kinds`, because the
-/// configuration has a problem of its own, it checks only the files. A mistake that several operations share comes once.
+/// The mistakes for which `check_operations` stops a run, for `pdd check`: of each operation the first wrong path, and a wrong
+/// kind. This writes nothing. Without `kinds`, because the configuration has a problem of its own, it checks only the files. A
+/// mistake that several operations share comes once. When a record or the log cannot be read, that is the only problem.
 pub fn problems_of_operations(repo: &Path, plan: &Plan, kinds: Option<&[KindPlan]>) -> Vec<Problem> {
     let records = match load_records(repo) {
         Ok(records) => records,
-        Err(reason) => return vec![Problem { file: "plan/ops".into(), reason }],
+        Err(reason) => {
+            // An error about a file starts with its path, and `load_records` reads the log too.
+            let is_the_log = reason.starts_with(&format!("{}: ", log_path(repo).display()));
+            let file = if is_the_log { "plan/events.jsonl" } else { "plan/ops" };
+            return vec![Problem { file: file.into(), reason }];
+        }
     };
     let mut problems = Vec::new();
     for op in &plan.operations {
@@ -952,7 +959,8 @@ pub fn problems_of_operations(repo: &Path, plan: &Plan, kinds: Option<&[KindPlan
 }
 
 /// The problems behind an error of `read_plan`, for `pdd check`. `read_plan` reads the records in `plan/ops` too, and it stops at
-/// the first one that it cannot read. So `reason` is about the operation files only when no record gives it.
+/// the first one that it cannot read. So `reason` is about the operation files only when no record gives it. When it is an error of a
+/// git command, git cannot read the last commit, and no operation file has a mistake.
 pub fn problems_of_unread_plan(repo: &Path, reason: String) -> Vec<Problem> {
     let mut records = Vec::new();
     for path in fs::read_dir(repo.join("plan/ops")).into_iter().flatten().flatten().map(|e| e.path()) {
@@ -962,23 +970,38 @@ pub fn problems_of_unread_plan(repo: &Path, reason: String) -> Vec<Problem> {
         records.extend(load_record(repo, name).err());
     }
     records.sort();
-    let of_operations = (!records.contains(&reason)).then(|| Problem { file: "plan/operations".into(), reason });
+    let of_operations = (!records.contains(&reason)).then(|| {
+        // This is how `git_bytes` starts each error.
+        if reason.starts_with("git [") {
+            let why =
+                "git cannot read the last commit, so pdd cannot read the plan: 'git fsck' can show what is damaged";
+            Problem { file: ".".into(), reason: why.into() }
+        } else {
+            Problem { file: "plan/operations".into(), reason }
+        }
+    });
     let of_records = records.into_iter().map(|reason| Problem { file: "plan/ops".into(), reason });
     of_operations.into_iter().chain(of_records).collect()
 }
 
-/// Whether the repository has no commit yet, so that it cannot have an operation. An error when git finds no repository.
+/// Whether the repository has no commit yet, so that it cannot have an operation. An error when git does not
+/// start, or finds no repository.
 pub fn has_no_commit_yet(repo: &Path) -> Result<bool, String> {
+    // A program does not start in a directory that does not exist either, and then git is not what is missing.
+    if let Some(e) = git(repo).arg("--version").output().err().filter(|_| repo.is_dir()) {
+        return Err(format!("git did not start, and pdd needs it to read the plan: {e}"));
+    }
     git_line(repo, &["rev-parse", "--git-dir"]).map_err(|e| {
         format!("pdd reads the plan from the last commit of a git repository, and git finds none here: {e}")
     })?;
     // HEAD names a branch that does not exist. Every other HEAD that git cannot read is a fault, and `read_plan` reports it.
     let Ok(branch) = git_line(repo, &["symbolic-ref", "--quiet", "HEAD"]) else { return Ok(false) };
+    // `output` keeps what git prints about a damaged commit away from the terminal.
     let found = git(repo)
         .args(["show-ref", "--verify", "--quiet", &branch])
-        .status()
+        .output()
         .map_err(|e| format!("git show-ref: {e}"))?;
-    Ok(found.code() == Some(1))
+    Ok(found.status.code() == Some(1))
 }
 
 /// An operation that waits for a Cancelled one can never start, so the plan has a mistake (decision 0010).

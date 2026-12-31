@@ -1,5 +1,6 @@
 //! `pdd check` as a person runs it: the program itself, in a small git repository that each test makes. The configuration is
-//! good, so what differs is the plan. Only the tests with "wrong configuration" in their names break it on purpose.
+//! good, so what differs is the plan. Only the tests with "wrong_configuration" in their names, and
+//! `a_retry_budget_that_is_too_high_is_one_problem_of_the_configuration`, break it on purpose.
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -164,23 +165,29 @@ fn a_file_of_the_driver_is_a_problem() {
     both_commands_stop_with(&repo, "the operation 'a' names .pdd/brief.json, where the driver puts a file of its own");
 }
 
+/// Commit everything and run the operation `a`. The worker writes no result file, so `a` ends Blocked, and its record stays.
+/// Gives what the run printed.
+fn run_until_a_has_a_record(repo: &Path) -> Value {
+    // A run needs the agent files, and this machine may not have the plugin.
+    fs::create_dir_all(repo.join(".claude/agents")).unwrap();
+    for position in ["implementer", "reviewer"] {
+        fs::write(repo.join(format!(".claude/agents/{position}.md")), "Do the task.\n").unwrap();
+    }
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-qm", "the agent files"]);
+    let (_, ran) = pdd(repo, "run");
+    assert!(repo.join("plan/ops/a.json").is_file(), "{ran}");
+    ran
+}
+
 /// The record of an operation that ran keeps its kind, so its file cannot name another one.
 #[test]
 fn another_kind_for_an_operation_that_already_ran_is_a_problem() {
     let repo = repository("ran", &[("a", &[])]);
     let config = fs::read_to_string(repo.join("pdd.toml")).unwrap();
     fs::write(repo.join("pdd.toml"), config.replace("code = 0\n", "code = 0\ndocs = 0\n")).unwrap();
-    // A run needs the agent files, and this machine may not have the plugin.
-    fs::create_dir_all(repo.join(".claude/agents")).unwrap();
-    for position in ["implementer", "reviewer"] {
-        fs::write(repo.join(format!(".claude/agents/{position}.md")), "Do the task.\n").unwrap();
-    }
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-qm", "the kind docs"]);
-    // The worker writes no result file, so the operation ends Blocked. Its record stays.
-    let (_, ran) = pdd(&repo, "run");
-    assert!(repo.join("plan/ops/a.json").is_file(), "{ran}");
-    assert_eq!(check(&repo).0, Some(0), "an operation that ran is no mistake by itself");
+    let ran = run_until_a_has_a_record(&repo);
+    assert_eq!(check(&repo).0, Some(0), "an operation that ran is no mistake by itself: {ran}");
     let file = repo.join("plan/operations/a.toml");
     let text = fs::read_to_string(&file).unwrap();
     fs::write(&file, text.replace("\"code\"", "\"docs\"")).unwrap();
@@ -214,6 +221,19 @@ fn a_record_that_cannot_be_read_does_not_hide_a_problem_of_the_operation_files()
     let files: Vec<&str> =
         printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
     assert_eq!((code, files), (Some(1), vec!["plan/operations", "plan/ops"]), "{printed}");
+}
+
+/// The records come with the log of their steps, so both commands read the log too.
+#[test]
+fn a_damaged_log_is_a_problem_in_plan_events_jsonl() {
+    let repo = repository("broken-log", &[("a", &[])]);
+    let ran = run_until_a_has_a_record(&repo);
+    assert_eq!(check(&repo).0, Some(0), "{ran}");
+    fs::write(repo.join("plan/events.jsonl"), "{\n").unwrap();
+    let (code, printed) = check(&repo);
+    let problems = printed["problems"].as_array().unwrap();
+    assert_eq!((code, problems.len(), &problems[0]["file"]), (Some(1), 1, &json!("plan/events.jsonl")), "{printed}");
+    assert!(problems[0]["reason"].as_str().unwrap().contains("plan/events.jsonl: "), "{printed}");
 }
 
 #[test]
@@ -264,13 +284,48 @@ fn a_repository_without_a_commit_has_an_empty_plan() {
     assert!(!repo.join("plan").exists(), "pdd check wrote a file");
 }
 
+/// `pdd check` finds only that git cannot read the last commit. It says so in its own words, and git prints nothing.
+fn stops_because_git_cannot_read_the_last_commit(repo: &Path) {
+    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("check").current_dir(repo).output().unwrap();
+    let reason = "git cannot read the last commit, so pdd cannot read the plan: 'git fsck' can show what is damaged";
+    let stop = json!({ "start": "stop", "problems": [{ "file": ".", "reason": reason }] });
+    assert_eq!((out.status.code(), serde_json::from_slice::<Value>(&out.stdout).unwrap()), (Some(1), stop));
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+}
+
 #[test]
 fn a_commit_that_git_cannot_read_is_a_problem() {
     let repo = repository("lost-commit", &[]);
     fs::remove_dir_all(repo.join(".git/objects")).unwrap();
     fs::create_dir_all(repo.join(".git/objects")).unwrap();
-    let (code, printed) = check(&repo);
-    assert_eq!((code, &printed["problems"][0]["file"]), (Some(1), &json!("plan/operations")), "{printed}");
+    stops_because_git_cannot_read_the_last_commit(&repo);
+}
+
+/// Git still has the commit itself here, but not the file of the operation in it.
+#[test]
+fn an_operation_file_that_git_lost_is_a_problem_of_the_commit() {
+    let repo = repository("lost-file", &[("a", &[])]);
+    let out =
+        Command::new("git").args(["rev-parse", "HEAD:plan/operations/a.toml"]).current_dir(&repo).output().unwrap();
+    let hash = String::from_utf8(out.stdout).unwrap();
+    let (start, rest) = hash.trim().split_at(2);
+    fs::remove_file(repo.join(".git/objects").join(start).join(rest)).unwrap();
+    stops_because_git_cannot_read_the_last_commit(&repo);
+}
+
+#[test]
+fn a_computer_without_git_is_told_that_git_did_not_start() {
+    let repo = repository("no-program", &[]);
+    let empty = repo.join("empty");
+    fs::create_dir(&empty).unwrap();
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_pdd")).arg("check").current_dir(&repo).env("PATH", &empty).output().unwrap();
+    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problems = printed["problems"].as_array().unwrap();
+    assert_eq!((out.status.code(), problems.len(), &problems[0]["file"]), (Some(1), 1, &json!(".")), "{printed}");
+    let reason = problems[0]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("git did not start, and pdd needs it to read the plan: "), "{reason}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }
 
 #[test]

@@ -1,0 +1,32 @@
+{
+ "status": "done",
+ "outputs": [
+  "plugin/skills/task/SKILL.md",
+  "driver/src/init.rs",
+  "driver/src/update.rs",
+  "driver/src/main.rs",
+  "driver/src/run.rs",
+  "driver/tests/check_command.rs"
+ ],
+ "events": [],
+ "shown_by": "nothing to see, only the words of three rare error messages of pdd check change, and tests compare them",
+ "notes": [
+  "The skill /pdd:task sends only a problem of the configuration to /pdd:setup. For a mistake in an operation file, it says to correct that file, commit it and run `pdd check` again.",
+  "The skill runs the second `pdd check` after the commit, because `pdd check` reads the operation files from the last commit. Before, it ran too early to see a new file.",
+  "When git cannot read the last commit, `pdd check` names \".\" and says so in plain words. Before, it named plan/operations, which has no fault, and a line of git itself also reached the terminal.",
+  "The same message comes when git still has the commit but lost an operation file in it.",
+  "On a computer without git, `pdd check` says that git did not start. Before, it said that there is no repository.",
+  "A log that cannot be read is now a problem in plan/events.jsonl. Before, `pdd check` named plan/ops.",
+  "Four comments in the code and the one at the top of driver/tests/check_command.rs now say what the code does. For example, `pdd check` gives only the first wrong path of an operation."
+ ],
+ "concerns": [
+  "The driver knows an error of git by its first characters, `git [`, which `git_bytes` in driver/src/git.rs writes. Two tests fail when that text changes.",
+  "When a log can be read but does not fit a record, the problem still names plan/ops, because pdd cannot tell which of the two was changed.",
+  "In a directory without a repository, the reason still quotes the error of git inside the JSON, as before. It holds the only explanation when git refuses a repository of another user. I read 'no line of git itself' as what git prints directly to the terminal.",
+  "`pdd run` still gives the raw error of git when git cannot read the last commit, because the task is only about `pdd check`.",
+  "No new evidence script shows the messages, because evidence/ is not in the outputs."
+ ],
+ "deviations": [],
+ "findings": [],
+ "open_questions": []
+}
