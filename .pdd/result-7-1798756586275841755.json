@@ -1,0 +1,13 @@
+{
+ "status": "done",
+ "outputs": [],
+ "events": [],
+ "notes": [],
+ "concerns": [],
+ "deviations": [],
+ "findings": [
+  "driver/src/run.rs:953: `problems_of_operations` takes every error of `check_files` that starts with `git [` for a commit that git cannot read, but `git_bytes` gives the same prefix when git never ran because an argument from the operation file is invalid. So a mistake in an operation file is reported as a damaged repository, and the real reason is lost. Before this change the problem named the operation file and gave the reason. Step 1 of the task skill now tells Claude to stop there instead of correcting the file. This needs an unusual path, so it is rare. Case (run): in a healthy repository, the committed `plan/operations/a.toml` has outputs = [\"a\\u0000.txt\"] (a valid TOML escape, which the schema accepts); `pdd check` printed only `{\"file\":\".\",\"reason\":\"git cannot read the last commit, so pdd cannot read the plan: 'git fsck' can show what is damaged\"}`, while `pdd run` printed `the operation 'a': git [...]: nul byte found in provided data`. Fix: let `check_files` or `entry_parts` refuse a path with a NUL byte in plain words before it calls git, or use the message about the commit only when git ran and ended with an error, and test it.",
+  "driver/src/main.rs:132: the new comment of `ids_of_plan` says that when the configuration has a problem, `then nothing checks the kinds`. That is false: without `kinds`, `check_files` still compares the kind in the file with the kind in the record of an operation that ran. The comment of `problems_of_operations` has it right. Case (run): `a` ran with the kind `code`, then its file was committed with the kind `docs`, and `pdd.toml` got the unknown field `bogus`; `pdd check` printed the problem of `pdd.toml` and also `{\"file\":\"plan/operations/a.toml\",\"reason\":\"the operation 'a' is of the kind 'code'\"}`. Fix: say that then nothing looks for a kind that no gate or budget names."
+ ],
+ "open_questions": []
+}
