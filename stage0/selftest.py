@@ -293,6 +293,8 @@ def check_changes():
     for name, paths, expect in (
         ("a-proposal-runs-no-slow-job", ["proposals/0017-x.md", "CLAUDE.md", "BUILD_WITH_PDD.md"], text),
         ("the-driver-runs-no-mutants", ["driver/src/run.rs", "decisions/0001-x.md"], driver),
+        ("a-step-of-the-plan-runs-no-mutants", ["plan/steps.toml", "proposals/0017-x.md"], driver),
+        ("a-unit-of-the-plan-runs-everything", ["plan/units/x.toml"], everything),
         ("one-core-file-runs-everything", ["proposals/0017-x.md", "core/src/lib.rs"], everything),
         ("the-method-runs-everything", ["docs/method.md"], everything),
         ("a-file-of-the-method-runs-everything", ["docs/method/overview.md"], everything),
