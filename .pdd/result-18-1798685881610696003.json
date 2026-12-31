@@ -1,0 +1,13 @@
+{
+  "status": "done",
+  "outputs": [],
+  "events": [],
+  "notes": [],
+  "concerns": [],
+  "deviations": [],
+  "findings": [
+    "driver/src/run.rs:892: the comment of `problems_of_operations` says that it gives \"Every mistake for which `check_operations` stops a run\", but it gives at most one mistake of the files for each operation. `check_files` (line 852) returns at its first error, so one wrong path hides every other wrong path, a file of the driver and a changed kind in the same operation file. The test `every_mistake_of_the_plan_is_printed` does not see this, because each of its operations has only one wrong path. This is minor: `pdd check` still stops, and its first reason is right. Case (run): a committed plan/operations/a.toml with inputs = [\"/abs\"] and outputs = [\"../x\", \"../y\", \".pdd/brief.json\"]. `pdd check` printed one problem, \"the operation 'a': the entry '../x' does not name a file or a directory of the repository\", with exit code 1, and nothing about '/abs', '../y' or .pdd/brief.json. Fix: say in the comment that it gives the first wrong path of each operation, or let `check_files` give every error and let `check_operations` use the first one.",
+    "driver/src/run.rs:926: `pdd check` describes a failure of git wrongly in two cases, so the accepted fix of the earlier finding about a project without a commit covers only a missing commit and a missing repository. This is minor, because both cases are rare and the exit code is right. (1) When git cannot read the commit of HEAD, the problem still names plan/operations, which has no fault, and does not say what is wrong. `read_plan` fails before it reads an operation file, and `problems_of_unread_plan` gives that error to the operation files. The test `a_commit_that_git_cannot_read_is_a_problem` expects this wrong file. Case (run): a good project whose refs/heads/main names a commit that is not there; `pdd check` printed {\"file\":\"plan/operations\",\"reason\":\"git [\\\"rev-parse\\\", \\\"--verify\\\", \\\"HEAD^{commit}\\\"]: fatal: Needed a single revision\"}. It also let \"fatal: git show-ref: bad ref refs/heads/main\" through to the terminal, because `has_no_commit_yet` calls `status()` and not `output()`. (2) When the program git is missing, the reason says that there is no repository. Case (run): a good project and a PATH without git; the reason was \"pdd reads the plan from the last commit of a git repository, and git finds none here: git [\\\"rev-parse\\\", \\\"--git-dir\\\"]: No such file or directory (os error 2)\". Fix: report a HEAD that git cannot read with the file \".\" and plain words, and change the test; use `output()` for show-ref; and say that git finds no repository only when git ran."
+  ],
+  "open_questions": []
+}
