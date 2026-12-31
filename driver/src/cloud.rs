@@ -161,7 +161,7 @@ pub fn stopped(repo: &Path, name: &str) -> Result<(), String> {
 }
 
 /// Git for the network: it never asks a question, and it ends when nothing moves for a minute.
-fn remote_git(repo: &Path) -> Command {
+pub(crate) fn remote_git(repo: &Path) -> Command {
     let mut command = git(repo);
     command.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"]).env("GIT_TERMINAL_PROMPT", "0");
     command
