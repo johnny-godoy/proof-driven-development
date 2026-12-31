@@ -1,0 +1,21 @@
+{
+  "status": "done",
+  "outputs": [],
+  "events": [],
+  "shown_by": "evidence/check-of-the-plan.sh",
+  "notes": [
+    "`pdd check` checks the plan too, and prints the tasks in an order in which they can run. For example, when `a` waits for `b` and `c`, it prints \"plan\":[\"b\",\"c\",\"a\"].",
+    "A mistake in the plan is printed in \"problems\", and the command ends with code 1. For example, two tasks that wait for each other, or a task that waits for an unknown one.",
+    "It also finds a kind that no gate or budget names, a kind that changed after the task ran, and a path that is not allowed, with the same code as `pdd run`. For example, `kind = \"cod\"` or `outputs = [\"../x\"]`.",
+    "The problems of the configuration and of the plan are printed together, so a wrong pdd.toml does not hide a wrong path.",
+    "A repository with no operation files, or with no commit yet, has an empty plan and is good. In a directory without git, the command says what is missing.",
+    "This last attempt changed no code: the earlier attempts fixed each accepted finding, and the owner moved the last three findings to the task skill-text-for-check-of-the-plan."
+  ],
+  "concerns": [
+    "Three small faults stay until the task skill-text-for-check-of-the-plan: a log that cannot be read is reported with the file plan/ops, a circle hides wrong kinds and paths, and the comment at the top of driver/tests/check_command.rs names too few tests.",
+    "The gate `claims` did not run in this session, because the Verus verifier is not installed here. All driver tests passed (one is marked as ignored), and so did the stage 0 checks frozen, method-commit, axioms and diff, which ran in a clone with the full history."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": []
+}
