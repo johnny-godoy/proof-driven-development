@@ -53,15 +53,19 @@ new task.
 </good_tasks>
 
 <steps>
-1. Run `pdd check` to see the kinds. When it reports a problem or there is no `pdd.toml`, `/pdd:setup` comes first. `pdd
-   check` reads the files as they are now, and a run uses the last commit. So also look at `git status`: `pdd.toml` and
-   `.pdd/` must be committed.
+1. Run `pdd check` to see the kinds. When there is no `pdd.toml`, or a problem is in the configuration (`pdd.toml` or
+   `.pdd/`), `/pdd:setup` comes first. A problem whose `file` is `plan/operations` or a file in it is a mistake in an
+   operation file: correct that file, let the user commit it, and run `pdd check` again. `pdd check` reads the
+   configuration as it is now, but the operation files from the last commit. So it finds a mistake in a new file only
+   after the commit. For a problem with any other `file`, such as `.` or `plan/events.jsonl`, show the user the reason and
+   stop, and do not change pdd's own records in `plan/`. A run also needs `pdd.toml` and `.pdd/` in the last commit, so
+   look at `git status`.
 2. Look at the files in `plan/operations/`, so that names and paths do not clash.
 3. Read the code, and ask what is not clear.
 4. Write the files, and show the user each task in one or two sentences, with its `outputs` and its order.
-5. Check each file against the list above, and run `pdd check` again. pdd reads tasks only from the last commit. After
-   the commit, `pdd run` refuses a plan with a mistake before it starts any session.
-6. Say what comes next: the user commits the files and types `/pdd:run`.
+5. Check each file against the list above, and let the user commit the files.
+6. After the commit, run `pdd check` again, and handle each problem as in step 1. `pdd run` refuses a plan with a
+   mistake before it starts any session. When `pdd check` finds no problem, say what comes next: the user types `/pdd:run`.
 </steps>
 
 <example>

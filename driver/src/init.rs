@@ -70,7 +70,8 @@ pub struct Prepared {
     pub held_back: Vec<String>,
     pub time_zone: String,
     pub warnings: Vec<String>,
-    /// The result of `pdd check` afterwards.
+    /// The result of the check of the configuration afterwards. `pdd check` also checks the operation files of the last commit,
+    /// and this does not.
     pub check: Result<Vec<KindPlan>, Vec<Problem>>,
 }
 
