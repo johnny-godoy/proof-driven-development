@@ -6,14 +6,14 @@
 //! covers. Only the session knows in words what it changed. The text says which words are from a session, because no program
 //! checked them.
 
-use crate::config::{read_operation, Operation, Config, GateFile, Unit};
+use crate::config::{read_operation, Config, GateFile, Operation, Unit};
 use crate::gates::{checkout, clone_at, BASE};
 use crate::git::{entry_type, git_bytes, git_line};
 use crate::operation::{load_record, OpRecord};
 use crate::plan_picture::in_pull_request;
+use crate::protected_files::changed_between;
 use crate::repair::{all_new_below, base_of_new_tasks, files_nobody_named, parent_of};
 use crate::run::load_records;
-use crate::protected_files::changed_between;
 use crate::unit_branch::{header_words, statements_branch, statements_of, unit_branch};
 use crate::unit_state::{file_text, parse_unit, unit_states, unit_text, UnitState};
 use crate::waits::{is_in, is_merged, read_plan, Records};
@@ -63,7 +63,10 @@ fn of_task(repo: &Path, config: &Config, head: &str, record: &OpRecord) -> Resul
     }
     let records = load_records(repo)?;
     if let Some(parent) = parent_of(&records, name).filter(|p| !is_merged(repo, p, head)) {
-        return Err(format!("pdd added the task '{name}' for '{}', and its work comes with that one: name '{}'", parent.operation, parent.operation));
+        return Err(format!(
+            "pdd added the task '{name}' for '{}', and its work comes with that one: name '{}'",
+            parent.operation, parent.operation
+        ));
     }
     // With what pdd added before it, the work starts where the first of those started.
     let first = base_of_new_tasks(record).or(record.base.as_ref());
@@ -71,14 +74,17 @@ fn of_task(repo: &Path, config: &Config, head: &str, record: &OpRecord) -> Resul
         return Err(format!("the task '{name}' has no commit"));
     };
     if is_in(repo, commit, head) {
-        return Err(format!("the branch that is checked out here has the work of '{name}' already, or the task changed nothing"));
+        return Err(format!(
+            "the branch that is checked out here has the work of '{name}' already, or the task changed nothing"
+        ));
     }
     let path = format!("plan/operations/{name}.toml");
     let text = file_text(repo, base, &path)?.ok_or(format!("{path} is not in the commit where the task started"))?;
     let task = read_operation(Path::new(&path), &text).map_err(|p| format!("{path}: {}", p[0].reason))?;
     let named = format!("refs/heads/pdd/{name}/");
     let branches = git_line(repo, &["for-each-ref", "--points-at", commit, "--format=%(refname:short)", &named])?;
-    let branch = branches.lines().next().ok_or(format!("no branch pdd/{name}/... is at the commit {commit}"))?.to_string();
+    let branch =
+        branches.lines().next().ok_or(format!("no branch pdd/{name}/... is at the commit {commit}"))?.to_string();
 
     let gates: Vec<&GateFile> = config.gates.iter().filter(|g| g.kinds.contains(&record.kind)).collect();
     let mut strength = vec![format!("SAMPLED ON CODE: {} passed on this work.", names(&gates))];
@@ -88,17 +94,26 @@ fn of_task(repo: &Path, config: &Config, head: &str, record: &OpRecord) -> Resul
     let parts: Vec<&OpRecord> = all_new_below(&records, name).iter().rev().filter_map(|id| records.get(id)).collect();
     for part in &parts {
         let of = |l: String| format!("In `{}`: {l}", part.operation);
-        limits.extend(not_reviewed(&part.no_reviewer.iter().cloned().collect::<Vec<_>>()).into_iter().chain(concerns(part)).map(of));
+        limits.extend(
+            not_reviewed(&part.no_reviewer.iter().cloned().collect::<Vec<_>>())
+                .into_iter()
+                .chain(concerns(part))
+                .map(of),
+        );
     }
     limits.push("A test looks at examples, and not at every case.".into());
     let any = |is: fn(&OpRecord) -> bool| is(record) || parts.iter().any(|p| is(p));
-    let quoted =
-        if any(|r| !r.answered.is_empty()) { "Whether your earlier words fit the question that pdd answered with them. " } else { "" };
+    let quoted = if any(|r| !r.answered.is_empty()) {
+        "Whether your earlier words fit the question that pdd answered with them. "
+    } else {
+        ""
+    };
     let parts = Parts {
         lead: format!("The task: {}", plain(&task.task)),
         decide: format!("{quoted}{}", decide_merge(any(|r| r.no_reviewer.is_some()))),
         approved: format!("The task file `{path}`"),
-        changes: [repaired(repo, &records, record, &parts)?, words_of_session(record), postponed(&task, record)].concat(),
+        changes: [repaired(repo, &records, record, &parts)?, words_of_session(record), postponed(&task, record)]
+            .concat(),
         strength,
         limits,
         from: base,
@@ -112,14 +127,18 @@ fn of_unit(repo: &Path, config: &Config, head: &str, unit: &Unit, state: &UnitSt
     let id = &unit.id;
     let done = state.at.stage == "Done";
     let commit = if done { Some(&state.commit) } else { state.statements.as_ref() };
-    let commit = commit.ok_or(format!("the unit '{id}' has nothing to merge yet: it is at the step {}", state.at.stage))?;
+    let commit =
+        commit.ok_or(format!("the unit '{id}' has nothing to merge yet: it is at the step {}", state.at.stage))?;
     if is_in(repo, commit, head) {
         return Err(format!("the branch that is checked out here has this work of the unit '{id}' already"));
     }
     let from = git_line(repo, &["merge-base", head, commit])?;
     let mut claims = Vec::new();
     for (path, text) in statements_of(repo, unit, commit)? {
-        claims.push(format!("{} (`{path}`)", plain(header_words(&text, "claim").unwrap_or("This statement names no claim."))));
+        claims.push(format!(
+            "{} (`{path}`)",
+            plain(header_words(&text, "claim").unwrap_or("This statement names no claim."))
+        ));
     }
     let level = if done { "PROVEN ON CODE" } else { "PROVEN ON MODEL" };
     let mut strength: Vec<String> = claims.iter().map(|c| format!("{level}: {c}")).collect();
@@ -135,10 +154,15 @@ fn of_unit(repo: &Path, config: &Config, head: &str, unit: &Unit, state: &UnitSt
         let approved = format!("Your approval of the statements, text {}", state.at.text);
         (decide_merge(!state.not_reviewed.is_empty()), approved, words, unit_branch(unit))
     } else {
-        limits.push("This has no code. The statements are about the spec, and the code comes in a second pull request.".into());
+        limits.push(
+            "This has no code. The statements are about the spec, and the code comes in a second pull request.".into(),
+        );
         let say = format!("`pdd decide {id} --text {} approve`", state.at.text);
         let (decide, approved) = if state.said_yes {
-            (format!("Only the merge. You typed {say} already. {KEEP}"), format!("Your approval of text {}", state.at.text))
+            (
+                format!("Only the merge. You typed {say} already. {KEEP}"),
+                format!("Your approval of text {}", state.at.text),
+            )
         } else {
             let decide = format!("Whether each statement is what you want. When it is, merge, and type {say}. {KEEP}");
             (decide, "Nothing yet".into())
@@ -162,7 +186,8 @@ const NO_WORDS: &str = "The session left no words about its change.";
 const KEEP: &str = "Use a merge commit, and no squash or rebase, because pdd looks for the commit.";
 
 fn decide_merge(nobody_reviewed: bool) -> String {
-    let what = if nobody_reviewed { "Whether the change is right, because nobody reviewed it." } else { "Only the merge." };
+    let what =
+        if nobody_reviewed { "Whether the change is right, because nobody reviewed it." } else { "Only the merge." };
     format!("{what} {KEEP}")
 }
 
@@ -206,12 +231,21 @@ fn repaired(repo: &Path, records: &Records, record: &OpRecord, parts: &[&OpRecor
             if repair.tasks.is_empty() {
                 let of: Vec<String> = repair.waits.iter().chain(&repair.units).map(|w| format!("`{w}`")).collect();
                 let why = plain(&repair.why);
-                lines.push(format!("**pdd let `{}` wait for {}**, because it was stuck. The planner says: {why}", r.operation, of.join(", ")));
+                lines.push(format!(
+                    "**pdd let `{}` wait for {}**, because it was stuck. The planner says: {why}",
+                    r.operation,
+                    of.join(", ")
+                ));
                 continue;
             }
             let ids: Vec<String> = repair.tasks.iter().map(|t| format!("`{}`", t.id)).collect();
             let did = if repair.repair == "split" { "pdd split the task" } else { "pdd added a task before" };
-            lines.push(format!("**{did} `{}`**, because it was stuck. New: {}. The planner says: {}", r.operation, ids.join(", "), plain(&repair.why)));
+            lines.push(format!(
+                "**{did} `{}`**, because it was stuck. New: {}. The planner says: {}",
+                r.operation,
+                ids.join(", "),
+                plain(&repair.why)
+            ));
         }
     }
     for part in parts {
@@ -219,14 +253,26 @@ fn repaired(repo: &Path, records: &Records, record: &OpRecord, parts: &[&OpRecor
         if !words.is_empty() {
             lines.push(format!("Its session says about `{}`: {}", part.operation, words.join(" ")));
         }
-        lines.extend(part.postponed.iter().map(|p| format!("pdd adds the task `{}` for a problem that you postponed until {}: {}", p.id, p.due, plain(&p.finding))));
+        lines.extend(part.postponed.iter().map(|p| {
+            format!(
+                "pdd adds the task `{}` for a problem that you postponed until {}: {}",
+                p.id,
+                p.due,
+                plain(&p.finding)
+            )
+        }));
     }
     Ok(lines)
 }
 
 /// What pdd itself wrote into the plan with this work.
 fn postponed(task: &Operation, record: &OpRecord) -> Vec<String> {
-    let solved = task.due.as_ref().map(|due| format!("pdd takes the date {due} out of the task `{}`, because this work solves that postponed problem.", task.id));
+    let solved = task.due.as_ref().map(|due| {
+        format!(
+            "pdd takes the date {due} out of the task `{}`, because this work solves that postponed problem.",
+            task.id
+        )
+    });
     let new = record.postponed.iter().map(|p| {
         format!("pdd adds the task `{}` for a problem that you postponed until {}: {}", p.id, p.due, plain(&p.finding))
     });
@@ -236,7 +282,9 @@ fn postponed(task: &Operation, record: &OpRecord) -> Vec<String> {
 /// What the session wants a reviewer to look at, and the findings of the reviewer that the owner decided.
 fn concerns(record: &OpRecord) -> Vec<String> {
     let concerns = record.concerns.iter().map(|c| format!("The session is not sure about this: {}", plain(c)));
-    concerns.chain(record.decided.iter().map(|d| format!("A finding of the review, with your decision: {}", plain(d)))).collect()
+    concerns
+        .chain(record.decided.iter().map(|d| format!("A finding of the review, with your decision: {}", plain(d))))
+        .collect()
 }
 
 fn names(gates: &[&GateFile]) -> String {
@@ -246,7 +294,10 @@ fn names(gates: &[&GateFile]) -> String {
 
 /// The claims about the whole program that this work adds or changes, each with the level that the gate `claims` gives it now.
 fn changed_claims(repo: &Path, config: &Config, head: &str, base: &str, commit: &str) -> Result<Vec<String>, String> {
-    let out = git_bytes(repo, &["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", base, commit, "--", "claims/"])?;
+    let out = git_bytes(
+        repo,
+        &["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", base, commit, "--", "claims/"],
+    )?;
     let mut claims = Vec::new();
     for path in String::from_utf8_lossy(&out).split('\0').filter(|p| p.ends_with(".toml")) {
         let text = file_text(repo, commit, path)?.unwrap_or_default();
@@ -258,15 +309,18 @@ fn changed_claims(repo: &Path, config: &Config, head: &str, base: &str, commit: 
     };
     let (place, approved) = (clone_at(repo, commit)?, checkout(repo, head)?);
     // As in `pdd claims`, and not as a gate, because the driver keeps only the end of what a gate prints.
-    let command: Vec<String> = gate.command.iter().map(|a| a.replace(BASE, &approved.path().display().to_string())).collect();
+    let command: Vec<String> =
+        gate.command.iter().map(|a| a.replace(BASE, &approved.path().display().to_string())).collect();
     let ran = Command::new(&command[0]).args(&command[1..]).current_dir(place.path()).output();
-    let printed = ran.map(|r| String::from_utf8_lossy(&r.stdout).into_owned()).map_err(|e| format!("{}: {e}", command[0]))?;
+    let printed =
+        ran.map(|r| String::from_utf8_lossy(&r.stdout).into_owned()).map_err(|e| format!("{}: {e}", command[0]))?;
     let level = |claim: &str| {
         let mut lines = printed.lines().skip_while(|l| l.starts_with(' ') || !l.ends_with(&format!("  {claim}")));
         let first = lines.next()?.strip_suffix(claim)?.trim().to_string();
         // A claim with parts has no level of its own yet, so its parts say theirs.
         let parts = lines.take_while(|l| l.starts_with(' ')).filter(|l| {
-            !l.starts_with("     ") && ["PROVEN", "SAMPLED", "MISSING"].iter().any(|level| l.contains(&format!(": {level}")))
+            !l.starts_with("     ")
+                && ["PROVEN", "SAMPLED", "MISSING"].iter().any(|level| l.contains(&format!(": {level}")))
         });
         Some((first, parts.map(plain).collect::<Vec<_>>()))
     };

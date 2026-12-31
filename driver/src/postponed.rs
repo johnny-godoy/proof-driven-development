@@ -80,7 +80,15 @@ fn task_file(op: &Operation, p: &Postponed) -> Result<String, String> {
     );
     let (id, due, reason) = (&p.id, &p.due, &p.reason);
     let file = File {
-        id, kind: &op.kind, position: &op.position, due, reason, repairs: &op.id, task, inputs: &op.inputs, outputs: &op.outputs,
+        id,
+        kind: &op.kind,
+        position: &op.position,
+        due,
+        reason,
+        repairs: &op.id,
+        task,
+        inputs: &op.inputs,
+        outputs: &op.outputs,
         after: &p.after,
     };
     let text = toml::to_string_pretty(&file).map_err(|e| e.to_string())?;
@@ -106,7 +114,12 @@ fn without_date(path: &str, text: &str) -> Result<String, String> {
 
 /// The files that only the driver writes on the branch of this operation: a task for each problem that the owner postponed,
 /// each task that repaired the plan for this one, and the operation's own file without its date, when the operation is such a task itself.
-pub(crate) fn driver_files(repo: &Path, op: &Operation, record: &OpRecord, base: &str) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn driver_files(
+    repo: &Path,
+    op: &Operation,
+    record: &OpRecord,
+    base: &str,
+) -> Result<BTreeMap<String, String>, String> {
     let mut files = BTreeMap::new();
     if op.step.is_some() {
         return Ok(files);
@@ -130,7 +143,12 @@ pub(crate) fn driver_files(repo: &Path, op: &Operation, record: &OpRecord, base:
 }
 
 /// Commit the files of the driver on top of the work of a session. Returns the new commit, or `commit` when they are there.
-pub(crate) fn commit_driver_files(repo: &Path, op: &str, commit: &str, files: &BTreeMap<String, String>) -> Result<String, String> {
+pub(crate) fn commit_driver_files(
+    repo: &Path,
+    op: &str,
+    commit: &str,
+    files: &BTreeMap<String, String>,
+) -> Result<String, String> {
     if files.is_empty() {
         return Ok(commit.into());
     }
@@ -140,9 +158,13 @@ pub(crate) fn commit_driver_files(repo: &Path, op: &str, commit: &str, files: &B
 /// Why the owner cannot postpone a problem until these tasks are finished.
 pub(crate) fn wrong_after(operation: &str, after: &[String], known: impl Fn(&str) -> Option<bool>) -> Vec<String> {
     let why = |name: &String| match known(name) {
-        _ if name == operation => Some(format!("a problem of '{name}' waits for '{name}' anyway: name another task, or none")),
+        _ if name == operation => {
+            Some(format!("a problem of '{name}' waits for '{name}' anyway: name another task, or none"))
+        }
         None => Some(format!("the plan has no task '{name}' that a postponed problem could wait for")),
-        Some(false) => Some(format!("the task '{name}' is cancelled, so a problem that waits for it would never start")),
+        Some(false) => {
+            Some(format!("the task '{name}' is cancelled, so a problem that waits for it would never start"))
+        }
         Some(true) => None,
     };
     after.iter().filter_map(why).collect()
@@ -226,7 +248,8 @@ pub struct Late {
 /// each other for ever. Nothing here can see whether a problem is solved, so a note tells the person who merges.
 pub fn nothing_is_late(old: &Tasks, new: &Tasks, changed: &[String], owner: &OwnerRules) -> Option<Late> {
     let new_bad = new.bad.iter().filter(|(id, _)| !old.bad.contains_key(*id));
-    let mut problems: Vec<String> = new_bad.map(|(id, why)| format!("pdd cannot read {}: {why}", path_of(id))).collect();
+    let mut problems: Vec<String> =
+        new_bad.map(|(id, why)| format!("pdd cannot read {}: {why}", path_of(id))).collect();
     if old.open().next().is_none() && new.open().next().is_none() && problems.is_empty() {
         return None;
     }
@@ -234,7 +257,8 @@ pub fn nothing_is_late(old: &Tasks, new: &Tasks, changed: &[String], owner: &Own
     let (mut late, mut solves_a_late_one) = (Vec::new(), false);
     let mut unknown = None;
     let mut today = || owner.today.clone().map_err(|why| unknown = Some(why)).ok();
-    let is_over = |due: &str, today: Option<u32>| day_number(due).ok().zip(today).is_some_and(|(due, today)| due < today);
+    let is_over =
+        |due: &str, today: Option<u32>| day_number(due).ok().zip(today).is_some_and(|(due, today)| due < today);
     for (id, was, due) in old.open() {
         let touches = share(&was.outputs, changed);
         let now = new.read.get(id);
@@ -253,19 +277,27 @@ pub fn nothing_is_late(old: &Tasks, new: &Tasks, changed: &[String], owner: &Own
             notes.push(format!("**This change gives the postponed problem {id} the date {now_due}**, and it was {due}. Your merge is your yes. {text}"));
         }
         if touches && is_over(now_due, today()) {
-            late.push(format!("{id} is late since {now_due}. Solve it with `pdd run {id}`, or give it another date: `due` in {}", path_of(id)));
+            late.push(format!(
+                "{id} is late since {now_due}. Solve it with `pdd run {id}`, or give it another date: `due` in {}",
+                path_of(id)
+            ));
         }
     }
     for (id, now, due) in new.open() {
         let was = old.read.get(id).and_then(|o| o.due.as_ref());
         if was.is_none() {
-            notes.push(format!("**This change postpones a problem until {due}**, as the task {id}. {}", plain(&shortened(&now.task))));
+            notes.push(format!(
+                "**This change postpones a problem until {due}**, as the task {id}. {}",
+                plain(&shortened(&now.task))
+            ));
         }
         if was != Some(due) {
             match owner.first_and_last_due_day() {
                 Ok((_, last)) if day_number(due).is_ok_and(|d| d > last) => {
                     let most = owner.max_deferral_days.unwrap_or(0);
-                    problems.push(format!("the date {due} of {id} is more than {most} days from today, and pdd.toml allows no more"));
+                    problems.push(format!(
+                        "the date {due} of {id} is more than {most} days from today, and pdd.toml allows no more"
+                    ));
                 }
                 Ok(_) => {}
                 Err(why) => problems.push(format!("{id} has a date: {why}")),
@@ -273,7 +305,10 @@ pub fn nothing_is_late(old: &Tasks, new: &Tasks, changed: &[String], owner: &Own
         }
     }
     if solves_a_late_one {
-        notes.extend(late.drain(..).map(|l| format!("This change solves another late problem, so this one does not stop it: {l}")));
+        notes.extend(
+            late.drain(..)
+                .map(|l| format!("This change solves another late problem, so this one does not stop it: {l}")),
+        );
     }
     problems.append(&mut late);
     let (result, why) = match (&unknown, problems.is_empty()) {

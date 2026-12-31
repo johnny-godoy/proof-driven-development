@@ -79,7 +79,8 @@ pub(super) fn read_units(
     let head = plan.commit.as_str();
     let states = unit_states(repo)?;
     let ids = unit_ids(repo, head)?;
-    let is_finished = |id: &String| states.get(id).is_some_and(|s| s.at.stage == "Done" && is_in(repo, &s.commit, head));
+    let is_finished =
+        |id: &String| states.get(id).is_some_and(|s| s.at.stage == "Done" && is_in(repo, &s.commit, head));
     let mut units = BTreeMap::new();
     let chosen = |id: &&String| match only {
         Only::Everything => true,
@@ -102,7 +103,10 @@ pub(super) fn read_units(
         if let Some(old) = &state {
             // The gates read the unit file of the unit branch, so another text would not count.
             if unit_text(repo, &old.start, id)?.as_deref() != Some(text.as_str()) {
-                let why = format!("plan/units/{id}.toml changed after the unit started from {}: put the old text back", old.start);
+                let why = format!(
+                    "plan/units/{id}.toml changed after the unit started from {}: put the old text back",
+                    old.start
+                );
                 end = Some(UnitEnd::Stopped(why));
             }
         } else {
@@ -129,7 +133,8 @@ fn retries(id: &str, kinds: &[KindPlan]) -> Result<BTreeMap<String, u8>, String>
     let one = |kind: &str| {
         let plan = kinds.iter().find(|k| k.kind == kind && !k.gates.is_empty());
         let plan = plan.ok_or_else(|| format!("the unit '{id}' needs a gate of the kind '{kind}' in .pdd/gates/"))?;
-        let retries = u8::try_from(plan.retries).map_err(|_| format!("the retry budget of '{kind}' is more than 255"))?;
+        let retries =
+            u8::try_from(plan.retries).map_err(|_| format!("the retry budget of '{kind}' is more than 255"))?;
         Ok((kind.to_string(), retries))
     };
     KINDS.into_iter().map(one).collect()
@@ -255,9 +260,7 @@ impl Run<'_> {
                 let survivors = state.survivors.clone().unwrap_or_default();
                 UnitEnd::AskAfterLastRound { text: state.at.text, survivors }
             }
-            Work::WaitForApproval => {
-                UnitEnd::WaitForApproval { not_reviewed: state.not_reviewed.clone() }
-            }
+            Work::WaitForApproval => UnitEnd::WaitForApproval { not_reviewed: state.not_reviewed.clone() },
             Work::CheckBranch if state.base.as_ref() != Some(&self.plan.commit) => {
                 return self.prepare_check(id, state).map(|()| true);
             }
@@ -303,7 +306,8 @@ impl Run<'_> {
                 Outcome::RoundDone { text, survivors: record.survivors.is_some() }
             }
             Work::ReviewStatements => {
-                next.commit = mark_statements(self.writes.repo(), &self.units[id].unit, &next.commit, Mark::Provisional)?;
+                next.commit =
+                    mark_statements(self.writes.repo(), &self.units[id].unit, &next.commit, Mark::Provisional)?;
                 next.statements = Some(next.commit.clone());
                 Outcome::StatementsReviewed { text }
             }
@@ -375,7 +379,9 @@ impl Run<'_> {
 
     /// T2: an approval counts when the owner said yes and merged the statements of the same text.
     fn approved(&mut self, id: &str) -> Result<bool, String> {
-        let Some(state) = self.units[id].state.as_ref().filter(|s| s.said_yes && !s.at.approved) else { return Ok(false) };
+        let Some(state) = self.units[id].state.as_ref().filter(|s| s.said_yes && !s.at.approved) else {
+            return Ok(false);
+        };
         let is_merged = |c: &String| is_in(self.writes.repo(), c, &self.plan.commit);
         if !state.statements.as_ref().is_some_and(is_merged) {
             return Ok(false);
@@ -418,13 +424,15 @@ impl Run<'_> {
     /// it is a question for the owner.
     fn advance_check(&mut self, id: &str, step: &str, record: &OpRecord) -> Result<bool, String> {
         let state = self.state_of_unit(id)?;
-        let may_go_back = record.fault_in_the_work && !matches!(next_work(&state.at.core()?).agent_may, AgentMay::AskOnly);
+        let may_go_back =
+            record.fault_in_the_work && !matches!(next_work(&state.at.core()?).agent_may, AgentMay::AskOnly);
         if record.state == "Cancelled" {
             if !may_go_back {
                 return Err(format!("{step} was cancelled"));
             }
             let why = record.failure_log.clone().unwrap_or_default();
-            let why = format!("The last check of the whole branch failed. The statements are approved and stay.\n{why}");
+            let why =
+                format!("The last check of the whole branch failed. The statements are approved and stay.\n{why}");
             let outcome = Outcome::RedoCode { text: state.at.text, by: Sender::Agent };
             let next = self.before_going_back(id, state, &[why], &outcome)?;
             return self.move_unit(id, next, outcome).map(|()| true);
@@ -592,7 +600,12 @@ impl Run<'_> {
         record.held_since.get_or_insert(held_since);
         record.base = Some(step.from.clone());
         if !resumed {
-            let next = self.step(name, self.records[name].phase, Event::SlotAssigned, Facts { free_capacity: true, ..NO_FACTS })?;
+            let next = self.step(
+                name,
+                self.records[name].phase,
+                Event::SlotAssigned,
+                Facts { free_capacity: true, ..NO_FACTS },
+            )?;
             if !matches!(next, Doing::Nothing) || self.records[name].state != "Running" {
                 return Ok(Some(next));
             }
@@ -603,7 +616,9 @@ impl Run<'_> {
             record.last_commit = Some(step.from.clone());
             self.writes.store(record)?;
             let phase = record.phase;
-            return self.step(name, phase, Event::ResultFileWritten, Facts { schema_valid: true, ..NO_FACTS }).map(Some);
+            return self
+                .step(name, phase, Event::ResultFileWritten, Facts { schema_valid: true, ..NO_FACTS })
+                .map(Some);
         }
         let agent = self.agents.get(&op.position).ok_or("the run read no agent file for this position")?;
         let start = begin_session(&mut self.writes, op, record, self.s, agent, &self.config.gates, &head)?;
@@ -618,7 +633,9 @@ impl Run<'_> {
             let step = u.step.as_ref().and_then(|name| Some((name, self.records.get(name)?)));
             let end = match (&u.end, step) {
                 (Some(end), _) => end.clone(),
-                (None, Some((name, r))) if r.state == "Blocked" => UnitEnd::Blocked { step: name.clone(), phase: r.phase },
+                (None, Some((name, r))) if r.state == "Blocked" => {
+                    UnitEnd::Blocked { step: name.clone(), phase: r.phase }
+                }
                 (None, Some((name, _))) if self.closed.is_none() => {
                     let mut op = self.plan.get(name).ok_or("the step is not in the plan")?.clone();
                     let files = op.step.as_ref().map(|s| s.files()).unwrap_or_default();

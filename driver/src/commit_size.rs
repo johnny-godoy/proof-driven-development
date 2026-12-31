@@ -42,11 +42,14 @@ fn lines(numbers: &str) -> u64 {
 pub(crate) fn check(repo: &Path, from: &str, to: &str, most: u32) -> Result<Sizes, String> {
     let format = "--format=%x1e%h%x1f%ae%x1f%s%x1f%(trailers:key=Large-Commit,valueonly,unfold,separator=%x20)%x1f";
     let range = format!("{from}..{to}");
-    let out = git_bytes(repo, &["log", "--no-merges", "--no-show-signature", "-M", "--numstat", "-z", format, &range, "--"])?;
+    let out =
+        git_bytes(repo, &["log", "--no-merges", "--no-show-signature", "-M", "--numstat", "-z", format, &range, "--"])?;
     let mut sizes = Sizes { too_large: vec![], with_a_reason: vec![] };
     for commit in String::from_utf8_lossy(&out).split('\x1e').skip(1) {
         let fields: Vec<&str> = commit.splitn(5, '\x1f').collect();
-        let [hash, author, title, reason, numbers] = fields[..] else { return Err("git log printed something else than asked".into()) };
+        let [hash, author, title, reason, numbers] = fields[..] else {
+            return Err("git log printed something else than asked".into());
+        };
         let size = lines(numbers);
         if size <= u64::from(most) || author == "pdd@invalid" {
             continue;

@@ -10,9 +10,7 @@
 //! the same command finishes the change: it accepts the names of operations that have changed already.
 
 use crate::answer::{settles, Answer, OwnerRules};
-use crate::operation::{
-    check_log, deliver, now, reserve, valid_operation, Lock, OpRecord, Stepped, NO_FACTS,
-};
+use crate::operation::{check_log, deliver, now, reserve, valid_operation, Lock, OpRecord, Stepped, NO_FACTS};
 use crate::own_writes::OwnWrites;
 use crate::repair::{all_new_below, forget_new_tasks, parent_of};
 use crate::run::{fill_in_held_files, load_records, remove_worktrees_of_cancelled, stop_old_processes};
@@ -134,7 +132,8 @@ impl Stored {
             // The machine blocks an operation that is at work. Its work goes with the next step.
             step(&mut self.writes, record, phase, Event::UpstreamStatementReopens, NO_FACTS, "Blocked")?;
         }
-        let text = format!("'{target}' is reopened, so the earlier work was dropped: start again from its new version.");
+        let text =
+            format!("'{target}' is reopened, so the earlier work was dropped: start again from its new version.");
         record.forget_work();
         forget_new_tasks(record);
         // The owner's last answer stays, because it may still hold. This tells the next session that it is about old work.
@@ -233,7 +232,11 @@ pub fn reopen(repo: &Path, names: &[String], why: &str) -> Result<Change, String
         return Err("say why: the next session reads the reason".into());
     }
     let mut all = Stored::open(repo)?;
-    let op = all.plan.get(target).cloned().ok_or_else(|| format!("plan/operations/{target}.toml is not in the commit HEAD"))?;
+    let op = all
+        .plan
+        .get(target)
+        .cloned()
+        .ok_or_else(|| format!("plan/operations/{target}.toml is not in the commit HEAD"))?;
     if all.state(target) != "Done" {
         return Err(format!("'{target}' is {}, and only an operation that is Done can reopen", all.state(target)));
     }
@@ -256,7 +259,8 @@ pub fn reopen(repo: &Path, names: &[String], why: &str) -> Result<Change, String
         })
     };
     let mut reopened: BTreeSet<String> = behind.iter().filter(|n| has_work(n)).cloned().collect();
-    let waits_for_cancelled = |o: &&crate::config::Operation| reopened.contains(&o.id) && o.after.iter().any(was_cancelled);
+    let waits_for_cancelled =
+        |o: &&crate::config::Operation| reopened.contains(&o.id) && o.after.iter().any(was_cancelled);
     let mut cancelled: BTreeSet<String> =
         all.plan.operations.iter().filter(waits_for_cancelled).map(|o| o.id.clone()).collect();
     all.cancel_what_waits(&mut cancelled, &reopened);
@@ -269,7 +273,8 @@ pub fn reopen(repo: &Path, names: &[String], why: &str) -> Result<Change, String
     let starts_over = merged || !record.base.as_ref().is_some_and(has_all);
     let may_reserve = has_all(&head);
     // What pdd added for an operation that starts over stands on the old work.
-    let mut of_old_work: BTreeSet<String> = reopened.iter().filter(|n| *n != target || (starts_over && !merged)).cloned().collect();
+    let mut of_old_work: BTreeSet<String> =
+        reopened.iter().filter(|n| *n != target || (starts_over && !merged)).cloned().collect();
     let itself = of_old_work.clone();
     all.cancel_what_was_added(&mut of_old_work);
     cancelled.extend(of_old_work.difference(&itself).cloned());
@@ -379,7 +384,11 @@ mod tests {
     }
 
     /// Crash before each write of `change` in turn, and check that no record lies and that the same command goes on.
-    fn crash_everywhere(ends: [&str; 3], change: impl Fn(&Path) -> Result<Change, String>, ended: impl Fn(&str) -> bool) {
+    fn crash_everywhere(
+        ends: [&str; 3],
+        change: impl Fn(&Path) -> Result<Change, String>,
+        ended: impl Fn(&str) -> bool,
+    ) {
         for writes in 0..100 {
             let dir = repo(ends);
             crash::after(Some(writes));

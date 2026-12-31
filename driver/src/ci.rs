@@ -71,7 +71,9 @@ struct Touched {
 
 /// Check the commit HEAD of `repo` against the base `rev`.
 pub fn check_change(repo: &Path, rev: &str) -> Result<Checked, String> {
-    let commit = |rev: &str| git_line(repo, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{rev}^{{commit}}")]);
+    let commit = |rev: &str| {
+        git_line(repo, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{rev}^{{commit}}")])
+    };
     let base = commit(rev).map_err(|_| format!("git knows no commit {rev}. In CI, fetch the whole history"))?;
     let head = commit("HEAD")?;
     let fork = git_line(repo, &["merge-base", &base, &head])
@@ -105,7 +107,10 @@ pub fn check_change(repo: &Path, rev: &str) -> Result<Checked, String> {
     }
     let protected = changed_between(repo, &config, &fork, &head)?;
     if !protected.is_empty() {
-        notes.push(format!("Read these files with care, because they decide what counts as checked: {}", protected.join(", ")));
+        notes.push(format!(
+            "Read these files with care, because they decide what counts as checked: {}",
+            protected.join(", ")
+        ));
     }
     let old_units = units_in(approved.path()).map_err(|bad| format!("a unit file in {rev} has a problem: {bad:?}"))?;
     let new_units = units_in(candidate.path()).unwrap_or_else(|bad| {
@@ -128,7 +133,15 @@ pub fn check_change(repo: &Path, rev: &str) -> Result<Checked, String> {
     let touched = touched(&versions, &paths);
 
     let record = TempDir::new("controls").map_err(|e| e.to_string())?;
-    let run = Run { config: &config, repo, base: &base, fork: &fork, candidate: candidate.path(), record: &record, all: paths.is_empty() };
+    let run = Run {
+        config: &config,
+        repo,
+        base: &base,
+        fork: &fork,
+        candidate: candidate.path(),
+        record: &record,
+        all: paths.is_empty(),
+    };
     run.whole_project(&paths, &mut rows)?;
     run.units(&versions, &touched, &mut rows)?;
     let passed = rows.iter().all(|r| r.result == "pass" || r.result == LEFT_OUT);
@@ -138,7 +151,13 @@ pub fn check_change(repo: &Path, rev: &str) -> Result<Checked, String> {
 const LEFT_OUT: &str = "left out";
 
 fn row(gate: &str, unit: Option<&str>, result: &str, why: impl Into<String>, output: impl Into<String>) -> Row {
-    Row { gate: gate.into(), unit: unit.map(str::to_string), result: result.into(), why: why.into(), output: output.into() }
+    Row {
+        gate: gate.into(),
+        unit: unit.map(str::to_string),
+        result: result.into(),
+        why: why.into(),
+        output: output.into(),
+    }
 }
 
 /// Whether the gate is about one unit at a time.
@@ -172,7 +191,8 @@ impl Run<'_> {
             return Ok(());
         }
         // One kind for all of them, so the core plans them and judges them together.
-        let files: Vec<GateFile> = gates.iter().map(|(g, _)| GateFile { kinds: vec![TOGETHER.into()], ..(*g).clone() }).collect();
+        let files: Vec<GateFile> =
+            gates.iter().map(|(g, _)| GateFile { kinds: vec![TOGETHER.into()], ..(*g).clone() }).collect();
         let env: Vec<(&str, &str)> = match unit {
             Some(unit) => vec![(UNIT, unit), (STEP_BASE, self.base)],
             None => vec![(STEP_BASE, self.fork)],
@@ -189,12 +209,20 @@ impl Run<'_> {
         let ran = run_kind(&files, TOGETHER, &places).map_err(|e| e.to_string())?;
         let first = rows.len();
         for (run, output) in ran.runs.iter().zip(&ran.outputs) {
-            let (gate, why) = gates.iter().find(|(g, _)| g.name.as_bytes() == run.name.as_slice()).ok_or("a gate of the run has no file")?;
-            let accepted = gate.negative_controls.iter().zip(&run.control_results).find(|(_, r)| !matches!(r, GateResult::Fail));
+            let (gate, why) = gates
+                .iter()
+                .find(|(g, _)| g.name.as_bytes() == run.name.as_slice())
+                .ok_or("a gate of the run has no file")?;
+            let accepted =
+                gate.negative_controls.iter().zip(&run.control_results).find(|(_, r)| !matches!(r, GateResult::Fail));
             rows.push(match (accepted, result_name(&run.result)) {
-                (Some((example, _)), _) => {
-                    row(&gate.name, unit, "broken", format!("it does not refuse its own example of bad work `{example}`"), output)
-                }
+                (Some((example, _)), _) => row(
+                    &gate.name,
+                    unit,
+                    "broken",
+                    format!("it does not refuse its own example of bad work `{example}`"),
+                    output,
+                ),
                 (None, "pass") => row(&gate.name, unit, "pass", why, ""),
                 (None, other) => row(&gate.name, unit, other, why, output),
             });
@@ -214,7 +242,13 @@ impl Run<'_> {
             match first_that_counts(gate, paths) {
                 Some(path) => chosen.push((gate, format!("{path} changed"))),
                 None if self.all => chosen.push((gate, "no file changed, so everything runs".into())),
-                None => left_out.push(row(&gate.name, None, LEFT_OUT, "every changed file is on its list of harmless paths", "")),
+                None => left_out.push(row(
+                    &gate.name,
+                    None,
+                    LEFT_OUT,
+                    "every changed file is on its list of harmless paths",
+                    "",
+                )),
             }
         }
         self.gates(&chosen, None, rows)?;
@@ -240,7 +274,13 @@ impl Run<'_> {
                 continue;
             }
             if gates.is_empty() {
-                rows.push(row("every gate", Some(id), "fail", "the project has no gate for a unit: the project template brings them", ""));
+                rows.push(row(
+                    "every gate",
+                    Some(id),
+                    "fail",
+                    "the project has no gate for a unit: the project template brings them",
+                    "",
+                ));
                 continue;
             }
             // Its statements come to the base branch before its code. Once there was code, it cannot be left out again.
@@ -282,7 +322,11 @@ fn units_in(root: &Path) -> Result<Units, Vec<(String, String)>> {
             Err(why) => bad.push((name, why)),
         }
     }
-    if bad.is_empty() { Ok(units) } else { Err(bad) }
+    if bad.is_empty() {
+        Ok(units)
+    } else {
+        Err(bad)
+    }
 }
 
 /// The name that a unit has in the code and in the directories of its statements and mutants.
@@ -322,7 +366,9 @@ fn touched(v: &Versions, paths: &[String]) -> Touched {
     loop {
         let more: Vec<String> = every
             .iter()
-            .filter(|(id, u)| !units.contains(*id) && every.iter().any(|(other, o)| units.contains(*other) && uses(v, u, o)))
+            .filter(|(id, u)| {
+                !units.contains(*id) && every.iter().any(|(other, o)| units.contains(*other) && uses(v, u, o))
+            })
             .map(|(id, _)| (*id).clone())
             .collect();
         if more.is_empty() {
@@ -340,7 +386,8 @@ fn units_of_changed_lines(v: &Versions, every: &[(&String, &Unit)], path: &str) 
     if old_rest != new_rest {
         return None;
     }
-    let names: BTreeSet<&String> = old_own.keys().chain(new_own.keys()).filter(|n| old_own.get(*n) != new_own.get(*n)).collect();
+    let names: BTreeSet<&String> =
+        old_own.keys().chain(new_own.keys()).filter(|n| old_own.get(*n) != new_own.get(*n)).collect();
     // Each of them must be a unit that pdd knows, or nothing would judge the line.
     names.iter().map(|n| every.iter().find(|(_, u)| name_of(u) == n.as_str()).map(|(id, _)| (*id).clone())).collect()
 }
@@ -352,7 +399,10 @@ fn own_lines(text: &str) -> (BTreeMap<String, Vec<String>>, Vec<String>) {
     let mut rest = Vec::new();
     let mut k = 0;
     while k < lines.len() {
-        let statement = lines[k].strip_prefix("#[path = \"../../statements/").and_then(|l| l.strip_suffix(".rs\"]")).and_then(|l| l.split_once('/'));
+        let statement = lines[k]
+            .strip_prefix("#[path = \"../../statements/")
+            .and_then(|l| l.strip_suffix(".rs\"]"))
+            .and_then(|l| l.split_once('/'));
         let module = lines[k].trim().strip_prefix("pub mod ").and_then(|l| l.strip_suffix(';'));
         match (statement, module) {
             (Some((unit, file)), _)
@@ -382,7 +432,11 @@ const HIDES_A_NAME: [&str; 4] = ["macro_rules", "include", "include_str", "inclu
 /// may read its files. A name in a comment counts too, because one run too many does no harm.
 fn uses(v: &Versions, unit: &Unit, other: &Unit) -> bool {
     let theirs = directories(other);
-    let reads = unit.requirements.iter().chain(&unit.inputs).any(|r| theirs.iter().any(|d| r.starts_with(d.as_str()) || d.starts_with(&format!("{r}/"))));
+    let reads = unit
+        .requirements
+        .iter()
+        .chain(&unit.inputs)
+        .any(|r| theirs.iter().any(|d| r.starts_with(d.as_str()) || d.starts_with(&format!("{r}/"))));
     let mut names = vec![name_of(other).to_string()];
     for root in [v.old, v.new] {
         for file in fs::read_dir(root.join(&theirs[1])).into_iter().flatten().flatten() {
@@ -391,14 +445,19 @@ fn uses(v: &Versions, unit: &Unit, other: &Unit) -> bool {
     }
     let named = |text: &str| {
         let words = || text.split(|c: char| !(c.is_alphanumeric() || c == '_'));
-        words().any(|w| HIDES_A_NAME.contains(&w) || names.iter().any(|n| w == n || w.strip_prefix(n.as_str()) == Some("_holds")))
+        words().any(|w| {
+            HIDES_A_NAME.contains(&w) || names.iter().any(|n| w == n || w.strip_prefix(n.as_str()) == Some("_holds"))
+        })
     };
     // Such a line of a shared file gives an item of a unit another name.
     let renamed = |root: &Path| {
         let rest = |path| own_lines(&fs::read_to_string(root.join(path)).unwrap_or_default()).1;
         shared_files(other).iter().any(|path| rest(path).iter().any(|l| l.contains("use ") && !l.contains("vstd::")))
     };
-    reads || renamed(v.old) || renamed(v.new) || [v.old, v.new].iter().any(|root| directories(unit).iter().any(|d| any_text(&root.join(d), &named)))
+    reads
+        || renamed(v.old)
+        || renamed(v.new)
+        || [v.old, v.new].iter().any(|root| directories(unit).iter().any(|d| any_text(&root.join(d), &named)))
 }
 
 /// Whether a file below `dir` holds such a text. A link or a file that nobody can read counts as yes.

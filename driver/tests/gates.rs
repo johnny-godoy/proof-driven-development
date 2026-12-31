@@ -7,7 +7,8 @@
 use pdd_core::gate_plan::spec::{GateResult, Verdict};
 use pdd_driver::config::{load, GateFile};
 use pdd_driver::gates::{
-    adapter, checkout, program_version, program_versions, result_name, run_command, run_gate, run_kind, KindRun, Outcome, Places,
+    adapter, checkout, program_version, program_versions, result_name, run_command, run_gate, run_kind, KindRun,
+    Outcome, Places,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -70,7 +71,15 @@ fn run(repo: &Path, kind: &str) -> KindRun {
     let candidate = repo.join("candidate");
     let commit = git(repo, &["rev-parse", "HEAD"]);
     let record = repo.join("record/controls.json");
-    let places = Places { candidate: &candidate, repo, commit: &commit, record: &record, timeout: TIMEOUT, mark: "test-mark", env: &[] };
+    let places = Places {
+        candidate: &candidate,
+        repo,
+        commit: &commit,
+        record: &record,
+        timeout: TIMEOUT,
+        mark: "test-mark",
+        env: &[],
+    };
     run_kind(&gates(repo), kind, &places).expect("the core gives a plan")
 }
 
@@ -196,7 +205,15 @@ fn a_kind_without_a_plan_from_the_core_is_an_error() {
     let candidate = repo.join("candidate");
     let commit = git(&repo, &["rev-parse", "HEAD"]);
     let record = repo.join("record/controls.json");
-    let places = Places { candidate: &candidate, repo: &repo, commit: &commit, record: &record, timeout: TIMEOUT, mark: "test-mark", env: &[] };
+    let places = Places {
+        candidate: &candidate,
+        repo: &repo,
+        commit: &commit,
+        record: &record,
+        timeout: TIMEOUT,
+        mark: "test-mark",
+        env: &[],
+    };
     assert!(run_kind(&all, "sound", &places).is_err());
     assert_eq!(control_runs(&repo), 0, "no gate runs without a plan");
 }
@@ -344,7 +361,8 @@ fn a_program_that_gives_no_version_is_recorded_by_its_name() {
 #[test]
 fn each_program_is_asked_once_and_outside_the_candidate() {
     let repo = fixture("asked-once");
-    let tool = program(&repo, "tool", &format!("echo asked >> '{}/asked'; touch made-by-tool; echo tool 7", repo.display()));
+    let tool =
+        program(&repo, "tool", &format!("echo asked >> '{}/asked'; touch made-by-tool; echo tool 7", repo.display()));
     program(&repo, "of-base", "echo of-base 8");
     commit(&repo);
     let head = git(&repo, &["rev-parse", "HEAD"]);

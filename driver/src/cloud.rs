@@ -88,7 +88,8 @@ fn store(repo: &Path, h: &Handout) -> Result<(), String> {
 /// Every request, in the order of their names.
 fn all(repo: &Path) -> Result<Vec<Handout>, String> {
     let Ok(entries) = fs::read_dir(repo.join(HANDOUTS)) else { return Ok(vec![]) };
-    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    let mut files: Vec<PathBuf> =
+        entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     files.sort();
     files
         .iter()
@@ -121,7 +122,9 @@ pub fn next(repo: &Path, longest: Duration) -> Result<Next, String> {
             let session = fs::read_to_string(note(repo, &h.name, "session")).ok();
             match (h.state.as_str(), session) {
                 ("open", None) => next.to_start.push(h),
-                ("given up", Some(id)) if !note(repo, &h.name, "stopped").exists() => next.to_stop.push((h.name, id.trim().into())),
+                ("given up", Some(id)) if !note(repo, &h.name, "stopped").exists() => {
+                    next.to_stop.push((h.name, id.trim().into()))
+                }
                 _ => {}
             }
         }
@@ -166,7 +169,11 @@ fn remote_git(repo: &Path) -> Command {
 
 fn done(command: &mut Command, what: &str) -> Result<Vec<u8>, String> {
     let out = command.output().map_err(|e| format!("cannot {what}: {e}"))?;
-    if out.status.success() { Ok(out.stdout) } else { Err(format!("cannot {what}: {}", String::from_utf8_lossy(&out.stderr).trim())) }
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(format!("cannot {what}: {}", String::from_utf8_lossy(&out.stderr).trim()))
+    }
 }
 
 fn line(bytes: Vec<u8>) -> String {
@@ -228,7 +235,10 @@ impl Folder<'_> {
         let written = child.stdin.take().map(|mut input| input.write_all(&patch));
         let out = child.wait_with_output().map_err(|e| e.to_string())?;
         if !out.status.success() || !matches!(written, Some(Ok(()))) {
-            return Err(format!("the work does not fit into the folder of the session: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(format!(
+                "the work does not fit into the folder of the session: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
         }
         Ok(())
     }
@@ -246,7 +256,10 @@ fn prompt(brief: &Brief, branch: &str, cut_off: bool) -> String {
     if is_reviewer {
         text += &format!("only the result file (`git add -f {}`)", brief.result_file);
     } else {
-        text += &format!("everything that you changed and the result file (`git add -A && git add -f {}`)", brief.result_file);
+        text += &format!(
+            "everything that you changed and the result file (`git add -A && git add -f {}`)",
+            brief.result_file
+        );
     }
     text += ", and push it to that branch. Push nothing before the work is finished, because pdd takes the first push that has the result \
              file. Push to no other branch, open no pull request, write no comment on GitHub, and do not change the commit that you started \
@@ -267,7 +280,9 @@ fn hand_out(repo: &Path, folder: &Folder, brief: &Brief) -> Result<Handout, Stri
     let name = format!("{}-{}-{}-{}", brief.operation, brief.phase, brief.position, nonce());
     let commit = folder.commit(&name)?;
     let branch = format!("claude/pdd-task-{name}");
-    let push = || done(remote_git(repo).args(["push", "-q", REMOTE, &format!("{commit}:refs/heads/{branch}")]), "push the task");
+    let push = || {
+        done(remote_git(repo).args(["push", "-q", REMOTE, &format!("{commit}:refs/heads/{branch}")]), "push the task")
+    };
     // A network that fails once is no reason to lose the attempt of a task.
     push().or_else(|_| {
         std::thread::sleep(Duration::from_secs(2));
@@ -282,7 +297,9 @@ fn hand_out(repo: &Path, folder: &Folder, brief: &Brief) -> Result<Handout, Stri
 
 /// The commit with the result file on the branch, when it is there. An error of the network is no answer: look again later.
 fn look(repo: &Path, h: &Handout, result_file: &str) -> Option<String> {
-    let there = done(remote_git(repo).args(["ls-remote", REMOTE, &format!("refs/heads/{}", h.branch)]), "look at the branch").ok()?;
+    let there =
+        done(remote_git(repo).args(["ls-remote", REMOTE, &format!("refs/heads/{}", h.branch)]), "look at the branch")
+            .ok()?;
     let tip = line(there).split_whitespace().next()?.to_string();
     if tip == h.commit {
         return None;
@@ -290,7 +307,8 @@ fn look(repo: &Path, h: &Handout, result_file: &str) -> Option<String> {
     // A reference of our own: FETCH_HEAD is one file for all the threads that wait.
     let ours = format!("refs/pdd/handouts/{}", h.name);
     let what = format!("+refs/heads/{}:{ours}", h.branch);
-    done(remote_git(repo).args(["fetch", "-q", "--no-tags", "--no-write-fetch-head", REMOTE, &what]), "fetch the work").ok()?;
+    done(remote_git(repo).args(["fetch", "-q", "--no-tags", "--no-write-fetch-head", REMOTE, &what]), "fetch the work")
+        .ok()?;
     let tip = git_line(repo, &["rev-parse", "--verify", &ours]).ok()?;
     let there = git(repo).args(["cat-file", "-e", &format!("{tip}:{result_file}")]).output().ok()?;
     there.status.success().then_some(tip)
@@ -298,7 +316,8 @@ fn look(repo: &Path, h: &Handout, result_file: &str) -> Option<String> {
 
 /// Check the work and put it into the folder of the session.
 fn take_back(repo: &Path, folder: &Folder, h: &Handout, tip: &str) -> Result<(), String> {
-    let goes_on = git(repo).args(["merge-base", "--is-ancestor", &h.commit, tip]).output().map_err(|e| e.to_string())?;
+    let goes_on =
+        git(repo).args(["merge-base", "--is-ancestor", &h.commit, tip]).output().map_err(|e| e.to_string())?;
     if !goes_on.status.success() {
         return Err(format!("the branch {} does not go on from the commit that pdd handed out", h.branch));
     }
@@ -316,7 +335,9 @@ pub fn run_in_cloud(repo: &Path, dir: &Path, brief: &Brief, timeout: Duration, s
     let result_path = dir.join(&brief.result_file);
     let problem = |reason: String| Problem { file: result_path.display().to_string(), reason };
     if !stays_inside(&brief.result_file) {
-        return WorkerEnd::NoValidResult(vec![problem("the result file path must be relative to the worktree and stay inside it".into())]);
+        return WorkerEnd::NoValidResult(vec![problem(
+            "the result file path must be relative to the worktree and stay inside it".into(),
+        )]);
     }
     let _ = fs::remove_file(&result_path);
     let end = Instant::now() + timeout;

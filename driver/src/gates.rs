@@ -115,14 +115,7 @@ pub fn run_command(command: &[String], dir: &Path, env: &[(&str, &str)], timeout
 }
 
 /// `run_command`, with the part of the output to keep.
-fn run_keeping(
-    keep: Keep,
-    command: &[String],
-    dir: &Path,
-    env: &[(&str, &str)],
-    timeout: Duration,
-    mark: &str,
-) -> Ran {
+fn run_keeping(keep: Keep, command: &[String], dir: &Path, env: &[(&str, &str)], timeout: Duration, mark: &str) -> Ran {
     let Some(program) = command.first() else {
         return could_not_start("it is empty");
     };
@@ -165,7 +158,11 @@ fn run_keeping(
         Keep::EndOfBoth => tail(&mut read),
         Keep::StartOfOne => {
             let out = head(&mut read);
-            if out.trim().is_empty() { head(&mut read_errors) } else { out }
+            if out.trim().is_empty() {
+                head(&mut read_errors)
+            } else {
+                out
+            }
         }
     };
     Ran { outcome, output }
@@ -218,7 +215,9 @@ pub fn program_version(program: &str, dir: &Path, base: Option<&Path>, timeout: 
     let ran = run_keeping(Keep::StartOfOne, &[path, "--version".into()], dir, &[], timeout, mark);
     let line = ran.output.lines().map(str::trim).find(|l| !l.is_empty());
     match line {
-        Some(line) if ran.outcome == Outcome::Exited(0) && line.contains(|c: char| c.is_ascii_digit()) => line.to_string(),
+        Some(line) if ran.outcome == Outcome::Exited(0) && line.contains(|c: char| c.is_ascii_digit()) => {
+            line.to_string()
+        }
         _ => format!("{program} version unknown"),
     }
 }
@@ -282,7 +281,11 @@ pub fn checkout(repo: &Path, commit: &str) -> Result<TempDir, String> {
             .env("GIT_INDEX_FILE", index.path().join("index"))
             .output()
             .map_err(|e| format!("git: {e}"))?;
-        if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
     };
     run(&["read-tree", commit])?;
     run(&["checkout-index", "--all", &format!("--prefix={}/", dir.path().display())])?;
@@ -324,7 +327,11 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The hash of one input of a gate: a file, or a directory with everything in it.
 pub fn input_sha256(path: &Path) -> Option<String> {
-    if path.is_dir() { dir_sha256(path) } else { file_sha256(path) }
+    if path.is_dir() {
+        dir_sha256(path)
+    } else {
+        file_sha256(path)
+    }
 }
 
 /// The SHA-256 of a file's bytes, or `None` when it cannot be read.
@@ -489,7 +496,11 @@ pub fn control_results(
         .iter()
         .map(|c| {
             let dir = control_dir(controls_root, &gate.name, c);
-            if dir.is_dir() { run_gate(gate, &dir, base, &[], timeout, mark).0 } else { GateResult::Unknown }
+            if dir.is_dir() {
+                run_gate(gate, &dir, base, &[], timeout, mark).0
+            } else {
+                GateResult::Unknown
+            }
         })
         .collect();
     match hashes {

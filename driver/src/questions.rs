@@ -96,9 +96,17 @@ pub fn waiting(repo: &Path, config: &Config) -> Result<Waiting, String> {
             groups.push(of_block(name, r, what, stopped_by(&who), &owner, &later)?);
         }
         let changed = r.last_commit != r.base;
-        if r.unit.is_none() && r.state == "Done" && changed && !is_merged(repo, r, &plan.commit) && parent_of(&records, name).is_none() {
+        if r.unit.is_none()
+            && r.state == "Done"
+            && changed
+            && !is_merged(repo, r, &plan.commit)
+            && parent_of(&records, name).is_none()
+        {
             let commit = r.last_commit.as_deref().unwrap_or_default();
-            merges.push(format!("Read the finished work of {name}, and merge the commit {}.", commit.get(..10).unwrap_or(commit)));
+            merges.push(format!(
+                "Read the finished work of {name}, and merge the commit {}.",
+                commit.get(..10).unwrap_or(commit)
+            ));
         }
     }
     merges.extend(late_problems(&plan, &owner));
@@ -155,7 +163,12 @@ impl Units {
 }
 
 /// For each operation and unit: every other one that cannot go on before it, also through others.
-fn who_waits(repo: &Path, plan: &Plan, records: &Records, units: &Units) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+fn who_waits(
+    repo: &Path,
+    plan: &Plan,
+    records: &Records,
+    units: &Units,
+) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
     let base = &plan.commit;
     // A step of a unit holds files for the unit.
     let owner_of = |name: &str| records.get(name).and_then(|r| r.unit.clone()).unwrap_or_else(|| name.to_string());
@@ -186,7 +199,8 @@ fn who_waits(repo: &Path, plan: &Plan, records: &Records, units: &Units) -> Resu
             after_units: vec![],
             step: None,
         };
-        let mut of: BTreeSet<String> = unit.after.iter().filter(|u| !units.is_finished(repo, u, base)).cloned().collect();
+        let mut of: BTreeSet<String> =
+            unit.after.iter().filter(|u| !units.is_finished(repo, u, base)).cloned().collect();
         of.extend(waits_for(repo, plan, records, &as_operation)?.into_iter().map(|w| owner_of(&w.operation)));
         waits.insert(id.clone(), of);
     }
@@ -227,7 +241,14 @@ fn shortened(text: &str, most: usize) -> String {
     text.chars().take(most).collect::<String>() + " …"
 }
 
-fn of_block(name: &str, r: &OpRecord, what: &str, stops: BTreeSet<String>, owner: &OwnerRules, later: &Later) -> Result<Group, String> {
+fn of_block(
+    name: &str,
+    r: &OpRecord,
+    what: &str,
+    stops: BTreeSet<String>,
+    owner: &OwnerRules,
+    later: &Later,
+) -> Result<Group, String> {
     let id = format!("{name}-block-{}", r.phase);
     let section = section(&id, format!("The task {name}"), what, &stops);
     let of = section["id"].clone();
@@ -239,7 +260,9 @@ fn of_block(name: &str, r: &OpRecord, what: &str, stops: BTreeSet<String>, owner
         format!("\n\npdd answered an earlier question with your words, and the task is stuck again. The question: {asked}\nYour words, in {}: \"{quote}\"", a.file)
     });
     // A long log must not push out what the planner found.
-    let (why, planner) = why.find(TRIED).map_or((why, String::new()), |i| (why[..i].trim_end(), format!("\n\n{}", shortened(&why[i..], LONGEST))));
+    let (why, planner) = why
+        .find(TRIED)
+        .map_or((why, String::new()), |i| (why[..i].trim_end(), format!("\n\n{}", shortened(&why[i..], LONGEST))));
     let questions = if !r.findings.is_empty() {
         r.findings.iter().map(|f| of_finding(&id, name, &of, f, r.unit.is_some(), owner, later)).collect()
     } else if is_question {
@@ -297,14 +320,26 @@ impl Later {
 /// Each postponed problem whose date is over: `pdd ci` stops changes of its files.
 fn late_problems(plan: &Plan, owner: &OwnerRules) -> Vec<String> {
     let Ok(today) = owner.today else { return vec![] };
-    let late = plan.operations.iter().filter_map(|o| Some((o, o.due.as_ref()?))).filter(|(_, due)| day_number(due).is_ok_and(|d| d < today));
+    let late = plan
+        .operations
+        .iter()
+        .filter_map(|o| Some((o, o.due.as_ref()?)))
+        .filter(|(_, due)| day_number(due).is_ok_and(|d| d < today));
     late.map(|(o, due)| {
         format!("The postponed problem {} is late since {due}. Until it is solved, no change of these files can be merged: {}.", o.id, o.outputs.join(", "))
     })
     .collect()
 }
 
-fn of_finding(block: &str, name: &str, section: &Value, f: &Finding, is_unit: bool, owner: &OwnerRules, later: &Later) -> Value {
+fn of_finding(
+    block: &str,
+    name: &str,
+    section: &Value,
+    f: &Finding,
+    is_unit: bool,
+    owner: &OwnerRules,
+    later: &Later,
+) -> Value {
     let mut q = json!({
         "id": format!("{block}-finding-{}", f.number), "section": section, "kind": "decision",
         "title": format!("Finding {} about {name}", f.number),
@@ -331,7 +366,9 @@ fn of_finding(block: &str, name: &str, section: &Value, f: &Finding, is_unit: bo
                 asks.push(json!({ "name": "after", "label": "Must another task be finished first? Then write its id.", "may_be_empty": true }));
             }
             q["path"]["3"] = json!([
-                "It stays as it is for now", "pdd makes it a task with this date", "The task starts by itself, at the latest a week before",
+                "It stays as it is for now",
+                "pdd makes it a task with this date",
+                "The task starts by itself, at the latest a week before",
                 "After the date, changes of the same files wait for it",
             ]);
         }
@@ -351,7 +388,8 @@ fn cards(repo: &Path, unit: &Unit, state: &UnitState, commit: &str) -> Result<Ve
         _ => ("PROVEN ON MODEL", "It holds for the spec. No code is checked against it yet."),
     };
     let card = |(path, text): (String, String)| {
-        let claim = header_words(&text, "claim").map_or_else(|| format!("{path} does not say its claim. Read the file."), str::to_string);
+        let claim = header_words(&text, "claim")
+            .map_or_else(|| format!("{path} does not say its claim. Read the file."), str::to_string);
         let code: String = text.split_inclusive('\n').filter(|l| !l.starts_with("// pdd-")).collect();
         let mut card = json!({ "level": level, "why": why, "claim": claim, "file": path, "text": shortened(code.trim(), 4 * LONGEST) });
         if let Some(source) = header_words(&text, "source") {
@@ -389,7 +427,8 @@ fn of_approval(unit: &Unit, state: &UnitState, cards: Vec<Value>, is_merged: boo
         },
     });
     if !state.not_reviewed.is_empty() {
-        question["items"] = state.not_reviewed.iter().map(|r| format!("NOBODY REVIEWED THIS. {r}")).collect::<Vec<_>>().into();
+        question["items"] =
+            state.not_reviewed.iter().map(|r| format!("NOBODY REVIEWED THIS. {r}")).collect::<Vec<_>>().into();
     }
     let wishes = vec![Wish::Approve, Wish::ChangeStatements, Wish::ChangeSpec];
     Group { about: About::Unit { unit: unit.id.clone(), text, wishes }, section, questions: vec![question], stops }
@@ -488,8 +527,11 @@ pub(crate) fn is_outside(repo: &Path, path: &Path) -> Result<(), String> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let repo = fs::canonicalize(repo).map_err(failed)?;
     if fs::canonicalize(parent).map_err(failed)?.starts_with(&repo) {
-        return Err(format!("{} is in the repository, where pdd would take it for a change by a session: name another \
-                            directory", path.display()));
+        return Err(format!(
+            "{} is in the repository, where pdd would take it for a change by a session: name another \
+                            directory",
+            path.display()
+        ));
     }
     Ok(())
 }
@@ -563,7 +605,11 @@ pub fn read_answers(waiting: &Waiting, text: &str) -> Result<FromPage, String> {
             continue;
         }
         let whole = if mine.len() < ids.len() {
-            Err(format!("{} of {} findings have no decision, and pdd needs all of them at once", ids.len() - mine.len(), ids.len()))
+            Err(format!(
+                "{} of {} findings have no decision, and pdd needs all of them at once",
+                ids.len() - mine.len(),
+                ids.len()
+            ))
         } else {
             group.about.decided(&mine, &mut out)
         };
@@ -571,7 +617,9 @@ pub fn read_answers(waiting: &Waiting, text: &str) -> Result<FromPage, String> {
             out.problems.push(format!("{}: {why}", group.section["title"].as_str().unwrap_or_default()));
         }
     }
-    let old = left.into_keys().map(|id| format!("{id}: this question is not open any more. It was answered, or the work went on"));
+    let old = left
+        .into_keys()
+        .map(|id| format!("{id}: this question is not open any more. It was answered, or the work went on"));
     out.problems.extend(old);
     Ok(out)
 }
@@ -590,7 +638,8 @@ impl About {
                 out.decisions.push(UnitDecision { unit: unit.clone(), text: *text, decision, why });
             }
             About::Block { operation, block, findings, is_question } => {
-                let mut answer = Answer { operation: operation.clone(), block: *block, text: String::new(), findings: vec![] };
+                let mut answer =
+                    Answer { operation: operation.clone(), block: *block, text: String::new(), findings: vec![] };
                 if findings.is_empty() {
                     answer.text = match (is_question, given[0].pick) {
                         (true, 0) | (false, 2) => word(&given[0], "text")?,
@@ -605,7 +654,8 @@ impl About {
                         2 => Decision::Rejected { number, clause: word(g, "clause")? },
                         3 => {
                             let after = g.words.get("after").map_or("", String::as_str);
-                            let after = after.split([',', ' ', '\n']).filter(|n| !n.is_empty()).map(str::to_string).collect();
+                            let after =
+                                after.split([',', ' ', '\n']).filter(|n| !n.is_empty()).map(str::to_string).collect();
                             Decision::Deferred { number, reason: word(g, "reason")?, due: word(g, "due")?, after }
                         }
                         _ => return Err("there is no such answer".into()),

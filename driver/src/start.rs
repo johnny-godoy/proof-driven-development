@@ -44,13 +44,8 @@ pub fn kinds(config: &Config) -> BTreeSet<String> {
 /// Ask the core for the plan and the budget of every kind. Any `None` is a reason to stop.
 pub fn check(config: &Config) -> Result<Vec<KindPlan>, Vec<Problem>> {
     let gates: Vec<ExecGate> = config.gates.iter().map(exec_gate).collect();
-    let budgets: Vec<ExecRetryBudget> = config
-        .project
-        .budgets
-        .retries
-        .iter()
-        .map(|(k, n)| ExecRetryBudget { kind: bytes(k), retries: *n })
-        .collect();
+    let budgets: Vec<ExecRetryBudget> =
+        config.project.budgets.retries.iter().map(|(k, n)| ExecRetryBudget { kind: bytes(k), retries: *n }).collect();
 
     let mut plans = Vec::new();
     let mut problems = Vec::new();
@@ -58,11 +53,9 @@ pub fn check(config: &Config) -> Result<Vec<KindPlan>, Vec<Problem>> {
         let planned = plan(&gates, &bytes(&kind));
         let budget = retry_budget(&budgets, &bytes(&kind));
         match (planned, budget) {
-            (Some(p), Some(retries)) => plans.push(KindPlan {
-                kind,
-                gates: p.iter().map(|g| text(&g.name)).collect(),
-                retries,
-            }),
+            (Some(p), Some(retries)) => {
+                plans.push(KindPlan { kind, gates: p.iter().map(|g| text(&g.name)).collect(), retries })
+            }
             (p, b) => {
                 if p.is_none() {
                     problems.push(Problem {
@@ -73,13 +66,19 @@ pub fn check(config: &Config) -> Result<Vec<KindPlan>, Vec<Problem>> {
                 if b.is_none() {
                     problems.push(Problem {
                         file: "pdd.toml".into(),
-                        reason: format!("the core rejects the retry table for the kind '{kind}': it names a kind twice"),
+                        reason: format!(
+                            "the core rejects the retry table for the kind '{kind}': it names a kind twice"
+                        ),
                     });
                 }
             }
         }
     }
-    if problems.is_empty() { Ok(plans) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(plans)
+    } else {
+        Err(problems)
+    }
 }
 
 /// The endings of files that a gate runs as a script.
@@ -100,7 +99,9 @@ pub fn scripts_outside_base(repo: &std::path::Path, gates: &[GateFile]) -> Vec<P
                 if !word.is_empty() && !std::path::Path::new(word).is_absolute() && path.is_file() && is_script {
                     problems.push(Problem {
                         file: g.path.display().to_string(),
-                        reason: format!("the command names the script '{word}' without {{base}}: it would run the candidate's copy"),
+                        reason: format!(
+                            "the command names the script '{word}' without {{base}}: it would run the candidate's copy"
+                        ),
                     });
                 }
             }

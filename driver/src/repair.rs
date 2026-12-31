@@ -7,8 +7,8 @@
 //! other: each one starts from the commit of the one before it, and the stuck task starts from the last one. So the branch of the
 //! stuck task has all the work and the new task files, and the owner reads and merges one change.
 
-use crate::config::{read_operation, Config, Operation};
 use crate::changes::entry_parts;
+use crate::config::{read_operation, Config, Operation};
 use crate::git::{git_bytes, git_line};
 use crate::operation::{load_record, OpRecord};
 use crate::postponed::path_of;
@@ -153,7 +153,9 @@ pub(crate) fn start_of(repo: &Path, records: &Records, name: &str, head: &str) -
 pub(crate) fn add_repairs(repo: &Path, commit: &str, operations: &mut Vec<Operation>) -> Result<(), String> {
     let mut repaired = Vec::new();
     for path in fs::read_dir(repo.join("plan/ops")).into_iter().flatten().flatten().map(|e| e.path()) {
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else { continue };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else {
+            continue;
+        };
         if let Some(record) = load_record(repo, name)?.filter(|r| !r.repairs.is_empty() && r.state != "Cancelled") {
             repaired.push(record);
         }
@@ -215,7 +217,11 @@ fn add_waits(operations: &mut [Operation], stuck: &str, tasks: &[String], units:
 }
 
 /// Add these tasks, and let `stuck` wait for them. New waits go at the end (duty G4).
-fn add_one<'a>(operations: &mut Vec<Operation>, stuck: &str, tasks: impl Iterator<Item = &'a NewTask>) -> Result<(), String> {
+fn add_one<'a>(
+    operations: &mut Vec<Operation>,
+    stuck: &str,
+    tasks: impl Iterator<Item = &'a NewTask>,
+) -> Result<(), String> {
     for new in tasks {
         if !operations.iter().any(|o| o.id == new.id) {
             operations.push(read_new(new)?);
@@ -251,7 +257,11 @@ impl Question {
     fn new(repo: &Path, config: &Config, kinds: &[KindPlan], plan: &Plan) -> Result<Question, String> {
         Ok(Question {
             units: units_as_tasks(repo, &plan.commit)?,
-            kinds: kinds.iter().filter(|k| !k.gates.is_empty() && !is_of_a_unit(&k.kind)).map(|k| k.kind.clone()).collect(),
+            kinds: kinds
+                .iter()
+                .filter(|k| !k.gates.is_empty() && !is_of_a_unit(&k.kind))
+                .map(|k| k.kind.clone())
+                .collect(),
             protected: protected_paths(repo, config, &plan.commit)?,
             most: config.project.plan.most_new_tasks(),
         })
@@ -264,7 +274,11 @@ impl Question {
 
     /// Ask the core.
     fn counts(&self, before: &Plan, after: &Plan, stuck: &str, repaired: u32) -> Result<bool, String> {
-        let list = self.protected.iter().map(|p| entry_parts(p).map(ExecAllowedOutput::Directory)).collect::<Result<Vec<_>, _>>()?;
+        let list = self
+            .protected
+            .iter()
+            .map(|p| entry_parts(p).map(ExecAllowedOutput::Directory))
+            .collect::<Result<Vec<_>, _>>()?;
         let kinds = self.kinds.iter().map(|k| bytes(k)).collect();
         let (before, mut after) = (self.exec(before)?, self.exec(after)?);
         // The driver keeps tasks and units in two lists, so a new wait for a task can stand before an old one for a unit. The order says
@@ -299,7 +313,9 @@ pub(crate) fn check_answer(
     record: &OpRecord,
     proposed: &Proposed,
 ) -> Result<Answered, String> {
-    let (Some(file), Some(quote)) = (&proposed.file, &proposed.quote) else { return Err("the answer names no file or no words".into()) };
+    let (Some(file), Some(quote)) = (&proposed.file, &proposed.quote) else {
+        return Err("the answer names no file or no words".into());
+    };
     if record.pending.as_ref().is_none_or(|p| p.event != "NeedInfo") {
         return Err("the task asked no question, so no decision can answer it".into());
     }
@@ -344,7 +360,8 @@ pub(crate) fn check(
     }
     let mut tasks = Vec::new();
     for t in &proposed.task {
-        let used = plan.get(&t.id).is_some() || records.contains_key(&t.id) || unit_text(repo, &plan.commit, &t.id)?.is_some();
+        let used =
+            plan.get(&t.id).is_some() || records.contains_key(&t.id) || unit_text(repo, &plan.commit, &t.id)?.is_some();
         // A name that left the plan could still be in a log, a branch or a commit (duty G10).
         if used || !git_line(repo, &["rev-list", "-1", &plan.commit, "--", &path_of(&t.id)])?.is_empty() {
             return Err(format!("the name '{}' is taken, or a task had it before", t.id));
@@ -369,7 +386,18 @@ pub(crate) fn check(
     }
     let base = record.base.clone().ok_or("the stuck task has no commit that it started from")?;
     let cause = record.pending.as_ref().map(|p| p.why.clone()).unwrap_or_default();
-    Ok(Checked { plan: after, repair: Repair { repair: proposed.repair.clone(), why: proposed.why.trim().into(), cause, base, tasks, waits: vec![], units: vec![] } })
+    Ok(Checked {
+        plan: after,
+        repair: Repair {
+            repair: proposed.repair.clone(),
+            why: proposed.why.trim().into(),
+            cause,
+            base,
+            tasks,
+            waits: vec![],
+            units: vec![],
+        },
+    })
 }
 
 /// Check a wait for other work of the plan.
@@ -383,7 +411,9 @@ fn check_wait(
     proposed: &Proposed,
 ) -> Result<Checked, String> {
     let record = &records[stuck];
-    if parent_of(records, stuck).is_some_and(|p| !is_merged(repo, p, &plan.commit)) || base_of_new_tasks(record).is_some() {
+    if parent_of(records, stuck).is_some_and(|p| !is_merged(repo, p, &plan.commit))
+        || base_of_new_tasks(record).is_some()
+    {
         return Err("a wait needs a new start from your main branch, and this task stands on work that pdd added and you did not merge yet".into());
     }
     let (mut tasks, mut units) = (Vec::new(), Vec::new());
@@ -445,8 +475,13 @@ fn why_refused(new: &[&Operation], kinds: &[String], protected: &[String], most:
             return format!("the new task '{}' has the kind '{}', which has no gate", op.id, op.kind);
         }
         for out in &op.outputs {
-            if let Some(p) = protected.iter().find(|p| crate::postponed::share(std::slice::from_ref(out), std::slice::from_ref(p))) {
-                return format!("the new task '{}' may change {out}, and {p} is protected: only you can decide that", op.id);
+            if let Some(p) =
+                protected.iter().find(|p| crate::postponed::share(std::slice::from_ref(out), std::slice::from_ref(p)))
+            {
+                return format!(
+                    "the new task '{}' may change {out}, and {p} is protected: only you can decide that",
+                    op.id
+                );
             }
         }
     }
@@ -467,7 +502,13 @@ fn file_of(stuck: &Operation, t: &ProposedTask) -> Result<String, String> {
         after: &'a [String],
     }
     let file = File {
-        id: &t.id, kind: &t.kind, position: &stuck.position, repairs: &stuck.id, task: &t.task, inputs: &t.inputs, outputs: &t.outputs,
+        id: &t.id,
+        kind: &t.kind,
+        position: &stuck.position,
+        repairs: &stuck.id,
+        task: &t.task,
+        inputs: &t.inputs,
+        outputs: &t.outputs,
         after: &t.after,
     };
     let text = toml::to_string_pretty(&file).map_err(|e| e.to_string())?;
@@ -486,7 +527,9 @@ fn is_of_a_unit(kind: &str) -> bool {
 }
 
 fn exec_task(op: &Operation) -> Result<ExecTask, String> {
-    let list = |entries: &[String]| entries.iter().map(|e| entry_parts(e).map(ExecAllowedOutput::Directory)).collect::<Result<Vec<_>, _>>();
+    let list = |entries: &[String]| {
+        entries.iter().map(|e| entry_parts(e).map(ExecAllowedOutput::Directory)).collect::<Result<Vec<_>, _>>()
+    };
     // Everything of the file that the other fields do not hold (duty G2).
     let rest = (&op.position, &op.task, &op.due, &op.reason, &op.repairs, &op.inputs, &op.outputs);
     Ok(ExecTask {
@@ -530,8 +573,20 @@ fn unit_task(name: &str, waits: &[String]) -> ExecTask {
 /// not approved, and what tells a session how to work.
 pub(crate) fn protected_paths(repo: &Path, config: &Config, commit: &str) -> Result<Vec<String>, String> {
     const ALWAYS: [&str; 14] = [
-        ".pdd/", ".github/workflows/", ".gitlab/", ".gitlab-ci.yml", ".claude/", "CLAUDE.md", "AGENTS.md", ".mcp.json", "pdd.toml",
-        "trusted.toml", "plan/", "decisions/", "statements/", "mutants/",
+        ".pdd/",
+        ".github/workflows/",
+        ".gitlab/",
+        ".gitlab-ci.yml",
+        ".claude/",
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".mcp.json",
+        "pdd.toml",
+        "trusted.toml",
+        "plan/",
+        "decisions/",
+        "statements/",
+        "mutants/",
     ];
     let mut all: Vec<String> = ALWAYS.iter().map(|p| p.to_string()).collect();
     all.extend(config.project.protected.paths.iter().cloned());

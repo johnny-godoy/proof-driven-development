@@ -6,7 +6,9 @@
 use crate::config::{check_toml, Problem, Project};
 use crate::operation::Finding;
 use jiff::{civil::Date, tz::TimeZone, Timestamp};
-use pdd_core::facts::decide::{disposition_complete, repair_valid, ExecAnswer, ExecDisposition, ExecFindingDisposition, ExecOpenBlock};
+use pdd_core::facts::decide::{
+    disposition_complete, repair_valid, ExecAnswer, ExecDisposition, ExecFindingDisposition, ExecOpenBlock,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -27,8 +29,13 @@ pub struct Answer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "decision", rename_all = "lowercase")]
 pub enum Decision {
-    Accepted { number: u32 },
-    Rejected { number: u32, clause: String },
+    Accepted {
+        number: u32,
+    },
+    Rejected {
+        number: u32,
+        clause: String,
+    },
     Deferred {
         number: u32,
         reason: String,
@@ -94,7 +101,9 @@ impl OwnerRules {
     /// The first and the last day until which a finding can be deferred, or `None` when `pdd.toml` allows no deferral.
     pub(crate) fn first_and_last_due(&self) -> Option<(String, String)> {
         let (today, last) = self.first_and_last_due_day().ok()?;
-        let day = |n: u32| Date::constant(1970, 1, 1).checked_add(jiff::Span::new().try_days(n).ok()?).ok().map(|d| d.to_string());
+        let day = |n: u32| {
+            Date::constant(1970, 1, 1).checked_add(jiff::Span::new().try_days(n).ok()?).ok().map(|d| d.to_string())
+        };
         Some((day(today)?, day(last)?))
     }
 
@@ -106,7 +115,9 @@ impl OwnerRules {
 
     /// Today and the longest deferral, for an answer that defers a finding.
     fn deferral(&self) -> Result<(u32, u32), String> {
-        let max = self.max_deferral_days.ok_or("pdd.toml gives no limit for a deferral: add [review] with max_deferral_days")?;
+        let max = self
+            .max_deferral_days
+            .ok_or("pdd.toml gives no limit for a deferral: add [review] with max_deferral_days")?;
         Ok((self.today.clone()?, max))
     }
 }
@@ -122,10 +133,7 @@ fn exec(d: &Decision) -> Result<ExecFindingDisposition, String> {
         },
         Decision::Deferred { number, reason, due, .. } => ExecFindingDisposition {
             finding: *number,
-            disposition: ExecDisposition::Deferred {
-                reason: reason.clone().into_bytes(),
-                due_day: day_number(due)?,
-            },
+            disposition: ExecDisposition::Deferred { reason: reason.clone().into_bytes(), due_day: day_number(due)? },
         },
     })
 }
@@ -133,7 +141,8 @@ fn exec(d: &Decision) -> Result<ExecFindingDisposition, String> {
 /// The core's answer to "does this answer settle the open block?". `findings` holds the numbers of the findings of the
 /// review that led to the block.
 pub fn settles(block: u32, findings: Vec<u32>, answer: &Answer, owner: &OwnerRules) -> Result<bool, String> {
-    let defers = answer.findings.iter().any(|d| matches!(d, Decision::Deferred { .. }) && findings.contains(&d.number()));
+    let defers =
+        answer.findings.iter().any(|d| matches!(d, Decision::Deferred { .. }) && findings.contains(&d.number()));
     // Without a deferral the core never reads the two numbers.
     let (today, max_deferral_days) = if defers { owner.deferral()? } else { (0, 0) };
     let dispositions = answer.findings.iter().map(exec).collect::<Result<Vec<_>, _>>()?;
@@ -144,7 +153,9 @@ pub fn settles(block: u32, findings: Vec<u32>, answer: &Answer, owner: &OwnerRul
 impl Decision {
     fn number(&self) -> u32 {
         match self {
-            Decision::Accepted { number } | Decision::Rejected { number, .. } | Decision::Deferred { number, .. } => *number,
+            Decision::Accepted { number } | Decision::Rejected { number, .. } | Decision::Deferred { number, .. } => {
+                *number
+            }
         }
     }
 }
@@ -195,7 +206,9 @@ pub fn decisions(findings: &[Finding], answer: &Answer) -> Vec<String> {
         let decision = match answer.findings.iter().find(|d| d.number() == f.number) {
             Some(Decision::Accepted { .. }) => "accepted, fix it.".to_string(),
             Some(Decision::Rejected { clause, .. }) => format!("rejected, because of this clause: {clause}"),
-            Some(Decision::Deferred { reason, due, .. }) => format!("deferred until {due}, do not fix it now: {reason}"),
+            Some(Decision::Deferred { reason, due, .. }) => {
+                format!("deferred until {due}, do not fix it now: {reason}")
+            }
             None => continue,
         };
         out.push(format!("Finding: {} Decision: {decision}", f.text));

@@ -43,8 +43,18 @@ fn main() {
             1,
             false,
         ),
-        ("\"search\" is gone, and only its parts are left", &[database, titles, ("results", "page.py", &["titles"])], 0, false),
-        ("\"search\" no longer waits for \"database\"", &[database, titles, ("search", "search.py", &["titles"])], 0, false),
+        (
+            "\"search\" is gone, and only its parts are left",
+            &[database, titles, ("results", "page.py", &["titles"])],
+            0,
+            false,
+        ),
+        (
+            "\"search\" no longer waits for \"database\"",
+            &[database, titles, ("search", "search.py", &["titles"])],
+            0,
+            false,
+        ),
         (
             "The new task changes the file that says what is checked",
             &[database, ("easier", "pdd.toml", &[]), ("search", "search.py", &["database", "easier"])],
@@ -75,7 +85,8 @@ fn main() {
             4,
             *earlier_repairs,
         );
-        let plan: Vec<_> = after.iter().map(|(name, file, waits)| json!({"name": name, "file": file, "waits": waits})).collect();
+        let plan: Vec<_> =
+            after.iter().map(|(name, file, waits)| json!({"name": name, "file": file, "waits": waits})).collect();
         seen.push(json!({"says": says, "after": plan, "counts": counts}));
         wrong |= counts != *expected;
     }

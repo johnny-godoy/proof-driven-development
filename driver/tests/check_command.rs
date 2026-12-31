@@ -28,13 +28,15 @@ fn repository(test: &str, operations: &[(&str, &[&str])]) -> PathBuf {
         repo.join("pdd.toml"),
         "[budgets.retries]\ncode = 0\n[humans.owner]\ntime_zone = \"UTC\"\n[review]\nmax_deferral_days = 30\n\
          [worker]\ncommand = [\"true\"]\ntimeout_seconds = 60\n",
-    ).unwrap();
+    )
+    .unwrap();
     fs::write(
         repo.join(".pdd/gates/no-no.toml"),
         "name = \"no-no\"\nkinds = [\"code\"]\nwhen = \"every-commit\"\ncost_rank = 1\n\
          command = [\"sh\", \"-c\", \"if grep -qx no *.txt; then exit 1; fi\"]\ninputs = []\n\
          negative_controls = [\"says-no\"]\n",
-    ).unwrap();
+    )
+    .unwrap();
     fs::write(repo.join(".pdd/controls/no-no/says-no/x.txt"), "no\n").unwrap();
     for (id, after) in operations {
         fs::create_dir_all(repo.join("plan/operations")).unwrap();
@@ -109,7 +111,8 @@ fn a_wrong_configuration_does_not_hide_a_problem_of_the_plan() {
     let repo = repository("both", &[("a", &["x"])]);
     fs::write(repo.join("pdd.toml"), "not_a_field = 1\n").unwrap();
     let (code, printed) = check(&repo);
-    let files: Vec<&str> = printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
+    let files: Vec<&str> =
+        printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
     assert_eq!(code, Some(1));
     assert!(files.iter().any(|f| f.ends_with("pdd.toml")) && files.contains(&"plan/operations"), "{printed}");
 }
@@ -118,7 +121,11 @@ fn a_wrong_configuration_does_not_hide_a_problem_of_the_plan() {
 fn contents(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = BTreeMap::new();
     for path in fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
-        if path.is_dir() { found.extend(contents(&path)) } else { found.insert(path.clone(), fs::read(&path).unwrap()); }
+        if path.is_dir() {
+            found.extend(contents(&path))
+        } else {
+            found.insert(path.clone(), fs::read(&path).unwrap());
+        }
     }
     found
 }
@@ -145,7 +152,10 @@ fn a_kind_that_no_gate_or_budget_names_is_a_problem() {
 #[test]
 fn a_path_outside_the_repository_is_a_problem() {
     let repo = repository_with_a_mistake("path", "a.txt", "../x");
-    both_commands_stop_with(&repo, "the operation 'a': the entry '../x' does not name a file or a directory of the repository");
+    both_commands_stop_with(
+        &repo,
+        "the operation 'a': the entry '../x' does not name a file or a directory of the repository",
+    );
 }
 
 #[test]
@@ -201,7 +211,8 @@ fn a_record_that_cannot_be_read_does_not_hide_a_problem_of_the_operation_files()
     fs::create_dir_all(repo.join("plan/ops")).unwrap();
     fs::write(repo.join("plan/ops/a.json"), "{\n").unwrap();
     let (code, printed) = check(&repo);
-    let files: Vec<&str> = printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
+    let files: Vec<&str> =
+        printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
     assert_eq!((code, files), (Some(1), vec!["plan/operations", "plan/ops"]), "{printed}");
 }
 
@@ -224,8 +235,12 @@ fn every_mistake_of_the_plan_is_printed() {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-qm", "more mistakes"]);
     let (code, printed) = check(&repo);
-    let files: Vec<&str> = printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
-    assert_eq!((code, files), (Some(1), vec!["plan/operations/a.toml", "plan/operations/a.toml", "plan/operations/b.toml"]));
+    let files: Vec<&str> =
+        printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
+    assert_eq!(
+        (code, files),
+        (Some(1), vec!["plan/operations/a.toml", "plan/operations/a.toml", "plan/operations/b.toml"])
+    );
 }
 
 #[test]
@@ -233,7 +248,8 @@ fn a_wrong_configuration_does_not_hide_a_wrong_path() {
     let repo = repository_with_a_mistake("both-path", "a.txt", "../x");
     fs::write(repo.join("pdd.toml"), "not_a_field = 1\n").unwrap();
     let (code, printed) = check(&repo);
-    let files: Vec<&str> = printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
+    let files: Vec<&str> =
+        printed["problems"].as_array().unwrap().iter().map(|p| p["file"].as_str().unwrap()).collect();
     assert_eq!(code, Some(1));
     assert!(files.iter().any(|f| f.ends_with("pdd.toml")) && files.contains(&"plan/operations/a.toml"), "{printed}");
 }
@@ -264,5 +280,8 @@ fn a_directory_without_a_git_repository_is_told_what_is_missing() {
     let (code, printed) = check(&repo);
     let reason = printed["problems"][0]["reason"].as_str().unwrap();
     assert_eq!((code, &printed["problems"][0]["file"]), (Some(1), &json!(".")), "{printed}");
-    assert!(reason.starts_with("pdd reads the plan from the last commit of a git repository, and git finds none here"), "{reason}");
+    assert!(
+        reason.starts_with("pdd reads the plan from the last commit of a git repository, and git finds none here"),
+        "{reason}"
+    );
 }

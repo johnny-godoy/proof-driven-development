@@ -53,7 +53,8 @@ fn fixture(test: &str, sessions: u32, operations: &[Op]) -> Fixture {
         "name = \"no-no\"\nkinds = [\"code\"]\nwhen = \"every-commit\"\ncost_rank = 1\n\
          command = [\"sh\", \"-c\", \"if grep -qx no *.txt; then exit 1; fi\"]\ninputs = []\n\
          negative_controls = [\"says-no\"]\n",
-    ).unwrap();
+    )
+    .unwrap();
     fs::write(repo.join(".pdd/controls/no-no/says-no/x.txt"), "no\n").unwrap();
     fs::write(repo.join("start.txt"), "start\n").unwrap();
     fs::write(repo.join(".claude/agents/reviewer.md"), "You are the reviewer.\n").unwrap();
@@ -79,7 +80,13 @@ impl Fixture {
         let mut command = load(&self.repo).unwrap().project.worker.command;
         *command.last_mut().unwrap() = modes.into();
         let gate_timeout = Duration::from_secs(20);
-        Settings { worker_command: command, worker_timeout: Duration::from_secs(20), place: Place::Here, gate_timeout, model: "stub".into() }
+        Settings {
+            worker_command: command,
+            worker_timeout: Duration::from_secs(20),
+            place: Place::Here,
+            gate_timeout,
+            model: "stub".into(),
+        }
     }
 
     fn try_run(&self, modes: &str) -> Result<PlanEnd, String> {
@@ -101,7 +108,14 @@ impl Fixture {
     /// The most sessions that ran at once.
     fn most_at_once(&self) -> i32 {
         let mut now = 0;
-        self.sessions().iter().map(|l| { now += if l.starts_with('+') { 1 } else { -1 }; now }).max().unwrap_or(0)
+        self.sessions()
+            .iter()
+            .map(|l| {
+                now += if l.starts_with('+') { 1 } else { -1 };
+                now
+            })
+            .max()
+            .unwrap_or(0)
     }
 
     fn state(&self, op: &str) -> Option<String> {
@@ -146,11 +160,20 @@ impl Fixture {
     /// `pdd questions`: how many wait, how many come later, and the text of the page.
     fn questions(&self, name: &str) -> (u64, u64, String) {
         let dir = self.notes.join(name);
-        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("questions").arg(&dir).current_dir(&self.repo).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pdd"))
+            .arg("questions")
+            .arg(&dir)
+            .current_dir(&self.repo)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
         let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         let count = |name: &str| json[name].as_u64().unwrap_or(0);
-        (count("questions"), count("on_the_next_page"), fs::read_to_string(dir.join("questions.toml")).unwrap_or_default())
+        (
+            count("questions"),
+            count("on_the_next_page"),
+            fs::read_to_string(dir.join("questions.toml")).unwrap_or_default(),
+        )
     }
 
     fn log_types(&self) -> Vec<String> {
@@ -235,9 +258,15 @@ fn files_stay_held_through_blocked_and_done_until_the_merge() {
 #[test]
 fn an_operation_waits_for_a_file_that_it_reads_or_that_the_other_one_reads() {
     let f = fixture("reads", 2, &[("a", &[], &["start.txt"], &["a.txt"]), ("b", &[], &["a.txt"], &["b.txt"])]);
-    assert_eq!(f.run("")[1], "b waits for a: it may change a.txt, and this one reads a.txt; it is Done and waits for your merge");
+    assert_eq!(
+        f.run("")[1],
+        "b waits for a: it may change a.txt, and this one reads a.txt; it is Done and waits for your merge"
+    );
     let f = fixture("is-read", 2, &[("a", &[], &["b.txt"], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
-    assert_eq!(f.run("")[1], "b waits for a: it reads b.txt, and this one may change b.txt; it is Done and waits for your merge");
+    assert_eq!(
+        f.run("")[1],
+        "b waits for a: it reads b.txt, and this one may change b.txt; it is Done and waits for your merge"
+    );
     let f = fixture("both-read", 2, &[("a", &[], &["start.txt"], &["a.txt"]), ("b", &[], &["start.txt"], &["b.txt"])]);
     assert_eq!(f.run("a=meet b=meet"), ["a done", "b done"]);
 }
@@ -247,7 +276,11 @@ fn a_plan_with_an_unknown_predecessor_or_a_circle_starts_nothing() {
     let f = fixture("unknown", 2, &[("a", &["x"], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"])]);
     let why = f.try_run("").unwrap_err();
     assert!(why.contains("'a' waits for 'x', which is not in the plan"), "{why}");
-    let f = fixture("circle", 2, &[("a", &["b"], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"]), ("c", &[], &[], &["c.txt"])]);
+    let f = fixture(
+        "circle",
+        2,
+        &[("a", &["b"], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"]), ("c", &[], &[], &["c.txt"])],
+    );
     let why = f.try_run("").unwrap_err();
     assert!(why.contains("'a' is in or behind a circle") && why.contains("'b' is in") && !why.contains("'c'"), "{why}");
     assert!(f.sessions().is_empty());
@@ -293,7 +326,10 @@ fn a_wrong_answer_during_a_run_changes_nothing() {
     assert_eq!(words(&end.operations[0].1), "blocked");
     assert_eq!(words(&end.operations[1].1), "done", "the work of the others counts");
     let why: Vec<&str> = end.answers.iter().map(|a| a.not_taken.as_deref().unwrap()).collect();
-    assert!(why[0].contains("needs a text") && why[1].contains("not Blocked") && why[2].contains("no answer"), "{why:?}");
+    assert!(
+        why[0].contains("needs a text") && why[1].contains("not Blocked") && why[2].contains("no answer"),
+        "{why:?}"
+    );
     assert_eq!(f.log_types().iter().filter(|t| *t == "answer-not-taken").count(), 3);
 }
 
@@ -346,13 +382,10 @@ fn alive(pid: &String) -> bool {
 /// Run `pdd run` with the command of `pdd.toml`, kill it when `count` processes wrote their id to the notes, and return
 /// the ids.
 fn crash(f: &Fixture, count: usize) -> Vec<String> {
-    let mut driver = Command::new(env!("CARGO_BIN_EXE_pdd"))
-        .arg("run")
-        .current_dir(&f.repo)
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let pids = || fs::read_to_string(f.notes.join("pids")).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
+    let mut driver =
+        Command::new(env!("CARGO_BIN_EXE_pdd")).arg("run").current_dir(&f.repo).stdout(Stdio::null()).spawn().unwrap();
+    let pids =
+        || fs::read_to_string(f.notes.join("pids")).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
     let until = Instant::now() + Duration::from_secs(20);
     while pids().len() < count {
         assert!(Instant::now() < until, "the processes start");
@@ -427,7 +460,10 @@ fn a_file_that_leaves_the_outputs_stays_held_until_the_merge() {
 #[test]
 fn the_command_reports_the_whole_plan_and_says_when_nobody_reviewed() {
     let f = fixture("command", 2, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"])]);
-    let text = fs::read_to_string(f.repo.join("pdd.toml")).unwrap().replace("a=hang b=hang", "").replace("[review]", "[review]\nreviewer = false");
+    let text = fs::read_to_string(f.repo.join("pdd.toml"))
+        .unwrap()
+        .replace("a=hang b=hang", "")
+        .replace("[review]", "[review]\nreviewer = false");
     fs::write(f.repo.join("pdd.toml"), text).unwrap();
     git(&f.repo, &["commit", "-qam", "no reviewer"]);
     let run = || {
@@ -660,7 +696,10 @@ fn a_done_operation_that_is_reopened_before_its_merge_goes_on_with_its_branch() 
     f.run("");
     let old = load_record(&f.repo, "a").unwrap().unwrap();
     assert_eq!(f.reopen(&["a"]), Ok(Change::Made(Reach { start_over: vec![], ..reach(&["a"], &[]) })));
-    assert_eq!(f.run(""), ["a done", "b waits for a: it may change a.txt, and this one reads a.txt; it is Done and waits for your merge"]);
+    assert_eq!(
+        f.run(""),
+        ["a done", "b waits for a: it may change a.txt, and this one reads a.txt; it is Done and waits for your merge"]
+    );
     assert!(f.brief("a").contains("It must say more."));
     let new = load_record(&f.repo, "a").unwrap().unwrap();
     assert_eq!((&new.base, new.held_since), (&old.base, old.held_since));
@@ -687,7 +726,8 @@ fn a_reopen_sends_everything_behind_it_back_to_wait_for_the_new_version() {
 
 #[test]
 fn a_reopened_operation_reserves_its_files_against_new_ones_only() {
-    let ops: [Op; 3] = [("a", &[], &[], &["a.txt", "x.txt"]), ("b", &["z"], &[], &["b.txt", "x.txt"]), ("z", &[], &[], &["z.txt"])];
+    let ops: [Op; 3] =
+        [("a", &[], &[], &["a.txt", "x.txt"]), ("b", &["z"], &[], &["b.txt", "x.txt"]), ("z", &[], &[], &["z.txt"])];
     let f = fixture("reserve", 1, &ops);
     f.run("");
     f.merge("a");
@@ -824,7 +864,8 @@ fn an_operation_that_reopens_while_something_before_it_is_unfinished_reserves_la
 
 #[test]
 fn an_operation_that_starts_again_keeps_its_age_beside_a_reservation() {
-    let ops: [Op; 3] = [("r", &[], &[], &["r.txt", "f.txt"]), ("x", &[], &[], &["x.txt", "f.txt"]), ("z", &[], &[], &["z.txt"])];
+    let ops: [Op; 3] =
+        [("r", &[], &[], &["r.txt", "f.txt"]), ("x", &[], &[], &["x.txt", "f.txt"]), ("z", &[], &[], &["z.txt"])];
     let f = fixture("age", 1, &ops);
     f.run("");
     f.merge("r");
@@ -897,7 +938,8 @@ fn a_cancel_stops_a_session_that_a_crash_left_and_git_forgets_its_worktree() {
 
 #[test]
 fn the_older_one_of_two_reservations_goes_first() {
-    let f = fixture("two-reservations", 1, &[("a", &[], &[], &["a.txt", "x.txt"]), ("m", &[], &[], &["m.txt", "x.txt"])]);
+    let f =
+        fixture("two-reservations", 1, &[("a", &[], &[], &["a.txt", "x.txt"]), ("m", &[], &[], &["m.txt", "x.txt"])]);
     f.run("");
     f.merge("a");
     f.run("");
@@ -926,14 +968,24 @@ fn a_gate_that_nobody_committed_stops_the_run_before_any_session() {
 /// Proposal 0013, "Waiting for the owner": the question that stops the most work comes first.
 #[test]
 fn the_page_asks_first_what_stops_the_most_work_also_through_others() {
-    let f = fixture("page-order", 1, &[
-        ("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("c", &["b"], &[], &["c.txt"]), ("d", &["c"], &[], &["d.txt"]),
-        ("e", &[], &["a.txt"], &["e.txt"]),
-    ]);
+    let f = fixture(
+        "page-order",
+        1,
+        &[
+            ("a", &[], &[], &["a.txt"]),
+            ("b", &[], &[], &["b.txt"]),
+            ("c", &["b"], &[], &["c.txt"]),
+            ("d", &["c"], &[], &["d.txt"]),
+            ("e", &[], &["a.txt"], &["e.txt"]),
+        ],
+    );
     f.run("a=block b=block");
     let (count, later, page) = f.questions("page");
     assert_eq!((count, later), (2, 0));
-    assert!(page.contains("2 other tasks wait for this: c, d.") && page.contains("One other task waits for this: e."), "{page}");
+    assert!(
+        page.contains("2 other tasks wait for this: c, d.") && page.contains("One other task waits for this: e."),
+        "{page}"
+    );
     assert!(page.find("about-b-block") < page.find("about-a-block"), "{page}");
     f.answer("b");
     assert_eq!(f.questions("answered").0, 1);
@@ -986,7 +1038,10 @@ fn the_table_of_claims_is_printed_whole_and_a_table_that_is_wrong_is_no_success(
     assert!(table.trim_end().ends_with(f.repo.canonicalize().unwrap().to_str().unwrap()));
     assert_eq!(code, Some(0));
 
-    assert_eq!(claims_with(&f, "echo 'FAIL  a test is not there'\nexit 1\n"), ("FAIL  a test is not there\n".into(), Some(1)));
+    assert_eq!(
+        claims_with(&f, "echo 'FAIL  a test is not there'\nexit 1\n"),
+        ("FAIL  a test is not there\n".into(), Some(1))
+    );
     let (said, code) = claims_with(&f, "exit 7\n");
     assert!(said.contains("gave no result"), "{said}");
     assert_eq!(code, Some(1));
@@ -1003,13 +1058,23 @@ fn in_days(days: i64) -> String {
 impl Fixture {
     /// Postpone the first finding of the open block of `op`, and return what `pdd answer` says and whether it took it.
     fn postpone(&self, op: &str, days: i64, more: &str) -> (String, bool) {
-        self.decide(op, &format!("decision = \"deferred\"\nreason = \"The names come first.\"\ndue = \"{}\"\n{more}", in_days(days)))
+        self.decide(
+            op,
+            &format!(
+                "decision = \"deferred\"\nreason = \"The names come first.\"\ndue = \"{}\"\n{more}",
+                in_days(days)
+            ),
+        )
     }
 
     fn decide(&self, op: &str, decision: &str) -> (String, bool) {
         let block = load_record(&self.repo, op).unwrap().unwrap().phase;
         let file = self.notes.join("answer.toml");
-        fs::write(&file, format!("operation = \"{op}\"\nblock = {block}\ntext = \"\"\n[[findings]]\nnumber = 1\n{decision}")).unwrap();
+        fs::write(
+            &file,
+            format!("operation = \"{op}\"\nblock = {block}\ntext = \"\"\n[[findings]]\nnumber = 1\n{decision}"),
+        )
+        .unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("answer").args([&file, &self.repo]).output().unwrap();
         (String::from_utf8(out.stdout).unwrap(), out.status.success())
     }
@@ -1017,7 +1082,8 @@ impl Fixture {
     /// The text of a file in the last commit of `op`, or nothing.
     fn file_of(&self, op: &str, path: &str) -> String {
         let commit = load_record(&self.repo, op).unwrap().unwrap().last_commit.unwrap();
-        let out = Command::new("git").args(["show", &format!("{commit}:{path}")]).current_dir(&self.repo).output().unwrap();
+        let out =
+            Command::new("git").args(["show", &format!("{commit}:{path}")]).current_dir(&self.repo).output().unwrap();
         String::from_utf8(out.stdout).unwrap()
     }
 
@@ -1049,14 +1115,19 @@ const LATER: &str = "plan/operations/a-later-1.toml";
 fn a_postponed_problem_is_a_task_after_the_merge_and_the_work_that_solves_it_takes_its_date_out() {
     let f = with_postponed("postponed", 20);
     let text = fs::read_to_string(f.repo.join(LATER)).unwrap();
-    for part in ["a.txt:1: problem 1.", "The names come first.", &format!("due = \"{}\"", in_days(20)), "repairs = \"a\""] {
+    for part in
+        ["a.txt:1: problem 1.", "The names come first.", &format!("due = \"{}\"", in_days(20)), "repairs = \"a\""]
+    {
         assert!(text.contains(part), "{part}: {text}");
     }
     // It comes back by itself, after the other new work, because its date is far away.
     assert_eq!(f.run(""), ["a merged", "a-later-1 done", "other done"]);
     assert_eq!(f.workers(), ["other", "a-later-1"]);
     let solved = f.file_of("a-later-1", LATER);
-    assert!(!solved.contains("due =") && !solved.contains("reason =") && solved.contains("a.txt:1: problem 1."), "{solved}");
+    assert!(
+        !solved.contains("due =") && !solved.contains("reason =") && solved.contains("a.txt:1: problem 1."),
+        "{solved}"
+    );
     f.merge("a-later-1");
     assert!(f.run("").contains(&"a-later-1 merged".to_string()));
 }
@@ -1080,10 +1151,16 @@ fn a_postponed_problem_goes_first_when_its_files_have_too_many() {
 
 #[test]
 fn a_postponed_problem_waits_for_the_task_that_the_owner_names() {
-    let f = fixture("postponed-after", 1, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("gone", &[], &[], &["gone.txt"])]);
+    let f = fixture(
+        "postponed-after",
+        1,
+        &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("gone", &[], &[], &["gone.txt"])],
+    );
     pdd_driver::cancel_and_reopen::cancel(&f.repo, &strings(&["gone"])).unwrap();
     f.run("review=finds-1 b=block");
-    for (name, why) in [("nobody", "the plan has no task 'nobody'"), ("gone", "is cancelled"), ("a", "waits for 'a' anyway")] {
+    for (name, why) in
+        [("nobody", "the plan has no task 'nobody'"), ("gone", "is cancelled"), ("a", "waits for 'a' anyway")]
+    {
         let before = load_record(&f.repo, "a").unwrap();
         let (said, taken) = f.postpone("a", 5, &format!("after = [\"{name}\"]\n"));
         assert!(!taken && said.contains(why), "{name}: {said}");
@@ -1109,10 +1186,14 @@ fn a_session_cannot_change_the_task_of_a_postponed_problem() {
     assert_eq!(f.run("review=finds-2 a=rewrites"), ["a done"]);
     assert_eq!(f.file_of("a", LATER), written);
     assert!(f.file_of("a", "plan/operations/a-later-2.toml").contains("problem 2."));
-    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(["pull-request", "a"]).current_dir(&f.repo).output().unwrap();
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_pdd")).args(["pull-request", "a"]).current_dir(&f.repo).output().unwrap();
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let text = fs::read_to_string(json["text"].as_str().unwrap()).unwrap();
-    assert!(text.contains(&format!("pdd adds the task `a-later-2` for a problem that you postponed until {}", in_days(25))), "{text}");
+    assert!(
+        text.contains(&format!("pdd adds the task `a-later-2` for a problem that you postponed until {}", in_days(25))),
+        "{text}"
+    );
 }
 
 #[test]
@@ -1124,7 +1205,10 @@ fn the_page_says_when_a_problem_is_postponed_again_or_its_files_have_too_many() 
     git(&f.repo, &["commit", "-qm", "more work"]);
     f.run("review=finds-1 other=block a-later-1=block");
     let page = f.questions("page").2;
-    assert!(page.contains("These files have 1 open problem that you postponed, and pdd.toml sets the limit 1."), "{page}");
+    assert!(
+        page.contains("These files have 1 open problem that you postponed, and pdd.toml sets the limit 1."),
+        "{page}"
+    );
     assert!(page.contains("pdd makes it a task with this date") && !page.contains("second time"), "{page}");
 
     let f = with_postponed("postponed-twice", 3);
@@ -1151,13 +1235,21 @@ fn ci_refuses_a_change_of_the_files_of_a_late_problem_and_takes_the_one_that_sol
     fs::write(f.repo.join("a.txt"), "yes, and more\n").unwrap();
     git(&f.repo, &["commit", "-qam", "a change"]);
     let (said, passes) = ci(&f, &base);
-    assert!(!passes && said.contains("| fail | nothing is late |") && said.contains("a-later-1 is late since"), "{said}");
+    assert!(
+        !passes && said.contains("| fail | nothing is late |") && said.contains("a-later-1 is late since"),
+        "{said}"
+    );
     git(&f.repo, &["checkout", "-q", "-"]);
     f.run("");
     let commit = load_record(&f.repo, "a-later-1").unwrap().unwrap().last_commit.unwrap();
     git(&f.repo, &["checkout", "-q", &commit]);
     let (said, passes) = ci(&f, &base);
-    assert!(passes && said.contains("| pass | nothing is late |") && said.contains("solves the postponed problem a-later-1"), "{said}");
+    assert!(
+        passes
+            && said.contains("| pass | nothing is late |")
+            && said.contains("solves the postponed problem a-later-1"),
+        "{said}"
+    );
 }
 
 /// Each file of `.pdd/controls/nothing-is-late/`: two versions of a plan, the day, and the changed files.
@@ -1169,14 +1261,20 @@ fn every_control_of_the_check_that_nothing_is_late_behaves_as_expected() {
     for case in fs::read_dir(root).unwrap().map(|e| e.unwrap().path()) {
         let wanted: toml::Table = fs::read_to_string(case.join("case.toml")).unwrap().parse().unwrap();
         let text = |key: &str| wanted[key].as_str().unwrap().to_string();
-        let changed: Vec<String> = wanted["changed"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().into()).collect();
+        let changed: Vec<String> =
+            wanted["changed"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().into()).collect();
         let day: jiff::civil::Date = text("today").parse().unwrap();
         let today = day.since(jiff::civil::date(1970, 1, 1)).unwrap().get_days() as u32;
         let owner = pdd_driver::answer::OwnerRules { today: Ok(today), max_deferral_days: Some(30) };
-        let late = nothing_is_late(&Tasks::read(&case.join("old")), &Tasks::read(&case.join("new")), &changed, &owner).unwrap();
+        let late = nothing_is_late(&Tasks::read(&case.join("old")), &Tasks::read(&case.join("new")), &changed, &owner)
+            .unwrap();
         let said = [late.problems.clone(), late.notes.clone()].concat().join("\n");
         assert!(late.result == text("expect") && said.contains(&text("says")), "{}: {late:?}", case.display());
-        if late.result == "pass" { seen.0 += 1 } else { seen.1 += 1 }
+        if late.result == "pass" {
+            seen.0 += 1
+        } else {
+            seen.1 += 1
+        }
     }
     assert!(seen.0 >= 5 && seen.1 >= 9, "{seen:?}");
 }
@@ -1197,7 +1295,8 @@ after = ["sell"]
 fn boxes(f: &Fixture, name: &str) -> Vec<String> {
     let directory = f.repo.parent().unwrap().join(format!("{}-{name}", f.repo.file_name().unwrap().to_str().unwrap()));
     let _ = fs::remove_dir_all(&directory);
-    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("plan").arg(&directory).current_dir(&f.repo).output().unwrap();
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_pdd")).arg("plan").arg(&directory).current_dir(&f.repo).output().unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let page = fs::read_to_string(directory.join("plan.html")).unwrap();
     let data = page.lines().find_map(|l| l.strip_prefix("const D = ")).unwrap().trim_end_matches(';');
@@ -1208,7 +1307,11 @@ fn boxes(f: &Fixture, name: &str) -> Vec<String> {
 
 #[test]
 fn the_picture_of_the_plan_shows_what_each_task_does_and_the_steps_after_it() {
-    let f = fixture("picture", 1, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"]), ("c", &[], &[], &["c.txt"])]);
+    let f = fixture(
+        "picture",
+        1,
+        &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"]), ("c", &[], &[], &["c.txt"])],
+    );
     fs::write(f.repo.join("plan/steps.toml"), STEPS).unwrap();
     git(&f.repo, &["add", "-Af", "plan/steps.toml"]);
     git(&f.repo, &["commit", "-qm", "the steps"]);
@@ -1221,10 +1324,20 @@ fn the_picture_of_the_plan_shows_what_each_task_does_and_the_steps_after_it() {
 
 #[test]
 fn a_pull_request_shows_only_the_part_of_the_plan_around_its_work() {
-    let f = fixture("neighbourhood", 1, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"]), ("c", &["b"], &[], &["c.txt"]), ("d", &[], &[], &["d.txt"])]);
+    let f = fixture(
+        "neighbourhood",
+        1,
+        &[
+            ("a", &[], &[], &["a.txt"]),
+            ("b", &["a"], &[], &["b.txt"]),
+            ("c", &["b"], &[], &["c.txt"]),
+            ("d", &[], &[], &["d.txt"]),
+        ],
+    );
     f.run("");
     let text = |op: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(["pull-request", op]).current_dir(&f.repo).output().unwrap();
+        let out =
+            Command::new(env!("CARGO_BIN_EXE_pdd")).args(["pull-request", op]).current_dir(&f.repo).output().unwrap();
         let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         fs::read_to_string(json["text"].as_str().unwrap_or_else(|| panic!("{json}"))).unwrap()
     };
@@ -1260,7 +1373,11 @@ impl Fixture {
     }
 
     fn pull_request(&self, op: &str) -> String {
-        let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(["pull-request", op]).current_dir(&self.repo).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pdd"))
+            .args(["pull-request", op])
+            .current_dir(&self.repo)
+            .output()
+            .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         json["text"].as_str().map_or_else(|| json.to_string(), |path| fs::read_to_string(path).unwrap())
     }
@@ -1268,7 +1385,11 @@ impl Fixture {
     /// The subjects of the commits that `op` adds to the main branch, the oldest first.
     fn commits(&self, op: &str) -> Vec<String> {
         let commit = load_record(&self.repo, op).unwrap().unwrap().last_commit.unwrap();
-        let out = Command::new("git").args(["log", "--reverse", "--format=%s", &format!("HEAD..{commit}")]).current_dir(&self.repo).output().unwrap();
+        let out = Command::new("git")
+            .args(["log", "--reverse", "--format=%s", &format!("HEAD..{commit}")])
+            .current_dir(&self.repo)
+            .output()
+            .unwrap();
         String::from_utf8(out.stdout).unwrap().lines().map(String::from).collect()
     }
 
@@ -1288,9 +1409,14 @@ fn a_stuck_task_gets_another_task_before_it_and_comes_back_as_one_change() {
     let file = f.file_of("a", "plan/operations/first.toml");
     assert!(file.contains("repairs = \"a\"") && file.contains("position = \"implementer\""), "{file}");
     let commits = f.commits("a");
-    assert!(commits.len() == 3 && commits[0].contains("first") && commits[1].contains("a"), "a commit for each task, and the plan: {commits:?}");
+    assert!(
+        commits.len() == 3 && commits[0].contains("first") && commits[1].contains("a"),
+        "a commit for each task, and the plan: {commits:?}"
+    );
     let text = f.pull_request("a");
-    let nobody = text.find("let a new task change what no task of yours names:** `first.txt`").unwrap_or_else(|| panic!("{text}"));
+    let nobody = text
+        .find("let a new task change what no task of yours names:** `first.txt`")
+        .unwrap_or_else(|| panic!("{text}"));
     assert!(nobody < text.find("**pdd added a task before `a`**, because it was stuck. New: `first`. The planner says: It needs other").unwrap());
     assert!(f.pull_request("first").contains("its work comes with that one"), "{}", f.pull_request("first"));
     assert!(f.log_types().contains(&"repair".to_string()));
@@ -1315,7 +1441,14 @@ fn the_planner_sees_the_reason_and_the_limits_and_no_code() {
     let f = with_planner("planner-sees", 1, &[("a", &[], &[], &["a.txt"])]);
     f.run("a=needs-first plan=add");
     let saw = fs::read_to_string(f.notes.join("planner-saw")).unwrap();
-    for part in ["# Why a is stuck", "At most 4 new tasks", "Kinds of a task: code", ".pdd/", "./plan/operations/a.toml", "start.txt"] {
+    for part in [
+        "# Why a is stuck",
+        "At most 4 new tasks",
+        "Kinds of a task: code",
+        ".pdd/",
+        "./plan/operations/a.toml",
+        "start.txt",
+    ] {
         assert!(saw.contains(part), "{part}: {saw}");
     }
     assert!(!saw.contains("./start.txt"), "it gets the name of the file, and not the file");
@@ -1335,7 +1468,8 @@ fn what_the_check_refuses_goes_to_the_owner_with_the_reason() {
         ("link", "left no repair.toml"),
         ("question", "it says: With tax?"),
     ] {
-        let f = with_planner(&format!("refused-{mode}"), 2, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"])]);
+        let f =
+            with_planner(&format!("refused-{mode}"), 2, &[("a", &[], &[], &["a.txt"]), ("b", &["a"], &[], &["b.txt"])]);
         let ends = f.run(&format!("a=block plan={mode}"));
         assert_eq!(ends[0], "a blocked", "{mode}");
         assert!(f.why("a").contains(why), "{mode}: {}", f.why("a"));
@@ -1386,7 +1520,11 @@ fn without_a_planner_a_stuck_task_goes_to_the_owner() {
     assert_eq!(g.run("a=needs-first plan=add"), ["a blocked"]);
     let h = with_planner("a-finding", 1, &[("a", &[], &[], &["a.txt"])]);
     assert_eq!(h.run("review=finds-any plan=add"), ["a blocked"]);
-    assert_eq!((f.planners(), g.planners(), h.planners()), (0, 0, 0), "off, no repair allowed, and a finding of a reviewer");
+    assert_eq!(
+        (f.planners(), g.planners(), h.planners()),
+        (0, 0, 0),
+        "off, no repair allowed, and a finding of a reviewer"
+    );
 }
 
 #[test]
@@ -1458,7 +1596,11 @@ fn the_next_run_goes_on_with_a_repair_after_an_answer() {
 fn with_decisions(test: &str) -> Fixture {
     let f = with_planner(test, 1, &[("a", &[], &[], &["a.txt"])]);
     fs::create_dir_all(f.repo.join("decisions")).unwrap();
-    fs::write(f.repo.join("decisions/tax.md"), "# Tax\n\n| Status | Accepted |\n\nPrices always\ninclude tax. A gift card has none.\n").unwrap();
+    fs::write(
+        f.repo.join("decisions/tax.md"),
+        "# Tax\n\n| Status | Accepted |\n\nPrices always\ninclude tax. A gift card has none.\n",
+    )
+    .unwrap();
     fs::write(f.repo.join("decisions/old.md"), "| Status | Superseded |\n\nPrices always include tax.\n").unwrap();
     git(&f.repo, &["add", "-A"]);
     git(&f.repo, &["commit", "-qm", "decisions"]);
@@ -1472,7 +1614,11 @@ fn a_question_that_the_owner_decided_before_gets_the_exact_words_as_its_answer()
     assert_eq!((f.workers().join(" "), f.planners()), ("a a".into(), 1));
     let record = load_record(&f.repo, "a").unwrap().unwrap();
     let told = record.answer.unwrap();
-    assert!(told.contains("in decisions/tax.md:\n\n\"Prices always include tax.\"") && told.contains("end with need-info again"), "{told}");
+    assert!(
+        told.contains("in decisions/tax.md:\n\n\"Prices always include tax.\"")
+            && told.contains("end with need-info again"),
+        "{told}"
+    );
     let text = f.pull_request("a");
     assert!(text.contains("**pdd answered a question of `a` with your earlier words.** It asked: "), "{text}");
     assert!(text.contains("You wrote in `decisions/tax.md`: \"Prices always include tax.\""), "{text}");
@@ -1485,7 +1631,11 @@ fn the_reviewer_sees_the_question_and_the_words_that_answered_it() {
     let f = with_decisions("answered-reviewer");
     f.run("a=ask-once plan=answer-right review=keep-brief");
     let brief = fs::read_to_string(f.notes.join("reviewer-brief")).unwrap();
-    assert!(brief.contains("Prices always include tax.") && brief.contains("Report a finding when these words are about another case"), "{brief}");
+    assert!(
+        brief.contains("Prices always include tax.")
+            && brief.contains("Report a finding when these words are about another case"),
+        "{brief}"
+    );
 }
 
 #[test]
@@ -1519,13 +1669,18 @@ fn when_the_earlier_words_do_not_help_the_owner_gets_the_question_with_both() {
     assert_eq!(f.run("a=block plan=answer-right"), ["a blocked"]);
     assert_eq!((f.workers().join(" "), f.planners()), ("a a".into(), 1));
     let page = f.questions("page").2;
-    assert!(page.contains("pdd answered an earlier question with your words") && page.contains("Prices always include tax."), "{page}");
+    assert!(
+        page.contains("pdd answered an earlier question with your words")
+            && page.contains("Prices always include tax."),
+        "{page}"
+    );
 }
 
 #[test]
 fn a_stuck_task_waits_for_a_task_that_is_in_the_plan_and_starts_again_after_its_merge() {
     // Both change the same file, so `b` can work only when `a` gives it up.
-    let f = with_planner("wait", 1, &[("a", &[], &[], &["a.txt", "both.txt"]), ("b", &[], &[], &["b.txt", "both.txt"])]);
+    let f =
+        with_planner("wait", 1, &[("a", &[], &[], &["a.txt", "both.txt"]), ("b", &[], &[], &["b.txt", "both.txt"])]);
     let waits = "a waits for b: it is Done and waits for your merge";
     let ends = f.run("a=needs-b plan=wait-b");
     assert!(ends[0] == "b done" && ends[1].starts_with(waits), "{ends:?}");
@@ -1536,7 +1691,12 @@ fn a_stuck_task_waits_for_a_task_that_is_in_the_plan_and_starts_again_after_its_
     assert_eq!(f.commits("a").len(), 1);
     assert!(f.brief("a").contains("so pdd let it wait for other work: b."), "{}", f.brief("a"));
     let text = f.pull_request("a");
-    assert!(text.contains("**pdd let `a` wait for `b`**, because it was stuck. The planner says: That work is in the plan."), "{text}");
+    assert!(
+        text.contains(
+            "**pdd let `a` wait for `b`**, because it was stuck. The planner says: That work is in the plan."
+        ),
+        "{text}"
+    );
     f.merge("a");
     assert_eq!(f.run(""), ["a merged", "b merged"]);
 }
@@ -1606,7 +1766,11 @@ fn a_task_that_is_stuck_again_after_its_wait_goes_to_the_owner() {
 
 #[test]
 fn the_planner_sees_how_far_the_other_work_is() {
-    let f = with_planner("planner-sees-plan", 1, &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("c", &[], &[], &["c.txt"])]);
+    let f = with_planner(
+        "planner-sees-plan",
+        1,
+        &[("a", &[], &[], &["a.txt"]), ("b", &[], &[], &["b.txt"]), ("c", &[], &[], &["c.txt"])],
+    );
     f.run("a=pass b=pass c=no plan=none");
     f.merge("b");
     f.answer("c");

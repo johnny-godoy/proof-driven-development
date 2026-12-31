@@ -33,7 +33,9 @@ pub fn allowed_outputs(repo: &Path, base: &str, entries: &[String]) -> Result<Ve
         let name = entry.strip_suffix('/').unwrap_or(entry);
         let path = entry_parts(entry)?;
         let directory = match entry_type(repo, base, name)?.map(|kind| kind == "tree") {
-            Some(false) if name != entry => return Err(format!("the output '{entry}' ends in /, but {name} is not a directory")),
+            Some(false) if name != entry => {
+                return Err(format!("the output '{entry}' ends in /, but {name} is not a directory"))
+            }
             Some(directory) => directory,
             None => name != entry,
         };

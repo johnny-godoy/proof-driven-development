@@ -22,8 +22,14 @@ fn controls() -> Vec<PathBuf> {
 #[test]
 fn every_start_control_behaves_as_expected() {
     let cases = controls();
-    assert!(cases.iter().any(|c| c.file_name().unwrap().to_str().unwrap().starts_with("reject")), "no negative control");
-    assert!(cases.iter().any(|c| c.file_name().unwrap().to_str().unwrap().starts_with("accept")), "no positive control");
+    assert!(
+        cases.iter().any(|c| c.file_name().unwrap().to_str().unwrap().starts_with("reject")),
+        "no negative control"
+    );
+    assert!(
+        cases.iter().any(|c| c.file_name().unwrap().to_str().unwrap().starts_with("accept")),
+        "no positive control"
+    );
     let mut failed = Vec::new();
     for case in &cases {
         let expect = fs::read_to_string(case.join("expect")).unwrap();

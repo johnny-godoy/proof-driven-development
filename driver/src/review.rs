@@ -44,7 +44,8 @@ fn instructions_of_base(repo: &Path, base: &str, commit: &str, dir: &Path) -> Re
     }
     for path in files(base)? {
         real_parents(dir, &path)?;
-        fs::write(dir.join(&path), git_bytes(repo, &["show", &format!("{base}:{path}")])?).map_err(|e| format!("{path}: {e}"))?;
+        fs::write(dir.join(&path), git_bytes(repo, &["show", &format!("{base}:{path}")])?)
+            .map_err(|e| format!("{path}: {e}"))?;
     }
     Ok(())
 }

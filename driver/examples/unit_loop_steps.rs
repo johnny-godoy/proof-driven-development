@@ -115,7 +115,10 @@ fn main() {
         rows.push(format!(
             "{{\"stage\":{n},\"approved\":{approved},\"rounds\":{rounds_left},\"sendBacks\":{send_backs_left},\
              \"work\":\"{}\",\"page\":{},\"agent\":\"{}\",\"steps\":{{{}}}}}",
-            work(&next.work), next.approval_open, may(&next.agent_may), steps.join(",")
+            work(&next.work),
+            next.approval_open,
+            may(&next.agent_may),
+            steps.join(",")
         ));
         at += 1;
     }

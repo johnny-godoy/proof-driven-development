@@ -36,12 +36,17 @@ use crate::operation::{
 use crate::own_writes::OwnWrites;
 use crate::planner::{self, Planning};
 use crate::postponed::{turn, Turn};
-use crate::repair::{self, all_new_below, base_of_new_tasks, forget_new_tasks, is_above, new_tasks, parent_of, start_of, Answered, Checked};
+use crate::repair::{
+    self, all_new_below, base_of_new_tasks, forget_new_tasks, is_above, new_tasks, parent_of, start_of, Answered,
+    Checked,
+};
 use crate::review::{begin_review, finish_review, Review};
 use crate::start::{check, KindPlan};
 use crate::unit_branch::Position;
 use crate::unit_decision::TakenDecision;
-use crate::waits::{all_finished, circles, has_room, how_far_each_is, is_merged, read_plan, waits_for, Files, Plan, Records};
+use crate::waits::{
+    all_finished, circles, has_room, how_far_each_is, is_merged, read_plan, waits_for, Files, Plan, Records,
+};
 use crate::worker::{remove_worktree_directory, run_worker, stop_marked, WorkerEnd, SESSION_FILES};
 use pdd_core::events::spec::Refusal;
 use pdd_core::facts::decide::{every_finding_disposed, ExecReviewEnd};
@@ -56,8 +61,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
-pub use units::{OpenApproval, UnitEnd};
 use units::UnitRun;
+pub use units::{OpenApproval, UnitEnd};
 
 /// How a run of the whole plan ended.
 #[derive(Debug)]
@@ -294,12 +299,16 @@ impl Run<'_> {
     fn soonest_question_first(&self) -> Vec<String> {
         let mut names: Vec<String> = self.doing.keys().cloned().collect();
         // The sort keeps the order of the names where the numbers are the same.
-        names.sort_by_key(|name| self.turn_of_postponed(name).unwrap_or_else(|| match self.records[name].unit.as_ref().and_then(|id| self.stage_of(id)) {
-            Some(stage) => units::sessions_before_the_owner(stage),
-            // The session and its review, and then only the review.
-            None if self.records[name].state == "Gating" => 1,
-            None => 2,
-        }));
+        names.sort_by_key(|name| {
+            self.turn_of_postponed(name).unwrap_or_else(|| {
+                match self.records[name].unit.as_ref().and_then(|id| self.stage_of(id)) {
+                    Some(stage) => units::sessions_before_the_owner(stage),
+                    // The session and its review, and then only the review.
+                    None if self.records[name].state == "Gating" => 1,
+                    None => 2,
+                }
+            })
+        });
         names
     }
 
@@ -399,7 +408,8 @@ impl Run<'_> {
         self.drop_outdated_repairs()?;
         for op in self.plan.operations.clone() {
             let record = &self.records[&op.id];
-            let Some(base) = record.base.clone().filter(|_| !matches!(record.state.as_str(), "Done" | "Cancelled")) else {
+            let Some(base) = record.base.clone().filter(|_| !matches!(record.state.as_str(), "Done" | "Cancelled"))
+            else {
                 continue;
             };
             if all_finished(&repo, &self.plan, &self.records, &op, &base) {
@@ -408,7 +418,8 @@ impl Run<'_> {
             if record.state == "Gating" {
                 let phase = record.phase;
                 let record = self.records.get_mut(&op.id).ok_or("the operation has no record")?;
-                record.failure_log = Some("the plan changed: this work needs a commit that its base does not have".into());
+                record.failure_log =
+                    Some("the plan changed: this work needs a commit that its base does not have".into());
                 self.step(&op.id, phase, Event::GateFails, NO_FACTS)?;
             }
             let record = self.records.get_mut(&op.id).ok_or("the operation has no record")?;
@@ -567,7 +578,8 @@ impl Run<'_> {
 
     /// The commit that a new session of this operation starts from. `None` while a task that must come first is not finished.
     fn start_of(&self, name: &str) -> Option<String> {
-        start_of(self.writes.repo(), &self.records, name, &self.plan.commit).unwrap_or_else(|| Some(self.plan.commit.clone()))
+        start_of(self.writes.repo(), &self.records, name, &self.plan.commit)
+            .unwrap_or_else(|| Some(self.plan.commit.clone()))
     }
 
     /// Whether a planner may look at the open block. The findings of a reviewer always wait for the owner, and so does each block of a
@@ -586,7 +598,11 @@ impl Run<'_> {
     fn next_planner(&mut self, name: &str) -> Result<Option<Doing>, String> {
         // The owner can answer a block while its planner still ends, and then the task can get stuck again.
         let is_busy = self.planning.contains_key(name);
-        if !matches!(self.doing[name], Doing::NeedsPlanner) || is_busy || self.live.sessions() >= self.limit || !self.nothing_changed()? {
+        if !matches!(self.doing[name], Doing::NeedsPlanner)
+            || is_busy
+            || self.live.sessions() >= self.limit
+            || !self.nothing_changed()?
+        {
             return Ok(None);
         }
         // Whatever happens now, this block gets no second planner.
@@ -630,10 +646,12 @@ impl Run<'_> {
                 Err(why) => self.not_repaired(name, &why).map(Some),
             };
         }
-        let checked = end.and_then(|p| repair::check(&repo, self.config, &self.kinds, &self.plan, &self.records, name, &p)).and_then(|c| {
-            // The check of the start, for the new tasks. It gives them records.
-            check_operations(&repo, &c.plan, &self.kinds, &mut self.records).map(|()| c)
-        });
+        let checked = end
+            .and_then(|p| repair::check(&repo, self.config, &self.kinds, &self.plan, &self.records, name, &p))
+            .and_then(|c| {
+                // The check of the start, for the new tasks. It gives them records.
+                check_operations(&repo, &c.plan, &self.kinds, &mut self.records).map(|()| c)
+            });
         match checked {
             Ok(checked) => self.apply_repair(name, checked).map(Some),
             Err(why) => self.not_repaired(name, &why).map(Some),
@@ -668,7 +686,9 @@ impl Run<'_> {
     /// The block goes to the owner, as the block that it is (duty G12), with what came of the planner.
     fn not_repaired(&mut self, name: &str, why: &str) -> Result<Doing, String> {
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
-        self.writes.log(&json!({ "type": "not-repaired", "operation": name, "phase": record.phase, "why": why, "time": now() }))?;
+        self.writes.log(
+            &json!({ "type": "not-repaired", "operation": name, "phase": record.phase, "why": why, "time": now() }),
+        )?;
         if let Some(pending) = &mut record.pending {
             pending.why = format!("{}\n\n{TRIED}: {why}", pending.why.trim_end());
         }
@@ -682,7 +702,8 @@ impl Run<'_> {
         let Checked { plan, repair } = checked;
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
         let phase = record.phase;
-        self.writes.log(&json!({ "type": "repair", "operation": name, "phase": phase, "repair": repair, "time": now() }))?;
+        self.writes
+            .log(&json!({ "type": "repair", "operation": name, "phase": phase, "repair": repair, "time": now() }))?;
         let ids: Vec<String> = repair.tasks.iter().map(|t| t.id.clone()).collect();
         let kept = (record.held.clone(), record.held_since);
         record.forget_work();
@@ -718,7 +739,11 @@ impl Run<'_> {
         let repo = self.writes.repo().to_path_buf();
         for op in self.plan.operations.clone() {
             let record = &self.records[&op.id];
-            let Some(first) = base_of_new_tasks(record).filter(|_| !is_merged(&repo, record, &self.plan.commit)).cloned() else { continue };
+            let Some(first) =
+                base_of_new_tasks(record).filter(|_| !is_merged(&repo, record, &self.plan.commit)).cloned()
+            else {
+                continue;
+            };
             let own: Vec<String> = new_tasks(record).map(|t| t.id.clone()).collect();
             let mut without = op.clone();
             without.after.retain(|a| !own.contains(a));
@@ -777,7 +802,11 @@ impl Run<'_> {
                 let of_a_unit = op.step.is_some();
                 if finish_gates(&mut self.writes, self.config, record, self.s, ran?, changed)? {
                     // The reviews of a unit are steps of their own.
-                    if of_a_unit { self.reviewed(name, ExecReviewEnd::NoReviewer) } else { Ok(Doing::NeedsReview) }
+                    if of_a_unit {
+                        self.reviewed(name, ExecReviewEnd::NoReviewer)
+                    } else {
+                        Ok(Doing::NeedsReview)
+                    }
                 } else {
                     self.step(name, phase, Event::GateFails, NO_FACTS)
                 }
@@ -835,7 +864,14 @@ impl Run<'_> {
         }
         let units = self.unit_ends()?;
         let approvals = self.open_approvals();
-        Ok(PlanEnd { operations, circles: circles(&waits), answers: self.answers, units, approvals, decisions: self.decisions })
+        Ok(PlanEnd {
+            operations,
+            circles: circles(&waits),
+            answers: self.answers,
+            units,
+            approvals,
+            decisions: self.decisions,
+        })
     }
 }
 
@@ -903,7 +939,8 @@ pub fn problems_of_operations(repo: &Path, plan: &Plan, kinds: Option<&[KindPlan
     };
     let mut problems = Vec::new();
     for op in &plan.operations {
-        let files = check_files(repo, plan, records.get(&op.id), op).err().map(|reason| Problem { file: file_of(op), reason });
+        let files =
+            check_files(repo, plan, records.get(&op.id), op).err().map(|reason| Problem { file: file_of(op), reason });
         let kind = kinds.and_then(|k| retries_of(k, op).err());
         for problem in files.into_iter().chain(kind) {
             if !problems.contains(&problem) {
@@ -919,7 +956,9 @@ pub fn problems_of_operations(repo: &Path, plan: &Plan, kinds: Option<&[KindPlan
 pub fn problems_of_unread_plan(repo: &Path, reason: String) -> Vec<Problem> {
     let mut records = Vec::new();
     for path in fs::read_dir(repo.join("plan/ops")).into_iter().flatten().flatten().map(|e| e.path()) {
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else { continue };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else {
+            continue;
+        };
         records.extend(load_record(repo, name).err());
     }
     records.sort();
@@ -930,11 +969,15 @@ pub fn problems_of_unread_plan(repo: &Path, reason: String) -> Vec<Problem> {
 
 /// Whether the repository has no commit yet, so that it cannot have an operation. An error when git finds no repository.
 pub fn has_no_commit_yet(repo: &Path) -> Result<bool, String> {
-    git_line(repo, &["rev-parse", "--git-dir"])
-        .map_err(|e| format!("pdd reads the plan from the last commit of a git repository, and git finds none here: {e}"))?;
+    git_line(repo, &["rev-parse", "--git-dir"]).map_err(|e| {
+        format!("pdd reads the plan from the last commit of a git repository, and git finds none here: {e}")
+    })?;
     // HEAD names a branch that does not exist. Every other HEAD that git cannot read is a fault, and `read_plan` reports it.
     let Ok(branch) = git_line(repo, &["symbolic-ref", "--quiet", "HEAD"]) else { return Ok(false) };
-    let found = git(repo).args(["show-ref", "--verify", "--quiet", &branch]).status().map_err(|e| format!("git show-ref: {e}"))?;
+    let found = git(repo)
+        .args(["show-ref", "--verify", "--quiet", &branch])
+        .status()
+        .map_err(|e| format!("git show-ref: {e}"))?;
     Ok(found.code() == Some(1))
 }
 
@@ -944,7 +987,9 @@ fn refuse_waits_for_cancelled(plan: &Plan, records: &Records) -> Result<(), Stri
     for op in plan.operations.iter().filter(|o| !is(&o.id, "Done") && !is(&o.id, "Cancelled")) {
         if let Some(gone) = op.after.iter().find(|p| is(p, "Cancelled")) {
             let name = &op.id;
-            return Err(format!("'{name}' waits for '{gone}', which is Cancelled: change its operation file or cancel '{name}'"));
+            return Err(format!(
+                "'{name}' waits for '{gone}', which is Cancelled: change its operation file or cancel '{name}'"
+            ));
         }
     }
     Ok(())
@@ -956,7 +1001,11 @@ pub(crate) fn fill_in_held_files(repo: &Path, plan: &Plan, records: &mut Records
         match plan.get(name) {
             Some(op) => r.held = Some(Files::of(op)),
             None if r.state == "Cancelled" || is_merged(repo, r, &plan.commit) => {}
-            None => return Err(format!("the operation '{name}' started, and its file is no longer in the plan: put it back")),
+            None => {
+                return Err(format!(
+                    "the operation '{name}' started, and its file is no longer in the plan: put it back"
+                ))
+            }
         }
     }
     Ok(())
@@ -968,7 +1017,9 @@ pub(crate) fn stop_old_processes(writes: &mut OwnWrites, records: &mut Records) 
     for (name, record) in records.iter_mut() {
         let Some(mark) = &record.running else { continue };
         if stop_marked(mark)? {
-            writes.log(&json!({ "type": "old-process-stopped", "operation": name, "phase": record.phase, "time": now() }))?;
+            writes.log(
+                &json!({ "type": "old-process-stopped", "operation": name, "phase": record.phase, "time": now() }),
+            )?;
         }
         record.running = None;
         writes.store(record)?;

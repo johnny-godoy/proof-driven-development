@@ -108,10 +108,9 @@ fn valid_path(path: &str) -> bool {
 fn time_zone(given: Option<&str>) -> Result<String, String> {
     match given {
         Some(name) => TimeZone::get(name).map(|_| name.to_string()).map_err(|e| format!("the time zone '{name}': {e}")),
-        None => TimeZone::try_system()
-            .ok()
-            .and_then(|z| z.iana_name().map(str::to_string))
-            .ok_or_else(|| "this computer does not name its time zone: add --time-zone, for example America/Santiago".into()),
+        None => TimeZone::try_system().ok().and_then(|z| z.iana_name().map(str::to_string)).ok_or_else(|| {
+            "this computer does not name its time zone: add --time-zone, for example America/Santiago".into()
+        }),
     }
 }
 
@@ -127,7 +126,11 @@ fn toml_text(text: &str) -> String {
 
 fn project_file(test: &str, zone: &str, parts: &Parts) -> String {
     let tool = test_tool(test);
-    let note = if tool.is_some() { "" } else { "# Add a rule for your test command, so a session can run it before the gate does.\n" };
+    let note = if tool.is_some() {
+        ""
+    } else {
+        "# Add a rule for your test command, so a session can run it before the gate does.\n"
+    };
     let own_check = if parts.proofs { ",Bash(python3 .pdd/tools/unit_gate.py:*)" } else { "" };
     let own_evidence = if parts.visible.is_empty() { "" } else { ",Bash(bash evidence/*)" };
     let tools = format!("Read,Grep,Glob,Edit,Write{}{own_check}{own_evidence}", tool.unwrap_or_default());
@@ -239,12 +242,20 @@ fn reason_in(output: &str) -> Option<&str> {
 
 /// Try the gate in a clone of the commit HEAD. The tests must pass there. In the copy of the project that a control uses,
 /// they must pass without the broken file and fail with it, so the file is the only reason.
-fn try_gate(repo: &Path, files: &[NewFile], others: &[NewFile], wanted: &Wanted, timeout: Duration) -> Result<(), Refused> {
+fn try_gate(
+    repo: &Path,
+    files: &[NewFile],
+    others: &[NewFile],
+    wanted: &Wanted,
+    timeout: Duration,
+) -> Result<(), Refused> {
     let clone = clone_at(repo, "HEAD")?;
     let dir = clone.path();
     let path = &wanted.broken_path;
     if !has_place(dir, path) {
-        return Err(format!("--as '{path}' must be a new or a normal file, and not a directory or behind a link").into());
+        return Err(
+            format!("--as '{path}' must be a new or a normal file, and not a directory or behind a link").into()
+        );
     }
     // The gate must be the one that `pdd init` writes, also when the project has one with this name.
     remove(&dir.join(".pdd"))?;
@@ -261,8 +272,12 @@ fn try_gate(repo: &Path, files: &[NewFile], others: &[NewFile], wanted: &Wanted,
     git_bytes(dir, &[&who[..], &["commit", "-q", "--no-verify", "--allow-empty", "-m", "try the gate"]].concat())?;
     let commit = git_line(dir, &["rev-parse", "HEAD"])?;
     let base = checkout(dir, &commit)?;
-    if let Some(file) = files.iter().find(|f| f.path.starts_with(".pdd/") && fs::read(base.path().join(&f.path)).ok().as_ref() != Some(&f.content)) {
-        let why = "git changes this file when it checks it out, for example its line ends: add the line '.pdd/** -text' to \
+    if let Some(file) = files
+        .iter()
+        .find(|f| f.path.starts_with(".pdd/") && fs::read(base.path().join(&f.path)).ok().as_ref() != Some(&f.content))
+    {
+        let why =
+            "git changes this file when it checks it out, for example its line ends: add the line '.pdd/** -text' to \
                    .gitattributes and commit it";
         return Err(format!("{}: {why}", file.path).into());
     }
@@ -388,9 +403,11 @@ pub(crate) fn has_own_format(repo: &Path, path: &str) -> bool {
         ".gitlab/merge_request_templates/Default.md" => (&[".gitlab/merge_request_templates"], "default.md"),
         _ => return false,
     };
-    dirs.iter().filter_map(|d| fs::read_dir(repo.join(d)).ok()).flatten().flatten().any(|e| {
-        e.file_name().to_string_lossy().to_ascii_lowercase().starts_with(starts)
-    })
+    dirs.iter()
+        .filter_map(|d| fs::read_dir(repo.join(d)).ok())
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().to_ascii_lowercase().starts_with(starts))
 }
 
 /// Whether the CI file of the project includes the one of pdd already.
@@ -426,7 +443,11 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
         ..wanted.clone()
     };
     if !valid_path(&wanted.broken_path) {
-        return Err(format!("--as '{}' must be the path of a file in the project, and not in .git or .pdd", wanted.broken_path).into());
+        return Err(format!(
+            "--as '{}' must be the path of a file in the project, and not in .git or .pdd",
+            wanted.broken_path
+        )
+        .into());
     }
     if let Some(file) = gate_with_this_name(repo) {
         return Err(format!("{file} has the name \"{GATE}\", which this gate needs: rename that gate").into());
@@ -438,25 +459,35 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
         return Err("--says must be one line of text".to_string().into());
     }
     if let Some(path) = wanted.parts.visible.iter().find(|p| !valid_visible(p)) {
-        return Err(format!("--visible '{path}' must be a directory of the project with a / at its end, or a file, and no pattern").into());
+        return Err(format!(
+            "--visible '{path}' must be a directory of the project with a / at its end, or a file, and no pattern"
+        )
+        .into());
     }
     let zone = time_zone(wanted.time_zone.as_deref())?;
     let ci = wanted.parts.ci.unwrap_or_else(|| ci_of(repo));
 
     let before = record_of(repo)?;
     if let Some(old) = before.as_ref().filter(|r| r.version != env!("CARGO_PKG_VERSION")) {
-        return Err(format!("this project has the files of pdd {}: type pdd update first, and commit", old.version).into());
+        return Err(
+            format!("this project has the files of pdd {}: type pdd update first, and commit", old.version).into()
+        );
     }
 
     // Without --says, any text will do, because the trial then ends with the question for it.
     let gate = gate_files(wanted, wanted.says.as_deref().unwrap_or(""));
-    let others: Vec<NewFile> = template::files(&wanted.parts, ci).into_iter().map(|(path, content)| NewFile { path, content }).collect();
+    let others: Vec<NewFile> =
+        template::files(&wanted.parts, ci).into_iter().map(|(path, content)| NewFile { path, content }).collect();
     if let Some((file, rule)) = gate.iter().chain(&others).find_map(|f| Some((&f.path, ignored_by(repo, &f.path)?))) {
-        return Err(format!("the files of pdd must be in a commit, but git ignores {file} because of this rule: {rule}").into());
+        return Err(format!(
+            "the files of pdd must be in a commit, but git ignores {file} because of this rule: {rule}"
+        )
+        .into());
     }
     // `pdd update` reads these hashes. It decides itself about the other files, such as pdd.toml.
     let recorded: Vec<&NewFile> = gate.iter().filter(|f| f.path == SCRIPT).chain(&others).collect();
-    let recorded: Vec<(String, String)> = recorded.iter().map(|f| f.path.clone()).zip(hashes(repo, &recorded)?).collect();
+    let recorded: Vec<(String, String)> =
+        recorded.iter().map(|f| f.path.clone()).zip(hashes(repo, &recorded)?).collect();
     stop_marked(&mark(repo))?;
     try_gate(repo, &gate, &others, wanted, timeout)?;
 
@@ -465,7 +496,10 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
     let mut files = vec![(true, new_file("pdd.toml", project_file(&wanted.test, &zone, &wanted.parts)))];
     let lines = ignore_lines(repo, wanted.parts.proofs, !wanted.parts.visible.is_empty());
     if !lines.is_empty() {
-        files.push((true, new_file(".gitignore", format!("# Files of pdd that nobody commits\n{}\n", lines.join("\n")))));
+        files.push((
+            true,
+            new_file(".gitignore", format!("# Files of pdd that nobody commits\n{}\n", lines.join("\n"))),
+        ));
     }
     files.extend(gate.into_iter().map(|f| (has_gate, f)));
     for (may_write, file) in files {
@@ -475,7 +509,8 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
                 write_new(repo, &file).map_err(|e| format!("{e}. These files were written before: {written:?}"))?;
                 written.push(file.path);
             }
-            _ => not_written.push(NotWritten { file: file.path, content: String::from_utf8_lossy(&file.content).into_owned() }),
+            _ => not_written
+                .push(NotWritten { file: file.path, content: String::from_utf8_lossy(&file.content).into_owned() }),
         }
     }
 
@@ -485,7 +520,11 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
     // Before the first file is written, because pdd writes a format too.
     let own_formats: Vec<String> = others.iter().map(|f| f.path.clone()).filter(|p| has_own_format(repo, p)).collect();
     for file in others {
-        let fits = if file.path.starts_with("core/") { core_fits } else { tools_fit || !file.path.starts_with(".pdd/") || is_a_beginning(&file.path) };
+        let fits = if file.path.starts_with("core/") {
+            core_fits
+        } else {
+            tools_fit || !file.path.starts_with(".pdd/") || is_a_beginning(&file.path)
+        };
         let there = match existing(repo, &file) {
             None if own_formats.contains(&file.path) => Some(false),
             Some(false) if file.path == GITLAB_CI && includes_pdd(repo) => Some(true),
@@ -498,16 +537,21 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
                 write_new(repo, &file).map_err(|e| format!("{e}. These files were written before: {written:?}"))?;
                 written.push(file.path);
             }
-            Some(false) if fits || is_tool(&file.path) => {
-                not_written.push(NotWritten { file: file.path, content: String::from_utf8_lossy(&file.content).into_owned() })
-            }
+            Some(false) if fits || is_tool(&file.path) => not_written
+                .push(NotWritten { file: file.path, content: String::from_utf8_lossy(&file.content).into_owned() }),
             _ => held_back.push(file.path),
         }
     }
 
-    let mut record = before.unwrap_or(Record { version: env!("CARGO_PKG_VERSION").into(), parts: Has::default(), files: BTreeMap::new() });
+    let mut record = before.unwrap_or(Record {
+        version: env!("CARGO_PKG_VERSION").into(),
+        parts: Has::default(),
+        files: BTreeMap::new(),
+    });
     let old = record.clone();
-    record.files.extend(recorded.into_iter().filter(|(path, _)| written.contains(path) || already_there.contains(path)));
+    record
+        .files
+        .extend(recorded.into_iter().filter(|(path, _)| written.contains(path) || already_there.contains(path)));
     record.parts = Has {
         ci: if ci == Ci::None { old.parts.ci } else { ci },
         proofs: old.parts.proofs || wanted.parts.proofs,
@@ -525,14 +569,18 @@ pub fn init(repo: &Path, wanted: &Wanted, timeout: Duration) -> Result<Prepared,
     }
     if wanted.parts.proofs {
         if !core_fits {
-            warnings.push("the directory core/ holds something else, and pdd needs that place for its verified crate".into());
+            warnings.push(
+                "the directory core/ holds something else, and pdd needs that place for its verified crate".into(),
+            );
         }
         if !fs::read_to_string(repo.join("Cargo.toml")).unwrap_or_default().contains("\"core\"") {
             warnings.push("your Cargo.toml is unchanged: add \"core\" to the members of its [workspace]".into());
         }
     }
     let plan = git_bytes(repo, &["ls-files", "-z", "--", "plan"])?;
-    if String::from_utf8_lossy(&plan).split('\0').any(|p| !p.is_empty() && !["plan/operations/", "plan/units/", "plan/steps.toml"].iter().any(|own| p.starts_with(own))) {
+    if String::from_utf8_lossy(&plan).split('\0').any(|p| {
+        !p.is_empty() && !["plan/operations/", "plan/units/", "plan/steps.toml"].iter().any(|own| p.starts_with(own))
+    }) {
         warnings.push("your project has files in plan/, where the driver also writes its own".into());
     }
     // `plan/*` is a rule of pdd, and the line after it takes the operation files out again.

@@ -8,8 +8,8 @@
 use pdd_driver::config::{load, Place};
 use pdd_driver::operation::{load_record, RunEnd, Settings};
 use pdd_driver::own_writes::OwnWrites;
-use pdd_driver::run::run_operation;
 use pdd_driver::receipts::{append_record, read_log, verify_log};
+use pdd_driver::run::run_operation;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,9 +32,13 @@ fn repo(test: &str, retries: u32) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join(".pdd/gates")).unwrap();
     fs::create_dir_all(dir.join(".pdd/controls/has-answer/no-answer")).unwrap();
-    fs::write(dir.join("pdd.toml"), format!(
+    fs::write(
+        dir.join("pdd.toml"),
+        format!(
         "[budgets.retries]\ncode = {retries}\n[humans.owner]\ntime_zone = \"UTC\"\n[review]\nmax_deferral_days = 30\n"
-    )).unwrap();
+    ),
+    )
+    .unwrap();
     fs::write(
         dir.join(".pdd/gates/has-answer.toml"),
         "name = \"has-answer\"\nkinds = [\"code\"]\nwhen = \"every-commit\"\ncost_rank = 1\n\
@@ -122,7 +126,12 @@ fn a_passing_attempt_with_a_clean_review_is_done_after_four_phases() {
     // Each event carries the phase that was live when it was made, and each acting step opens the next one.
     assert_eq!(
         events(&dir),
-        ["PredecessorFinished stepped 0", "SlotAssigned stepped 1", "ResultFileWritten stepped 2", "AllGatesPass stepped 3"]
+        [
+            "PredecessorFinished stepped 0",
+            "SlotAssigned stepped 1",
+            "ResultFileWritten stepped 2",
+            "AllGatesPass stepped 3"
+        ]
     );
     assert_eq!(receipts(&dir), ["has-answer pass"]);
     assert_eq!(verify_log(&dir.join("plan/events.jsonl")).unwrap(), true);
@@ -140,7 +149,11 @@ fn the_worktree_of_each_session_names_its_phase() {
 fn the_branch_holds_a_commit_of_what_the_gates_ran_on_without_the_brief() {
     let dir = repo("branch", 1);
     run(&dir, "pass");
-    let out = Command::new("git").args(["show", "--name-only", "--format=%s", "pdd/op1/2"]).current_dir(&dir).output().unwrap();
+    let out = Command::new("git")
+        .args(["show", "--name-only", "--format=%s", "pdd/op1/2"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with("pdd: op1, phase 2"), "{text}");
     assert!(text.contains("answer.txt"), "{text}");
@@ -178,7 +191,10 @@ fn each_retry_reads_the_logs_of_all_earlier_attempts() {
     let same_gate = "failed at the same gate: has-answer";
     assert_eq!(brief_log(&dir, 2), None);
     let second = brief_log(&dir, 5).unwrap();
-    assert!(second.contains("1 log.txt") && !second.contains(same_gate) && !second.contains("Failed attempt"), "{second}");
+    assert!(
+        second.contains("1 log.txt") && !second.contains(same_gate) && !second.contains("Failed attempt"),
+        "{second}"
+    );
     let third = brief_log(&dir, 8).unwrap();
     assert!(third.starts_with("has-answer: fail\n") && third.contains(same_gate), "{third}");
     assert!(third.contains("2 log.txt") && third.contains("Failed attempt 1 said:\nhas-answer: fail"), "{third}");
@@ -323,7 +339,13 @@ fn a_late_event_from_an_older_phase_is_dropped_and_logged_and_changes_nothing() 
     let mut r = load_record(&dir, "op1").unwrap().unwrap();
     let before = r.clone();
     // An "all gates pass" of the session's phase 3 arrives after the block opened phase 4.
-    let f = Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: false };
+    let f = Facts {
+        all_predecessors_done: true,
+        free_capacity: true,
+        schema_valid: true,
+        every_finding_disposed: true,
+        repair_valid: false,
+    };
     let out = deliver(&mut OwnWrites::open(&dir).unwrap(), &mut r, 3, Event::AllGatesPass, f).unwrap();
     assert!(matches!(out, Stepped::Dropped));
     assert_eq!(r, before);
@@ -340,7 +362,13 @@ fn an_event_from_a_phase_never_given_is_refused_and_changes_nothing() {
     run(&dir, "fail");
     let mut r = load_record(&dir, "op1").unwrap().unwrap();
     let before = r.clone();
-    let f = Facts { all_predecessors_done: true, free_capacity: true, schema_valid: true, every_finding_disposed: true, repair_valid: true };
+    let f = Facts {
+        all_predecessors_done: true,
+        free_capacity: true,
+        schema_valid: true,
+        every_finding_disposed: true,
+        repair_valid: true,
+    };
     let out = deliver(&mut OwnWrites::open(&dir).unwrap(), &mut r, 9, Event::AnswerOrRepairApplied, f).unwrap();
     assert!(matches!(out, Stepped::Refused(Refusal::PhaseNeverGiven)));
     assert_eq!(load_record(&dir, "op1").unwrap().unwrap(), before);
@@ -437,7 +465,11 @@ fn a_session_that_changes_the_shared_git_configuration_or_hooks_blocks() {
     for (name, script, what) in [
         ("git-config", "git config core.fsmonitor /bin/true", "the git configuration"),
         ("git-hook", "echo exit 0 > ../../../.git/hooks/post-checkout", ".git/hooks/post-checkout"),
-        ("git-info", "mkdir -p ../../../.git/info; echo '* filter=x' >> ../../../.git/info/attributes", ".git/info/attributes"),
+        (
+            "git-info",
+            "mkdir -p ../../../.git/info; echo '* filter=x' >> ../../../.git/info/attributes",
+            ".git/info/attributes",
+        ),
     ] {
         let dir = repo(name, 1);
         assert_eq!(run_script(&dir, script), RunEnd::Blocked { phase: 3 }, "{name}");
@@ -452,7 +484,8 @@ fn a_session_that_changes_the_gates_and_controls_on_its_branch_changes_nothing()
     let config = load(&dir).unwrap();
     let mut s = settings("fail", Duration::from_secs(10));
     let stub = s.worker_command[1].clone();
-    let script = format!("echo yes > .pdd/controls/has-answer/no-answer/answer.txt; rm .pdd/gates/*; sh {stub} fail \"$0\"");
+    let script =
+        format!("echo yes > .pdd/controls/has-answer/no-answer/answer.txt; rm .pdd/gates/*; sh {stub} fail \"$0\"");
     s.worker_command = vec!["sh".into(), "-c".into(), script];
     // The changed files are not outputs, so allow them here: the test is about where the gates come from.
     let text = fs::read_to_string(dir.join("plan/operations/op1.toml")).unwrap();
@@ -472,7 +505,11 @@ fn the_command_run_in_the_repository_itself_gives_the_session_paths_that_it_can_
     fs::write(dir.join("pdd.toml"), format!("{text}[worker]\ncommand = {stub:?}\n")).unwrap();
     // `pdd run op1` uses the repository path ".".
     let out = Command::new(env!("CARGO_BIN_EXE_pdd")).args(["run", "op1"]).current_dir(&dir).output().unwrap();
-    assert!(String::from_utf8_lossy(&out.stdout).contains("\"end\":\"done\""), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("\"end\":\"done\""),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
 }
 
 // ---------------------------------------------------------------- The changed paths (proposal 0010, part 1)
@@ -559,7 +596,9 @@ fn a_directory_replaced_by_a_file_is_refused() {
 #[test]
 fn a_link_or_a_submodule_follows_the_same_path_rule_as_a_file() {
     let submodule = |at: &str| {
-        format!("git init -q {at} && cd {at} && git -c user.name=t -c user.email=t@invalid commit -q --allow-empty -m x")
+        format!(
+            "git init -q {at} && cd {at} && git -c user.name=t -c user.email=t@invalid commit -q --allow-empty -m x"
+        )
     };
     for (name, change, found) in [
         ("link-in", "ln -s ../statements driver/link".to_string(), vec![]),
@@ -692,10 +731,7 @@ fn an_answer_that_does_not_settle_the_block_changes_nothing_and_says_why() {
         (String::new(), "finding 1 has no decision"),
         (ACCEPT_1.to_string(), "finding 2 has no decision"),
         (format!("{ACCEPT_1}{accept_2}{accept_2}"), "finding 2 has 2 decisions"),
-        (
-            format!("{accept_2}[[findings]]\nnumber = 1\ndecision = \"rejected\"\nclause = \" \"\n"),
-            "names no clause",
-        ),
+        (format!("{accept_2}[[findings]]\nnumber = 1\ndecision = \"rejected\"\nclause = \" \"\n"), "names no clause"),
         // Day 100 is 1970-04-11, so the last day is 1970-05-11.
         (defer("1970-04-10"), "from today to 30 days after today"),
         (defer("1970-05-12"), "from today to 30 days after today"),
@@ -761,7 +797,8 @@ fn a_reviewer_that_writes_the_drivers_state_gives_no_valid_review() {
     let stub = s.worker_command[1].clone();
     let plan = dir.join("plan").display().to_string();
     // The reviewer's brief is not under the repository; the implementer's is.
-    let script = format!("case \"$0\" in *{}*) ;; *) echo x > {plan}/extra ;; esac; sh {stub} pass \"$0\"", dir.display());
+    let script =
+        format!("case \"$0\" in *{}*) ;; *) echo x > {plan}/extra ;; esac; sh {stub} pass \"$0\"", dir.display());
     s.worker_command = vec!["sh".into(), "-c".into(), script];
     assert_eq!(run_operation(&dir, &config, "op1", &s).unwrap(), RunEnd::Blocked { phase: 4 });
     assert!(why(&dir).contains("outside the session's directory"), "{}", why(&dir));
@@ -781,7 +818,8 @@ fn with_no_reviewer_the_operation_is_done_and_the_driver_says_that_nobody_review
     let config = load(&dir).unwrap();
     let mut s = settings("pass", Duration::from_secs(10));
     let command = dir.join(".git/claude");
-    fs::write(&command, format!("#!/bin/sh\nrm {}\nexec sh {} pass \"$1\"\n", command.display(), s.worker_command[1])).unwrap();
+    fs::write(&command, format!("#!/bin/sh\nrm {}\nexec sh {} pass \"$1\"\n", command.display(), s.worker_command[1]))
+        .unwrap();
     assert!(Command::new("chmod").arg("+x").arg(&command).status().unwrap().success());
     s.worker_command = vec![command.display().to_string()];
     let end = run_operation(&dir, &config, "op1", &s).unwrap();
@@ -793,7 +831,10 @@ fn a_decision_for_an_unknown_finding_is_ignored_with_a_warning() {
     let dir = repo("unknown-finding", 1);
     run(&dir, "pass/findings-once");
     let unknown = "[[findings]]\nnumber = 3\ndecision = \"rejected\"\nclause = \"\"\n";
-    assert!(matches!(answer(&dir, 4, "Text.", unknown), Ok(AnswerEnd::NotValid(_))), "it does not stand in for finding 1");
+    assert!(
+        matches!(answer(&dir, 4, "Text.", unknown), Ok(AnswerEnd::NotValid(_))),
+        "it does not stand in for finding 1"
+    );
     assert_eq!(answer(&dir, 4, "Text.", &format!("{ACCEPT_1}{unknown}")), Ok(AnswerEnd::Applied { ignored: vec![3] }));
     assert!(!record(&dir).answer.unwrap().contains("rejected"));
 }
@@ -888,7 +929,8 @@ fn a_record_that_does_not_match_the_log_stops_the_driver() {
 fn crash_after(dir: &Path, event: &str, change: impl Fn(&mut pdd_driver::operation::OpRecord)) {
     let path = dir.join("plan/events.jsonl");
     let log = read_log(&path).unwrap();
-    let steps: Vec<serde_json::Value> = log.entries.iter().map(|e| serde_json::from_slice(&e.content).unwrap()).collect();
+    let steps: Vec<serde_json::Value> =
+        log.entries.iter().map(|e| serde_json::from_slice(&e.content).unwrap()).collect();
     let at = steps.iter().position(|v| v["event"] == event).unwrap();
     let text = fs::read_to_string(&path).unwrap();
     fs::write(&path, text.lines().take(at + 1).map(|l| format!("{l}\n")).collect::<String>()).unwrap();
@@ -969,7 +1011,8 @@ fn run_shown(name: &str, first: &str, later: &str) -> (PathBuf, RunEnd) {
         "sh {stub} pass \"$0\"\nbrief=$(printf %s \"$0\" | sed 's/^Read \\(.*\\) and do exactly.*/\\1/')\n\
          grep -q '\"position\": \"reviewer\"' \"$brief\" && exit 0\n\
          says() {{ sed -i.bak \"s|}}$|,\\\"shown_by\\\":\\\"$1\\\"}}|\" .pdd/result-*.json; rm .pdd/*.bak; }}\n\
-         if grep -q failure_log \"$brief\"; then {later}\nelse {first}\nfi");
+         if grep -q failure_log \"$brief\"; then {later}\nelse {first}\nfi"
+    );
     s.worker_command = vec!["sh".into(), "-c".into(), script];
     let end = run_operation(&dir, &load(&dir).unwrap(), "op1", &s).unwrap();
     (dir, end)
@@ -977,7 +1020,11 @@ fn run_shown(name: &str, first: &str, later: &str) -> (PathBuf, RunEnd) {
 
 fn shown(dir: &Path) -> String {
     let commit = record(dir).last_commit.unwrap();
-    let out = Command::new("git").args(["log", "--format=%(trailers:key=Shown-By,valueonly)", &format!("HEAD..{commit}")]).current_dir(dir).output().unwrap();
+    let out = Command::new("git")
+        .args(["log", "--format=%(trailers:key=Shown-By,valueonly)", &format!("HEAD..{commit}")])
+        .current_dir(dir)
+        .output()
+        .unwrap();
     String::from_utf8(out.stdout).unwrap().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -1014,17 +1061,25 @@ fn the_text_of_a_pull_request_has_each_row_and_heading_of_the_template() {
     let dir = repo("pr-format", 0);
     run(&dir, "pass");
     let made = pull_request(&dir).unwrap();
-    let template = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/pull_request_template.md")).unwrap();
+    let template =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/pull_request_template.md")).unwrap();
     let marks = |text: &str| -> Vec<String> {
         let rows = text.lines().filter(|l| l.starts_with("| ") || l.starts_with("## "));
         rows.map(|l| l.split(" | ").next().unwrap().to_string()).collect()
     };
     // Work that stands alone has no picture. A test in plan.rs reads the text of work with neighbours.
-    let without_picture: Vec<String> = marks(&template).into_iter().filter(|m| m != "## Where this is in the plan").collect();
+    let without_picture: Vec<String> =
+        marks(&template).into_iter().filter(|m| m != "## Where this is in the plan").collect();
     assert_eq!(marks(&made.text), without_picture, "{}", made.text);
     assert_eq!(made.title, "Op1");
     assert!(made.branch.starts_with("pdd/op1/"));
-    for part in ["The task: Write yes in answer.txt.", "Only the merge.", "the gate `has-answer` passed", "The session left no words", "| None |"] {
+    for part in [
+        "The task: Write yes in answer.txt.",
+        "Only the merge.",
+        "the gate `has-answer` passed",
+        "The session left no words",
+        "| None |",
+    ] {
         assert!(made.text.contains(part), "{part}: {}", made.text);
     }
 }
@@ -1046,14 +1101,22 @@ fn the_text_of_a_pull_request_says_when_nobody_reviewed_and_how_to_see_the_chang
     git(&dir, &["commit", "-qam", "no reviewer"]);
     run(&dir, "pass");
     let text = pull_request(&dir).unwrap().text;
-    assert!(text.contains("Whether the change is right, because nobody reviewed it.") && text.contains("**Nobody reviewed this:**"), "{text}");
+    assert!(
+        text.contains("Whether the change is right, because nobody reviewed it.")
+            && text.contains("**Nobody reviewed this:**"),
+        "{text}"
+    );
 }
 
 #[test]
 fn a_changed_gate_stands_in_the_text_of_the_pull_request() {
     let dir = repo("pr-gate", 0);
     let operation = fs::read_to_string(dir.join("plan/operations/op1.toml")).unwrap();
-    fs::write(dir.join("plan/operations/op1.toml"), operation.replace("\"log.txt\"", "\"pdd.toml\", \"claims/\"").replace("[\"pdd.toml\"]", "[]")).unwrap();
+    fs::write(
+        dir.join("plan/operations/op1.toml"),
+        operation.replace("\"log.txt\"", "\"pdd.toml\", \"claims/\"").replace("[\"pdd.toml\"]", "[]"),
+    )
+    .unwrap();
     git(&dir, &["commit", "-qam", "wider outputs"]);
     run_script(&dir, "echo '# x' >> pdd.toml; mkdir claims; echo 'claim = \"It says yes.\"' > claims/yes.toml");
     let text = pull_request(&dir).unwrap().text;
@@ -1110,7 +1173,9 @@ fn code_that_runs_when_a_program_says_its_version_cannot_forge_the_control_resul
     );
     fs::write(dir.join("project.sh"), script).unwrap();
     let gate = fs::read_to_string(dir.join(".pdd/gates/has-answer.toml")).unwrap();
-    let gate = gate.replace("has-answer", &name).replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{tool}\"]"));
+    let gate = gate
+        .replace("has-answer", &name)
+        .replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{tool}\"]"));
     fs::remove_file(dir.join(".pdd/gates/has-answer.toml")).unwrap();
     fs::write(dir.join(format!(".pdd/gates/{name}.toml")), gate).unwrap();
     fs::rename(dir.join(".pdd/controls/has-answer"), dir.join(format!(".pdd/controls/{name}"))).unwrap();
@@ -1118,7 +1183,11 @@ fn code_that_runs_when_a_program_says_its_version_cannot_forge_the_control_resul
     git(&dir, &["commit", "-qm", "a gate that passes its negative control"]);
 
     assert!(matches!(run(&dir, "pass"), RunEnd::Blocked { .. }), "the gate is broken");
-    assert_eq!(fs::read_to_string(tools.join("forged")).unwrap(), "forged\n", "the script found the record and changed it");
+    assert_eq!(
+        fs::read_to_string(tools.join("forged")).unwrap(),
+        "forged\n",
+        "the script found the record and changed it"
+    );
     let text = fs::read_to_string(dir.join("plan/controls.json")).unwrap();
     let record: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(record["gates"][&name]["controls"][0]["result"], "pass", "what the control really gave: {text}");
@@ -1139,7 +1208,9 @@ fn each_receipt_names_the_version_of_the_program_that_its_gate_starts() {
     let silent = write("silent", "exit 3");
     let first = fs::read_to_string(dir.join(".pdd/gates/has-answer.toml")).unwrap();
     for (name, program) in [("has-answer", &checker), ("second", &checker), ("third", &silent)] {
-        let gate = first.replace("has-answer", name).replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{program}\"]"));
+        let gate = first
+            .replace("has-answer", name)
+            .replace("[\"sh\", \"-c\", \"grep -qx yes answer.txt\"]", &format!("[\"{program}\"]"));
         fs::write(dir.join(format!(".pdd/gates/{name}.toml")), gate).unwrap();
         fs::create_dir_all(dir.join(format!(".pdd/controls/{name}/no-answer"))).unwrap();
         fs::write(dir.join(format!(".pdd/controls/{name}/no-answer/answer.txt")), "no\n").unwrap();
@@ -1156,7 +1227,10 @@ fn each_receipt_names_the_version_of_the_program_that_its_gate_starts() {
         let line = if r["gate"] == "third" { format!("{silent} version unknown") } else { "checker 1.2".into() };
         assert_eq!(r["tool_versions"], serde_json::json!([line]), "{r}");
         // The programs were asked in another folder, so the receipt has the hash of the answer that the gates judged.
-        assert_eq!(r["input_hashes"][0], pdd_driver::gates::file_sha256(&dir.join(".pdd/work/op1-2/answer.txt")).unwrap());
+        assert_eq!(
+            r["input_hashes"][0],
+            pdd_driver::gates::file_sha256(&dir.join(".pdd/work/op1-2/answer.txt")).unwrap()
+        );
     }
     let asked = fs::read_to_string(tools.join("asked")).unwrap();
     let mut asked: Vec<&str> = asked.lines().collect();

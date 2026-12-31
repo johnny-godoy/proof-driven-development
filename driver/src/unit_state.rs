@@ -124,7 +124,8 @@ pub(crate) fn unit_states(repo: &Path) -> Result<BTreeMap<String, UnitState>, St
     for mut e in log_contents(&log).map_err(|p| format!("{}: {}", p.file, p.reason))? {
         if e["type"] == "unit" {
             let name = e["unit"].as_str().ok_or("the log has a unit with no name")?.to_string();
-            let state = serde_json::from_value(e["state"].take()).map_err(|e| format!("the log, unit '{name}': {e}"))?;
+            let state =
+                serde_json::from_value(e["state"].take()).map_err(|e| format!("the log, unit '{name}': {e}"))?;
             states.insert(name, state);
         }
     }
@@ -234,7 +235,12 @@ fn step_of(work: &Work) -> Option<(Position, &'static str, &'static str)> {
 
 /// The operation of the current step. The same state always gives the same operation, so a run after a crash finds the
 /// record of the step again. The dot in its name keeps it apart from the operations of `plan/operations/`.
-pub(crate) fn operation_of(repo: &Path, unit: &Unit, state: &UnitState, work: &Work) -> Result<Option<Operation>, String> {
+pub(crate) fn operation_of(
+    repo: &Path,
+    unit: &Unit,
+    state: &UnitState,
+    work: &Work,
+) -> Result<Option<Operation>, String> {
     let Some((position, kind, name)) = step_of(work) else { return Ok(None) };
     let step = UnitStep { unit: unit.clone(), position, start: state.start.clone(), from: state.commit.clone() };
     let spec = format!("{}/spec.rs", unit.directory);
@@ -282,7 +288,8 @@ fn task(repo: &Path, unit: &Unit, position: Position, state: &UnitState) -> Resu
         unit.functions.join(", ")
     )];
     if position == Position::StatementWriter && entry_type(repo, &state.start, "docs/method.md")?.is_some() {
-        let commit = git_line(repo, &["log", "-1", "--format=%H", &state.start, "--", "docs/method.md", "docs/method/"])?;
+        let commit =
+            git_line(repo, &["log", "-1", "--format=%H", &state.start, "--", "docs/method.md", "docs/method/"])?;
         parts.push(format!("The commit for `pdd-method-commit` is {commit}."));
     }
     if position == Position::Reviewer {

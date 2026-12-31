@@ -69,8 +69,8 @@ use pdd_driver::interview::{check_files, make_round, Round};
 use pdd_driver::operation::{answer_operation, AnswerEnd, RunEnd, Settings};
 use pdd_driver::questions::{read_answers, waiting};
 use pdd_driver::run::{
-    has_no_commit_yet, problems_of_operations, problems_of_unread_plan, run_operation, run_plan, run_unit, OpenApproval, PlanEnd,
-    UnitEnd,
+    has_no_commit_yet, problems_of_operations, problems_of_unread_plan, run_operation, run_plan, run_unit,
+    OpenApproval, PlanEnd, UnitEnd,
 };
 use pdd_driver::start::KindPlan;
 use pdd_driver::template::{Ci, Parts};
@@ -136,7 +136,11 @@ fn ids_of_plan(repo: &Path, kinds: Option<&[KindPlan]>) -> Result<Vec<String>, V
     }
     let plan = read_plan(repo).map_err(|reason| problems_of_unread_plan(repo, reason))?;
     let problems = problems_of_operations(repo, &plan, kinds);
-    if problems.is_empty() { Ok(plan.operations.into_iter().map(|o| o.id).collect()) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(plan.operations.into_iter().map(|o| o.id).collect())
+    } else {
+        Err(problems)
+    }
 }
 
 /// Print the table of claims. The command writes to the terminal itself, because a table has no limit on its length.
@@ -150,7 +154,9 @@ fn claims(repo: &Path) -> ExitCode {
         Err(problems) => return stop(json!(problems)),
     };
     let Some(gate) = config.gates.iter().find(|g| g.name == "claims") else {
-        return stop(json!(["this project has no gate `claims`, so nothing knows its claims: add .pdd/gates/claims.toml"]));
+        return stop(json!([
+            "this project has no gate `claims`, so nothing knows its claims: add .pdd/gates/claims.toml"
+        ]));
     };
     let here = match repo.canonicalize() {
         Ok(path) => path,
@@ -204,16 +210,20 @@ fn plan(repo: &Path, config: &Config, directory: Option<&Path>) -> Result<(Value
     let all = picture(repo, config)?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let page = all.write_page(repo, directory.unwrap_or(&std::env::temp_dir().join(format!("pdd-plan-{nanos}"))))?;
-    Ok((json!({
-        "plan": all.title, "page": page, "done": all.count(State::Done), "in_work": all.count(State::Now),
-        "waits_for_you": all.count(State::You), "can_start": all.count(State::Next), "waits": all.count(State::Waits),
-    }), 0))
+    Ok((
+        json!({
+            "plan": all.title, "page": page, "done": all.count(State::Done), "in_work": all.count(State::Now),
+            "waits_for_you": all.count(State::You), "can_start": all.count(State::Next), "waits": all.count(State::Waits),
+        }),
+        0,
+    ))
 }
 
 /// Print the part of the plan around some of its boxes.
 fn plan_near(repo: &Path, ids: &[&str]) -> ExitCode {
     let ids: Vec<String> = ids.iter().map(|i| i.to_string()).collect();
-    let config = pdd_driver::config::load(repo).map_err(|p| p.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "));
+    let config = pdd_driver::config::load(repo)
+        .map_err(|p| p.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("; "));
     match config.and_then(|c| pdd_driver::plan_picture::picture(repo, &c)).and_then(|p| p.near(&ids)) {
         Ok(text) => {
             print!("{text}");
@@ -261,7 +271,9 @@ fn approval_as_json(unit: &str, open: &OpenApproval) -> Value {
     let OpenApproval { text, branch, said_yes, merged } = open;
     let say = format!("pdd decide {unit} --text {text} approve");
     let next = match (said_yes, merged) {
-        (false, false) => format!("read the statements on {branch}; when they are right, merge that branch and type: {say}"),
+        (false, false) => {
+            format!("read the statements on {branch}; when they are right, merge that branch and type: {say}")
+        }
         (true, _) => format!("merge {branch} into your branch"),
         (false, true) => format!("the statements are merged; when they are right, type: {say}"),
     };
@@ -281,7 +293,11 @@ fn unit_as_json(unit: &str, end: UnitEnd) -> (Value, u8) {
         UnitEnd::AskAfterLastRound { text, survivors } => {
             let choices = Wish::ALL.into_iter().filter(|w| !matches!(w, Wish::Approve | Wish::RedoCode));
             let typed = |w: Wish| {
-                format!("pdd decide {unit} --text {text} {}{}", w.name(), if w.needs_why() { " --why '...'" } else { "" })
+                format!(
+                    "pdd decide {unit} --text {text} {}{}",
+                    w.name(),
+                    if w.needs_why() { " --why '...'" } else { "" }
+                )
             };
             let choices: Vec<String> = choices.map(typed).collect();
             (json!({ "end": "no attack round is left", "still_open": survivors, "choose": choices }), 1)
@@ -408,15 +424,16 @@ fn answer_as_json(repo: &Path, config: &Config, answer: &Answer) -> (Value, u8) 
             (json!({ "answer": "applied", "warnings": warnings, "next": next }), 0)
         }
         Ok(AnswerEnd::Left) => {
-            let next = format!("the run that is going on takes it; if no pdd runs, remove plan/lock and type: pdd run {}", answer.operation);
+            let next = format!(
+                "the run that is going on takes it; if no pdd runs, remove plan/lock and type: pdd run {}",
+                answer.operation
+            );
             (json!({ "answer": "left for the run", "next": next }), 0)
         }
         Ok(AnswerEnd::NotValid(mistakes)) => {
             (json!({ "answer": "not valid, nothing changed", "mistakes": mistakes }), 1)
         }
-        Ok(AnswerEnd::Old) => {
-            (json!({ "answer": "for an older block, nothing changed", "block": answer.block }), 1)
-        }
+        Ok(AnswerEnd::Old) => (json!({ "answer": "for an older block, nothing changed", "block": answer.block }), 1),
         Err(reason) => (json!({ "answer": "error", "reason": reason }), 1),
     }
 }
@@ -469,7 +486,9 @@ fn take(repo: &Path, config: &Config, file: &Path) -> Result<(Value, u8), String
 fn questions(work: impl Fn(&Path, &Config) -> Result<(Value, u8), String>) -> ExitCode {
     let repo = Path::new(".");
     let (json, code) = match pdd_driver::config::load(repo) {
-        Ok(config) => work(repo, &config).unwrap_or_else(|reason| (json!({ "questions": "error", "reason": reason }), 1)),
+        Ok(config) => {
+            work(repo, &config).unwrap_or_else(|reason| (json!({ "questions": "error", "reason": reason }), 1))
+        }
         Err(problems) => (json!({ "questions": "error", "problems": problems }), 1),
     };
     println!("{json}");
@@ -502,22 +521,27 @@ fn check_interview(unit: &str) -> ExitCode {
 /// Print what a cancel or a reopen did, or what the owner must type to confirm it. `end` is the rest of that command.
 fn change(verb: &str, end: &str, target: &str, made: Result<Change, String>) -> ExitCode {
     let (json, code) = match made {
-        Ok(Change::Made(reach)) => {
-            (json!({
+        Ok(Change::Made(reach)) => (
+            json!({
                 verb: "done", "reopened": reach.reopened, "start_over_from_the_base_branch": reach.start_over,
                 "cancelled": reach.cancelled, "next": "pdd run",
-            }), 0)
-        }
+            }),
+            0,
+        ),
         Ok(Change::MustName(reach)) => {
             let others = reach.reopened.iter().chain(&reach.cancelled).filter(|n| *n != target);
             let names = others.fold(target.to_string(), |all, n| format!("{all} {n}"));
-            let reason = "this command changes exactly the operations listed here: a cancel is final, and an operation that \
+            let reason =
+                "this command changes exactly the operations listed here: a cancel is final, and an operation that \
                           starts over drops its unmerged work; name them all to confirm";
-            (json!({
-                verb: "nothing changed", "reason": reason, "would_reopen": reach.reopened,
-                "would_start_over_from_the_base_branch": reach.start_over, "would_cancel": reach.cancelled,
-                "next": format!("pdd {verb} {names}{end}"),
-            }), 1)
+            (
+                json!({
+                    verb: "nothing changed", "reason": reason, "would_reopen": reach.reopened,
+                    "would_start_over_from_the_base_branch": reach.start_over, "would_cancel": reach.cancelled,
+                    "next": format!("pdd {verb} {names}{end}"),
+                }),
+                1,
+            )
         }
         Err(reason) => (json!({ verb: "error", "reason": reason }), 1),
     };
@@ -566,10 +590,11 @@ fn init_options(args: &[&str]) -> Option<(Wanted, PathBuf)> {
 }
 
 fn prepare(mut wanted: Wanted, broken: &Path) -> ExitCode {
-    let made = std::fs::read(broken).map_err(|e| Refused::from(format!("--broken {}: {e}", broken.display()))).and_then(|b| {
-        wanted.broken = b;
-        init(Path::new("."), &wanted, Duration::from_secs(3600))
-    });
+    let made =
+        std::fs::read(broken).map_err(|e| Refused::from(format!("--broken {}: {e}", broken.display()))).and_then(|b| {
+            wanted.broken = b;
+            init(Path::new("."), &wanted, Duration::from_secs(3600))
+        });
     let (json, ready) = match made {
         Ok(prepared) => prepared.report(),
         Err(Refused { reason, output }) => (json!({ "init": "not done", "reason": reason, "output": output }), false),
