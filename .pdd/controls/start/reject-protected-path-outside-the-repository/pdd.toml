@@ -1,0 +1,9 @@
+[budgets.retries]
+code = 2
+proof = 5
+
+[pool]
+sessions = 2
+
+[protected]
+paths = ["/etc/"]

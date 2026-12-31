@@ -1,0 +1,6 @@
+expect = "can become `reopened`, but not 'red'"
+
+[[edit]]
+file = "statements/library/below_the_limit_lends.rs"
+old = "pdd-status: frozen"
+new = "pdd-status: red"

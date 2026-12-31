@@ -1,0 +1,16 @@
+# pdd-mutant: u/M1
+# pdd-statement: statements/u/s1.rs
+# pdd-input: x = 0, the mutant returns 0 and the spec gives 1
+diff --git a/core/src/lib.rs b/core/src/lib.rs
+index 9be6806..4bbc938 100644
+--- a/core/src/lib.rs
++++ b/core/src/lib.rs
+@@ -7,7 +7,7 @@ pub open spec fn spec_inc(x: u8) -> u8 { if x == 255 { 255 } else { (x + 1) as u
+ pub fn inc(x: u8) -> (r: u8)
+     ensures r >= x,
+ {
+-    if x == 255 { 255 } else { x + 1 }
++    if x == 255 { 255 } else { x }
+ }
+ 
+ } // verus!

@@ -1,0 +1,7 @@
+# The statements stay, and one of them now says something else.
+expect = "core/src/library/spec.rs: it belongs to the approved text"
+
+[[edit]]
+file = "core/src/library/spec.rs"
+old = "    } else if member.books < limit {"
+new = "    } else if member.books <= limit {"

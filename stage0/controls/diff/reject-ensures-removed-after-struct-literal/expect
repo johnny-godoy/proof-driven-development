@@ -1,0 +1,2 @@
+reject
+ensures clause removed or changed: r > x

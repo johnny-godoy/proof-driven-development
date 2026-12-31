@@ -1,0 +1,16 @@
+# The planted fault breaks the words about the books, and the test is about the words about a debt, so it still passes.
+expect = 'the test does not find a planted fault'
+[files]
+"claims/control.toml" = '''
+claim = "A claim."
+source = "requirements/library.toml"
+[[part]]
+name = "rule"
+says = "Something."
+test = "desk/tests/refusal.rs::a_member_in_debt_hears_about_the_debt"
+[[part.fault]]
+says = "The desk says nothing about the books."
+file = "desk/src/lib.rs"
+old = "Please bring a book back first."
+new = ""
+'''

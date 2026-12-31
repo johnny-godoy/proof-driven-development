@@ -1,0 +1,15 @@
+unit = "library"
+goal = "Nobody keeps more books than the library allows."
+confirmed = "2026-12-28"
+
+[[requirement]]
+id = "R1"
+text = "A member who owes money gets no book, whatever the number of their books."
+example = "A member has no book and owes 1 dollar: the answer is no, because of the debt."
+from = "Round 1, Debts"
+
+[[requirement]]
+id = "R2"
+text = "A member without a debt gets a book when they have fewer books than the limit, and else none."
+example = "The limit is 3. A member with 2 books gets one, and a member with 3 books gets none."
+from = "Round 1, The limit"

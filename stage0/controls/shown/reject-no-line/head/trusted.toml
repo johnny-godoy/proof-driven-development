@@ -1,0 +1,3 @@
+allow = []
+[shown]
+paths = ["driver/src/", "page.py"]

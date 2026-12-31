@@ -1,0 +1,6 @@
+id = "ready"
+purpose = "Which operations may start."
+requirements = ["docs/method.md"]
+directory = "core/src/ready"
+functions = ["free_capacity","outputs_overlap","plan_accepted","predecessors_done"]
+inputs = ["Cargo.toml", "Cargo.lock", "trusted.toml", "core", "statements", "scripts", "stage0"]
