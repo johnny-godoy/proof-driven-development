@@ -2,8 +2,8 @@ id = "skill-text-for-check-of-the-plan"
 kind = "driver-code"
 position = "implementer"
 task = """
-`pdd check` now also checks the operation files of the last commit, and three texts do not say so yet. Correct them, and
-change nothing else.
+`pdd check` now also checks the operation files of the last commit, and some texts do not say so yet. The review of
+that change also left five small points (4 to 8). Correct these eight, and change nothing else.
 
 1. plugin/skills/task/SKILL.md, step 1: it says that /pdd:setup comes first when `pdd check` reports a problem. That is right
    only for a problem of the configuration. A problem whose `file` is in plan/operations is a mistake in an operation file:
@@ -12,9 +12,27 @@ change nothing else.
    it finds a mistake in a new task file only after the commit. Say this once, and let step 5 or 6 run it after the commit.
 3. The comments of the field `check` in driver/src/init.rs and driver/src/update.rs call it the result of `pdd check`. It
    holds only the check of the configuration. Say that.
+4. A damaged plan/events.jsonl gives a problem that names the file plan/ops (`problems_of_operations` in driver/src/run.rs).
+   Let it name plan/events.jsonl, and test this in driver/tests/check_command.rs.
+5. The comment of `ids_of_plan` in driver/src/main.rs says "every problem of the plan". But when two operations wait for
+   each other, or when a record or the log cannot be read, `pdd check` does not show every wrong kind and path. Say that.
+6. The comment at the top of driver/tests/check_command.rs says which tests break the configuration on purpose, and it
+   leaves out `a_retry_budget_that_is_too_high_is_one_problem_of_the_configuration`.
+7. The comment of `problems_of_operations` says that it gives every mistake. Of the paths of one operation it gives only the
+   first wrong one. Say that.
+8. When git cannot read the commit of HEAD, `pdd check` names the file plan/operations, which has no fault. Let it name "."
+   and say in plain words that git cannot read the last commit, and change the test that expects the old name. Without the
+   program git, it says that there is no repository. Let it say that git did not start. No line of git itself reaches the
+   terminal.
 
-No program can test these texts, so read the code of the command first, and check each sentence against it.
+No program can test the texts, so read the code of the command first, and check each sentence against it.
 """
-inputs = ["driver/src/main.rs", "driver/src/run.rs", "driver/src/waits.rs"]
-outputs = ["plugin/skills/task/SKILL.md", "driver/src/init.rs", "driver/src/update.rs"]
-after = ["check-reads-the-plan"]
+inputs = ["driver/src/waits.rs"]
+outputs = [
+    "plugin/skills/task/SKILL.md",
+    "driver/src/init.rs",
+    "driver/src/update.rs",
+    "driver/src/main.rs",
+    "driver/src/run.rs",
+    "driver/tests/check_command.rs",
+]

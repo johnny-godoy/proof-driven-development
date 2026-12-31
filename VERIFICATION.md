@@ -107,14 +107,14 @@ tell them how many sessions ran and how long they took.
 
 ### 2. One small task
 
-The task is in `plan/operations/check-reads-the-plan.toml`. Read `plugin/skills/run/SKILL.md` first: it explains each way in which a
+The task is in `plan/operations/skill-text-for-check-of-the-plan.toml`. Read `plugin/skills/run/SKILL.md` first: it explains each way in which a
 run can end, and its rules hold here too.
 
 A session can take an hour, and a task has at least two. So start the run in a way that no timeout of your tool ends, and look at it
 now and then:
 
 ```bash
-mkdir -p ../pdd-results && nohup pdd run check-reads-the-plan > ../pdd-results/2-small-task.json 2> ../pdd-results/2-small-task.err &
+mkdir -p ../pdd-results && nohup pdd run skill-text-for-check-of-the-plan > ../pdd-results/2-small-task.json 2> ../pdd-results/2-small-task.err &
 ```
 
 **Passed:** `end` is `done`, there is a `commit`, and there is no `warning`. Show the owner the change:
