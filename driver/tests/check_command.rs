@@ -286,8 +286,12 @@ fn a_repository_without_a_commit_has_an_empty_plan() {
 
 /// `pdd check` finds only that git cannot read the last commit. It says so in its own words, and git prints nothing.
 fn stops_because_git_cannot_read_the_last_commit(repo: &Path) {
-    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("check").current_dir(repo).output().unwrap();
     let reason = "git cannot read the last commit, so pdd cannot read the plan: 'git fsck' can show what is damaged";
+    stops_only_with_a_problem_of_the_repository(repo, reason);
+}
+
+fn stops_only_with_a_problem_of_the_repository(repo: &Path, reason: &str) {
+    let out = Command::new(env!("CARGO_BIN_EXE_pdd")).arg("check").current_dir(repo).output().unwrap();
     let stop = json!({ "start": "stop", "problems": [{ "file": ".", "reason": reason }] });
     assert_eq!((out.status.code(), serde_json::from_slice::<Value>(&out.stdout).unwrap()), (Some(1), stop));
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
@@ -305,12 +309,59 @@ fn a_commit_that_git_cannot_read_is_a_problem() {
 #[test]
 fn an_operation_file_that_git_lost_is_a_problem_of_the_commit() {
     let repo = repository("lost-file", &[("a", &[])]);
-    let out =
-        Command::new("git").args(["rev-parse", "HEAD:plan/operations/a.toml"]).current_dir(&repo).output().unwrap();
+    lose(&repo, "HEAD:plan/operations/a.toml");
+    stops_because_git_cannot_read_the_last_commit(&repo);
+}
+
+/// Git can read every operation file here, but not a directory in which two of them have an output. That is one problem, and
+/// it is not in their files.
+#[test]
+fn a_directory_of_an_output_that_git_lost_is_one_problem_of_the_commit() {
+    let repo = repository("lost-directory", &[("a", &[]), ("b", &[])]);
+    commit_outputs_in_src_sub(&repo, &["a", "b"]);
+    assert_eq!(check(&repo).0, Some(0));
+    lose(&repo, "HEAD:src");
+    stops_because_git_cannot_read_the_last_commit(&repo);
+}
+
+/// The paths of an operation that ran are checked in the commit from which it started, and that can be an older one.
+#[test]
+fn a_directory_that_git_lost_from_an_older_commit_is_a_problem_of_that_commit() {
+    let repo = repository("lost-old-directory", &[("a", &[])]);
+    commit_outputs_in_src_sub(&repo, &["a"]);
+    run_until_a_has_a_record(&repo);
+    let record: Value = serde_json::from_str(&fs::read_to_string(repo.join("plan/ops/a.json")).unwrap()).unwrap();
+    let base = record["base"].as_str().unwrap();
+    fs::write(repo.join("src/sub/a.rs"), "new\n").unwrap();
+    git(&repo, &["commit", "-qm", "another src", "src"]);
+    assert_eq!(check(&repo).0, Some(0));
+    lose(&repo, &format!("{base}:src"));
+    let reason = format!(
+        "git cannot read the commit {base}, from which the operation 'a' started, so pdd cannot check its outputs: \
+         'git fsck' can show what is damaged"
+    );
+    stops_only_with_a_problem_of_the_repository(&repo, &reason);
+}
+
+/// Give each operation the output `src/sub/<id>.rs`, and commit that file too.
+fn commit_outputs_in_src_sub(repo: &Path, ids: &[&str]) {
+    fs::create_dir_all(repo.join("src/sub")).unwrap();
+    for id in ids {
+        fs::write(repo.join(format!("src/sub/{id}.rs")), "old\n").unwrap();
+        let file = repo.join(format!("plan/operations/{id}.toml"));
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replace(&format!("{id}.txt"), &format!("src/sub/{id}.rs"))).unwrap();
+    }
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-qm", "outputs in src/sub"]);
+}
+
+/// Delete the object that `name` stands for from git, such as `HEAD:src`.
+fn lose(repo: &Path, name: &str) {
+    let out = Command::new("git").args(["rev-parse", "--verify", name]).current_dir(repo).output().unwrap();
     let hash = String::from_utf8(out.stdout).unwrap();
     let (start, rest) = hash.trim().split_at(2);
     fs::remove_file(repo.join(".git/objects").join(start).join(rest)).unwrap();
-    stops_because_git_cannot_read_the_last_commit(&repo);
 }
 
 #[test]
