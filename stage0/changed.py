@@ -22,10 +22,11 @@ import sys
 import tomllib
 
 # A name that ends in / is a directory, and any other name is one file.
-TEXTS = ("proposals/", "decisions/", "reports/", "research/", "questionnaires/", "CLAUDE.md")
+TEXTS = ("proposals/", "decisions/", "reports/", "research/", "questionnaires/", "CLAUDE.md",
+         "BUILD_WITH_PDD.md")
 HARMLESS = {
     # Making, counting and judging the mutants of the core.
-    "mutants": (*TEXTS, "driver/", "plugin/", "evidence/", ".pdd/", "pdd.toml", "scripts/page_check/",
+    "mutants": (*TEXTS, "driver/", "plugin/", "evidence/", ".pdd/", "pdd.toml", "plan/steps.toml", "scripts/page_check/",
                 "scripts/render_questionnaire.py", "scripts/test_checks.py"),
     # The driver, the plugin and the self-tests with their recordings.
     "rest": TEXTS,
