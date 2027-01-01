@@ -197,9 +197,10 @@ fn quiet_ssh(repo: &Path, env: impl Fn(&str) -> Option<OsString>) -> Option<Stri
         return Some(format!("{command} {QUIET_SSH}"));
     }
     // A program of the user, for example a script that calls ssh. As git does, ask it with `-G` whether it takes the options of
-    // OpenSSH. The shell asks, so this happens only when git uses SSH.
+    // OpenSSH. The shell asks, so this happens only when git uses SSH. It asks in a subshell, because the command can start with
+    // `exec` and would end the shell.
     Some(format!(
-        "pdd_ssh() {{ if {command} {QUIET_SSH} -G pdd.invalid </dev/null >/dev/null 2>&1; then {command} {QUIET_SSH} \"$@\"; \
+        "pdd_ssh() {{ if ({command} {QUIET_SSH} -G pdd.invalid) </dev/null >/dev/null 2>&1; then {command} {QUIET_SSH} \"$@\"; \
          else {command} \"$@\"; fi; }}; pdd_ssh"
     ))
 }

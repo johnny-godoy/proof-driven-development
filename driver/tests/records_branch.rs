@@ -1,7 +1,9 @@
 //! The records of pdd on the branch `pdd/records` (proposal 0024, part 2). A local repository without a working tree stands in for
 //! GitHub, and each clone of it stands in for one computer.
 
+use pdd_driver::receipts::append_record;
 use pdd_driver::records_branch::{restore, save, NotDone, Restored, Saved};
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -152,9 +154,14 @@ fn a_computer_with_a_part_of_the_history_saves_and_restores_too() {
 fn a_save_holds_only_records_and_continues_the_save_before_it() {
     let (dir, a) = project("parents");
     write_records(&a);
-    for not_saved in
-        ["plan/lock", "plan/handouts/x.json", "plan/steps.toml", "plan/units/u.toml", "plan/ops/op1.json.tmp"]
-    {
+    for not_saved in [
+        "plan/lock",
+        "plan/handouts/x.json",
+        "plan/steps.toml",
+        "plan/units/u.toml",
+        "plan/ops/op1.json.tmp",
+        "plan/notes.md",
+    ] {
         write(&a, not_saved, "x");
     }
     let one = work_on(&a, "pdd/op1/1", "one");
@@ -356,10 +363,17 @@ fn over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end() {
     write_records(&a);
     // A script of the user can have any name. One of them takes only a host and a command, so an option would break it.
     let only_host = "case $1 in -*) exit 1;; esac";
-    for (name, first, gets_options) in [("ssh", "", true), ("my-script", "", true), ("only-host", only_host, false)] {
+    // A command can start with `exec`, because git hands it to a shell.
+    for (name, start, first, gets_options) in [
+        ("ssh", "", "", true),
+        ("my-script", "", "", true),
+        ("with-exec", "exec ", "", true),
+        ("only-host", "", only_host, false),
+        ("only-host-with-exec", "exec ", only_host, false),
+    ] {
         let (program, log) = stand_in_for_ssh(&dir, name, first);
         let mine = if gets_options { " -i my-key" } else { "" };
-        git(&a, &["config", "core.sshCommand", &format!("'{}'{mine}", program.display())]);
+        git(&a, &["config", "core.sshCommand", &format!("{start}'{}'{mine}", program.display())]);
         write(&a, "plan/events.jsonl", name);
         assert_eq!(save(&a), Ok(Saved::Pushed), "{name}");
         let calls = fs::read_to_string(log).unwrap();
@@ -371,6 +385,157 @@ fn over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end() {
             }
         }
     }
+}
+
+#[test]
+fn a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_it_changes_anything() {
+    let (dir, a) = project("partial");
+    write_records(&a);
+    work_on(&a, "pdd/op1/1", "one");
+    save(&a).unwrap();
+    write(&a, "plan/events.jsonl", "more\n");
+    save(&a).unwrap();
+    let remote = dir.join("remote");
+    git(&remote, &["config", "uploadpack.allowFilter", "true"]);
+    git(&remote, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    let (program, log) = stand_in_for_ssh(&dir, "ssh", "");
+    let (setting, url) = (format!("core.sshCommand={}", program.display()), format!("ssh://host{}", remote.display()));
+    // The plain `git fetch` of a person leaves the commits of the save here, without their files.
+    for (name, refs) in
+        [("new", "+refs/heads/main:refs/remotes/origin/main"), ("fetched", "+refs/heads/*:refs/remotes/origin/*")]
+    {
+        let clone =
+            ["clone", "-q", "--filter=blob:none", "--single-branch", "--branch", "main", "-c", &setting, &url, name];
+        git(&dir, &clone);
+        let b = dir.join(name);
+        git(&b, &["fetch", "-q", "origin", refs]);
+        // An older version of a record. Git compares it with the earlier saves.
+        write(&b, "plan/events.jsonl", b"{\"n\":1}\r\n{\"n\":2}\n\xff\0");
+        fs::remove_file(&log).unwrap();
+        assert_eq!(restore(&b), Ok(Restored::Restored), "{name}");
+        let calls = fs::read_to_string(&log).unwrap();
+        assert!(calls.contains("git-upload-pack"), "{calls}");
+        for call in calls.lines() {
+            assert!(call.contains("BatchMode=yes") && call.contains("ServerAliveInterval="), "{name}: {call}");
+        }
+        assert_eq!(fs::read(b.join("plan/events.jsonl")).unwrap(), b"more\n");
+        assert_eq!(plan(&b)["plan/ops/op1.json"], b"{}\r\n");
+
+        // Another computer saves. This one only asks the remote, in the same quiet way.
+        write(&a, "plan/events.jsonl", format!("after {name}\n"));
+        save(&a).unwrap();
+        write(&b, "plan/events.jsonl", "mine\n");
+        fs::remove_file(&log).unwrap();
+        assert!(matches!(save(&b), Err(NotDone::OtherRecords(_))));
+        for call in fs::read_to_string(&log).unwrap().lines() {
+            assert!(call.contains("BatchMode=yes"), "{name}: {call}");
+        }
+        write(&a, "plan/events.jsonl", "more\n");
+        save(&a).unwrap();
+    }
+}
+
+#[test]
+fn a_file_of_the_project_in_plan_is_no_record_and_stops_no_restore() {
+    let (dir, a) = project("own-files");
+    for path in ["plan/notes.md", "plan/ops/readme.md", "plan/drawings/one.json"] {
+        write(&a, path, "old\n");
+        git(&a, &["add", "-f", path]);
+    }
+    git(&a, &["commit", "-qm", "notes"]);
+    write_records(&a);
+    save(&a).unwrap();
+    write(&a, "plan/notes.md", "new\n");
+    git(&a, &["commit", "-qam", "newer notes"]);
+    git(&a, &["push", "-q", "origin", "main"]);
+    let b = computer(&dir, "b");
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    assert_eq!(fs::read(b.join("plan/notes.md")).unwrap(), b"new\r\n");
+    assert_eq!(fs::read(b.join("plan/events.jsonl")).unwrap(), fs::read(a.join("plan/events.jsonl")).unwrap());
+}
+
+#[test]
+fn a_restore_does_not_move_a_branch_under_the_worktree_of_a_session() {
+    let (dir, a) = project("worktree");
+    write_records(&a);
+    work_on(&a, "pdd/op1/1", "one");
+    git(&a, &["worktree", "add", "-q", ".pdd/work/op1-1", "pdd/op1/1"]);
+    save(&a).unwrap();
+    let b = computer(&dir, "b");
+    restore(&b).unwrap();
+    let two = work_on(&b, "pdd/op1/1", "two");
+    save(&b).unwrap();
+    let before = state(&a);
+    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the branch moved") };
+    assert!(why.contains("pdd/op1/1") && why.contains(".pdd/work/op1-1"), "{why}");
+    assert_eq!(state(&a), before);
+    // Without the folder, no work can get lost there.
+    fs::remove_dir_all(a.join(".pdd/work/op1-1")).unwrap();
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(git(&a, &["rev-parse", "pdd/op1/1"]), two);
+
+    // A branch without a commit can be checked out too.
+    let c = computer(&dir, "c");
+    git(&c, &["symbolic-ref", "HEAD", "refs/heads/pdd/op1/1"]);
+    assert!(matches!(restore(&c), Err(NotDone::OtherRecords(_))));
+}
+
+#[test]
+fn a_save_carries_the_commits_that_the_log_names_for_a_unit_before_its_branches_move() {
+    let (dir, a) = project("unit-log");
+    let old = work_on(&a, "pdd/unit/u", "old");
+    let commit = |parent: &str, text: &str| git(&a, &["commit-tree", "main^{tree}", "-p", parent, "-m", text]);
+    let (replaced, new, statements) = (commit(&old, "replaced"), commit(&old, "new"), commit(&old, "statements"));
+    let gone = "1".repeat(40);
+    let log = |commit: &str| {
+        let state = json!({ "start": old, "commit": commit, "statements": statements, "yes_at": null, "base": gone });
+        append_record(&a.join("plan/events.jsonl"), &json!({ "type": "unit", "unit": "u", "state": state })).unwrap();
+    };
+    log(&replaced);
+    log(&new);
+    assert_eq!(save(&a), Ok(Saved::Pushed));
+    let parents = git(&dir.join("remote"), &["rev-parse", "pdd/records^@"]);
+    let mut extra = [new.as_str(), &statements];
+    extra.sort();
+    assert_eq!(parents.lines().collect::<Vec<_>>(), [&old, extra[0], extra[1]], "only the newest entry counts");
+    // The next save has them in its history already.
+    write(&a, "plan/pending.jsonl", "{}\n");
+    let first = git(&dir.join("remote"), &["rev-parse", "pdd/records"]);
+    save(&a).unwrap();
+    assert_eq!(git(&dir.join("remote"), &["rev-parse", "pdd/records^@"]), format!("{first}\n{old}"));
+    fs::remove_dir_all(&a).unwrap();
+
+    let b = computer(&dir, "b");
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    assert_eq!(git(&b, &["rev-parse", "pdd/unit/u"]), old);
+    for commit in [&new, &statements] {
+        git(&b, &["branch", "-f", "--no-track", "pdd/unit/v", commit]);
+    }
+}
+
+#[test]
+fn a_computer_that_lost_all_its_records_does_not_save_that() {
+    let (dir, a) = project("empty");
+    write_records(&a);
+    save(&a).unwrap();
+    let (records, before) = (plan(&a), tip(&dir));
+    let lose = || {
+        for path in ["plan/events.jsonl", "plan/pending.jsonl", "plan/ops/op1.json", "plan/answers/op1.json"] {
+            fs::remove_file(a.join(path)).unwrap();
+        }
+    };
+    lose();
+    let Err(NotDone::OtherRecords(why)) = save(&a) else { panic!("it saved the loss") };
+    assert!(why.contains("Get the saved records back first"), "{why}");
+    assert_eq!(tip(&dir), before);
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(plan(&a), records);
+    // The way out also works when somebody deleted the branch on the remote.
+    lose();
+    git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records"]);
+    assert!(matches!(save(&a), Err(NotDone::OtherRecords(_))));
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(plan(&a), records);
 }
 
 /// Put one entry into nested trees, as somebody who wants to do harm can: git itself would refuse some of these names.
@@ -403,6 +568,7 @@ fn a_branch_that_somebody_else_wrote_is_refused_before_anything_is_written() {
         ("100644", "outside", String::new(), "outside"),
         ("100644", "plan/.git/config", String::new(), "config"),
         ("100644", "plan/operations/op2.toml", String::new(), "op2"),
+        ("100644", "plan/notes.md", String::new(), "notes"),
         ("100644", "plan/Lock", String::new(), "Lock"),
         ("120000", good, String::new(), "a link"),
         ("100644", good, format!("{main} main\n"), "\"main\""),

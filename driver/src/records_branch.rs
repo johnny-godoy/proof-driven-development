@@ -3,18 +3,22 @@
 //!
 //! This is I/O outside the verified core (SAMPLED ON CODE). Each save is one commit. It holds the records, and a file with the
 //! name and the commit of each local branch `pdd/...`. Its first parent is the save before it. Its other parents are the commits
-//! of those branches, so one push of one branch carries all that the records name.
+//! of those branches, and the commits that the log names for the units when no branch has them yet. So one push of one branch
+//! carries all that the records name.
 //!
 //! Everybody who can push to the repository can write this branch. So `restore` checks all of it before it writes anything.
 //!
 //! `save` changes nothing that the driver watches during a run (`own_writes.rs`). `restore` writes to `plan/`, so it is only for a
 //! time when no run goes on.
 
-use crate::cloud::{remote_git, HANDOUTS};
+use crate::cloud::remote_git;
 use crate::gates::TempDir;
 use crate::git::{git, git_bytes, git_line};
-use crate::operation::log_path;
+use crate::operation::{log_path, LEFT_ANSWERS};
+use crate::own_writes::CONTROLS;
+use crate::receipts::decode_line;
 use crate::waits::is_in;
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
@@ -80,13 +84,20 @@ impl From<String> for NotDone {
     }
 }
 
-/// Whether the file at `path` is a record: not a file of the project, not about the run that goes on now, and not the half of a
-/// file that the driver still writes. A file system can take `Lock` and `lock` for one name, so the case does not count.
+/// The directory with a record for each operation.
+const OPS: &str = "plan/ops";
+
+/// Whether the driver writes a record at `path`. `plan/` can hold files of the project too, and those are in the history of the
+/// project. The lock and the requests for cloud sessions are only about the run that goes on now.
 fn is_record(path: &str) -> bool {
-    let project_or_run = ["plan/operations", "plan/units", "plan/steps.toml", "plan/lock", HANDOUTS];
-    let top = path.split('/').take(2).collect::<Vec<_>>().join("/");
-    !project_or_run.iter().any(|p| p.eq_ignore_ascii_case(&top))
-        && !path.split('/').any(|part| part.ends_with(".part") || part.ends_with(".json.tmp"))
+    if ["plan/events.jsonl", "plan/pending.jsonl", CONTROLS].contains(&path) {
+        return true;
+    }
+    match path.rsplit_once('/') {
+        Some((OPS, name)) => name.ends_with(".json"),
+        Some((LEFT_ANSWERS, name)) => name.ends_with(".json") || name.ends_with(".decision"),
+        _ => false,
+    }
 }
 
 /// Whether `path` stays in `plan/` and git and a list of lines can hold it.
@@ -115,15 +126,35 @@ fn git_with_input(repo: &Path, args: &[&str], input: &[u8], what: &str) -> Resul
     output(command, input, what)
 }
 
-fn over_network(repo: &Path, args: &[&str], what: &str) -> Result<Vec<u8>, String> {
+/// Git for a command that uses the network, or that can use it: in a partial clone, git downloads a missing object when a command
+/// reads it. So each command that reads a save, or a commit that may not be here, goes through this function.
+fn over_network(repo: &Path, args: &[&str], input: &[u8], what: &str) -> Result<Vec<u8>, String> {
     let mut command = remote_git(repo);
     command.args(args);
-    output(command, b"", what)
+    output(command, input, what)
+}
+
+/// The bytes of each of these files of a save, in the same order.
+fn saved_bytes(repo: &Path, hashes: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+    let input: String = hashes.iter().map(|hash| format!("{hash}\n")).collect();
+    let out = over_network(repo, &["cat-file", "--batch"], input.as_bytes(), "read the saved records")?;
+    // For each file: "<hash> blob <size>", a new line, the bytes and a new line.
+    let (mut rest, mut files) = (&out[..], vec![]);
+    for hash in hashes {
+        let file = rest.iter().position(|b| *b == b'\n').and_then(|end| {
+            let size = std::str::from_utf8(&rest[..end]).ok()?.strip_prefix(&format!("{hash} blob "))?.parse().ok()?;
+            let (bytes, after) = rest[end + 1..].split_at_checked(size)?;
+            rest = after.strip_prefix(b"\n")?;
+            Some(bytes.to_vec())
+        });
+        files.push(file.ok_or_else(|| failed("read the saved records", format!("git does not have the file {hash}")))?);
+    }
+    Ok(files)
 }
 
 /// The commit of the branch on the remote, or `None` when the remote has no such branch.
 fn remote_tip(repo: &Path) -> Result<Option<String>, String> {
-    let out = over_network(repo, &["ls-remote", REMOTE, BRANCH], "look at the saved records")?;
+    let out = over_network(repo, &["ls-remote", REMOTE, BRANCH], b"", "look at the saved records")?;
     let text = String::from_utf8_lossy(&out).into_owned();
     // Git also lists a longer name that ends in this one.
     let tip = text.lines().filter_map(|l| l.split_once('\t')).find(|(_, name)| *name == BRANCH);
@@ -166,31 +197,28 @@ fn last_save(repo: &Path, tip: Option<&str>) -> Result<Option<String>, String> {
 
 /// The path of each record on this computer.
 fn local_records(repo: &Path) -> Result<Vec<String>, String> {
-    let (mut dirs, mut records) = (vec!["plan".to_string()], vec![]);
-    while let Some(dir) = dirs.pop() {
-        match fs::symlink_metadata(repo.join(&dir)) {
+    let mut records = vec![];
+    for dir in ["plan", OPS, LEFT_ANSWERS] {
+        match fs::symlink_metadata(repo.join(dir)) {
             Ok(m) if m.is_dir() => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Ok(_) => return Err(format!("{dir} is not a directory")),
             Err(e) => return Err(format!("{dir}: {e}")),
         }
-        for entry in fs::read_dir(repo.join(&dir)).map_err(|e| format!("{dir}: {e}"))? {
+        for entry in fs::read_dir(repo.join(dir)).map_err(|e| format!("{dir}: {e}"))? {
             let entry = entry.map_err(|e| format!("{dir}: {e}"))?;
             let path = format!("{dir}/{}", entry.file_name().to_string_lossy());
-            if !is_record(&path) {
+            let kind = entry.file_type().map_err(|e| format!("{path}: {e}"))?;
+            if !is_record(&path) || kind.is_dir() {
                 continue;
             }
             if entry.file_name().to_str().is_none() || !is_plain_path(&path) {
                 return Err(format!("{path:?} has a name that pdd cannot save"));
             }
-            let kind = entry.file_type().map_err(|e| format!("{path}: {e}"))?;
-            if kind.is_dir() {
-                dirs.push(path);
-            } else if kind.is_file() {
-                records.push(path);
-            } else {
+            if !kind.is_file() {
                 return Err(format!("{path} is a link or another special file, and pdd saves only plain files"));
             }
+            records.push(path);
         }
     }
     records.sort();
@@ -248,6 +276,51 @@ fn tree(
     Ok(String::from_utf8_lossy(&with_index(&["write-tree"], b"")?).trim().to_string())
 }
 
+/// The commits that the newest entry of each unit in the log names. A line that is no entry names none: the check of the log is not
+/// the work of a save.
+fn commits_of_units(log: &[u8]) -> BTreeSet<String> {
+    let mut newest = BTreeMap::new();
+    for line in log.split(|b| *b == b'\n').filter_map(|l| std::str::from_utf8(l).ok()) {
+        let Ok(entry) = decode_line(line) else { continue };
+        let Ok(content) = serde_json::from_slice::<Value>(&entry.content) else { continue };
+        if let (Some("unit"), Some(unit)) = (content["type"].as_str(), content["unit"].as_str()) {
+            newest.insert(unit.to_string(), content["state"].clone());
+        }
+    }
+    let commits = |state: &Value| {
+        let named =
+            ["start", "commit", "statements", "yes_at", "base"].map(|field| state[field].as_str().map(str::to_string));
+        named.into_iter().flatten()
+    };
+    let is_hash = |text: &String| text.len() >= 40 && text.chars().all(|c| c.is_ascii_hexdigit());
+    newest.values().flat_map(commits).filter(is_hash).collect()
+}
+
+/// Those of the commits `named` that no commit of `carried` has in its history. A commit that is not on this computer is left
+/// out: no save can carry it.
+fn not_carried(repo: &Path, named: &BTreeSet<String>, carried: &[&String]) -> Result<Vec<String>, String> {
+    let (what, format) = ("look at the commits of the units", "--batch-check=%(objecttype) %(objectname)");
+    let input: String = named.iter().map(|c| format!("{c}\n")).collect();
+    let here = over_network(repo, &["cat-file", format], input.as_bytes(), what)?;
+    let here = String::from_utf8_lossy(&here).into_owned();
+    let here: Vec<&str> = here.lines().filter_map(|l| l.strip_prefix("commit ")).collect();
+    if here.is_empty() {
+        return Ok(vec![]);
+    }
+    let input: String =
+        here.iter().map(|c| format!("{c}\n")).chain(carried.iter().map(|c| format!("^{c}\n"))).collect();
+    let new = git_with_input(repo, &["rev-list", "--stdin"], input.as_bytes(), what)?;
+    let new = String::from_utf8_lossy(&new).into_owned();
+    let new: BTreeSet<&str> = new.lines().collect();
+    Ok(here.into_iter().filter(|c| new.contains(c)).map(str::to_string).collect())
+}
+
+/// Whether the save `commit` has a record in it.
+fn has_records(repo: &Path, commit: &str) -> Result<bool, String> {
+    let args = ["ls-tree", "-r", "--name-only", "--full-tree", commit, "plan/"];
+    Ok(!over_network(repo, &args, b"", "look at the last save")?.is_empty())
+}
+
 /// Save the records on the branch `pdd/records` of the remote.
 pub fn save(repo: &Path) -> Result<Saved, NotDone> {
     if read_ref(repo, HALF)?.is_some() {
@@ -256,13 +329,21 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
             .into());
     }
     let mut paths = local_records(repo)?;
-    // The driver writes the log first, then the record, and makes a branch before a record names it. So in the other order, a save
-    // during a run never has a record that is ahead of the log or names a branch that the save does not have.
+    // The driver writes the log first and then the record of an operation, and it makes the branch of a session before a record
+    // names it. So in the other order, a save during a run never has a record that is ahead of the log or names a branch that the
+    // save does not have. For a unit, the driver writes the log first and moves the branch after it. So the save also carries the
+    // commits that the log names for the units.
     let log = log_path(Path::new("")).display().to_string();
     paths.sort_by_key(|p| *p == log);
     let (before_log, log) = paths.split_at(paths.iter().position(|p| *p == log).unwrap_or(paths.len()));
     let mut records = hashes(repo, before_log, true)?;
-    records.extend(hashes(repo, log, true)?);
+    let log = hashes(repo, log, true)?;
+    // From the bytes that this save holds, because a run can write to the log now.
+    let mut of_units = BTreeSet::new();
+    for hash in log.values() {
+        of_units.extend(commits_of_units(&git_bytes(repo, &["cat-file", "blob", hash])?));
+    }
+    records.extend(log);
     let branches = local_branches(repo)?;
     let tree = tree(repo, &records, &branches)?;
     let unchanged = |last: &Option<String>| match last {
@@ -274,7 +355,10 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
     }
     let tip = remote_tip(repo)?;
     let last = last_save(repo, tip.as_deref())?;
-    let known = |tip: &str| last.as_ref().is_some_and(|last| is_in(repo, tip, last));
+    // Each save goes on from the one before it. So this needs no commit that is not here.
+    let saves = last.as_ref().map(|last| git_bytes(repo, &["rev-list", "--first-parent", last])).transpose()?;
+    let saves = String::from_utf8_lossy(&saves.unwrap_or_default()).into_owned();
+    let known = |tip: &str| saves.lines().any(|save| save == tip);
     let of_another = || {
         NotDone::OtherRecords(
             "another computer saved its records on the branch pdd/records, and this computer does not have them. Nothing was saved, \
@@ -289,12 +373,23 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
     if tip.is_some() && tip == last && unchanged(&last)? {
         return Ok(Saved::NothingNew);
     }
+    if let Some(last) = last.as_ref().filter(|_| records.is_empty()) {
+        if has_records(repo, last)? {
+            return Err(NotDone::OtherRecords(
+                "the records of pdd on this computer are gone, and the last save has them. Get the saved records back first. Nothing \
+                 was saved"
+                    .into(),
+            ));
+        }
+    }
     let mut parents: Vec<&String> = last.iter().collect();
     for commit in branches.values() {
         if !parents.contains(&commit) {
             parents.push(commit);
         }
     }
+    let of_units = not_carried(repo, &of_units, &parents)?;
+    parents.extend(&of_units);
     let who = ["-c", "user.name=pdd", "-c", "user.email=pdd@invalid"];
     let mut args =
         [&who[..], &["commit-tree", "--no-gpg-sign", &tree, "-m", "chore: save the records of pdd"]].concat();
@@ -303,7 +398,7 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
     change_refs(repo, &[format!("update {SENT} {commit}")])?;
     let what = format!("{commit}:{BRANCH}");
     let push = ["push", "-q", "--no-follow-tags", "--recurse-submodules=no", REMOTE, &what];
-    if let Err(why) = over_network(repo, &push, "push the records") {
+    if let Err(why) = over_network(repo, &push, b"", "push the records") {
         match remote_tip(repo) {
             Ok(Some(tip)) if tip == commit => {}
             Ok(Some(tip)) if !known(&tip) => return Err(of_another()),
@@ -324,7 +419,7 @@ struct Save {
 /// Read a save, and refuse all of it when a part of it is nothing that `save` writes.
 fn read_save(repo: &Path, commit: &str) -> Result<Save, NotDone> {
     let refused = |what: String| NotDone::Refused(format!("the branch pdd/records is not used, because {what}"));
-    let out = git_bytes(repo, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
+    let out = over_network(repo, &["ls-tree", "-r", "-z", "--full-tree", commit], b"", "read the saved records")?;
     let entries = String::from_utf8(out).map_err(|_| refused("it has a file name that is not UTF-8".into()))?;
     let (mut records, mut list) = (BTreeMap::new(), None);
     for entry in entries.split_terminator('\0') {
@@ -342,7 +437,7 @@ fn read_save(repo: &Path, commit: &str) -> Result<Save, NotDone> {
         }
     }
     let list = list.ok_or_else(|| refused(format!("the file {BRANCH_LIST} is not in it")))?;
-    let list = String::from_utf8_lossy(&git_bytes(repo, &["cat-file", "blob", &list])?).into_owned();
+    let list = String::from_utf8_lossy(&saved_bytes(repo, &[&list])?.concat()).into_owned();
     let parents = git_bytes(repo, &["rev-parse", &format!("{commit}^@")])?;
     let parents = String::from_utf8_lossy(&parents).into_owned();
     let mut branches = BTreeMap::new();
@@ -365,7 +460,7 @@ fn read_save(repo: &Path, commit: &str) -> Result<Save, NotDone> {
 fn saved_versions(repo: &Path, commit: &str, paths: &[&String]) -> Result<BTreeSet<(String, String)>, String> {
     let ask = |lines: String| -> Result<Vec<Option<String>>, String> {
         let args = ["cat-file", "--batch-check=%(objectname)"];
-        let out = git_with_input(repo, &args, lines.as_bytes(), "read the earlier saves")?;
+        let out = over_network(repo, &args, lines.as_bytes(), "read the earlier saves")?;
         let hash = |l: &str| (!l.ends_with(" missing")).then(|| l.to_string());
         Ok(String::from_utf8_lossy(&out).lines().map(hash).collect())
     };
@@ -379,11 +474,25 @@ fn saved_versions(repo: &Path, commit: &str, paths: &[&String]) -> Result<BTreeS
     Ok(wanted.iter().zip(found).filter_map(|((_, p), hash)| Some((p.to_string(), hash?))).collect())
 }
 
+/// Each branch that is checked out, with the folder: in the main checkout, or in a worktree such as that of a session. A worktree
+/// whose folder is gone does not count.
+fn checked_out(repo: &Path) -> Result<BTreeMap<String, String>, String> {
+    let out = git_bytes(repo, &["worktree", "list", "--porcelain"])?;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let of_worktree = |about: &str| {
+        let value = |key: &str| about.lines().find_map(|l| l.strip_prefix(key)).map(str::to_string);
+        let is_gone = about.lines().any(|l| l.split(' ').next() == Some("prunable"));
+        if is_gone {
+            return None;
+        }
+        Some((value("branch refs/heads/")?, value("worktree ")?))
+    };
+    Ok(text.split("\n\n").filter_map(of_worktree).collect())
+}
+
 /// The changes that bring the local branches to those of the save. A branch that the save does not list stays.
 fn branch_changes(repo: &Path, save: &Save, commit: &str) -> Result<Vec<String>, NotDone> {
     let local = local_branches(repo)?;
-    // This fails when no branch is checked out.
-    let checked_out = git_line(repo, &["symbolic-ref", "-q", "HEAD"]).unwrap_or_default();
     let mut changes = vec![];
     for (name, at) in &local {
         let saved = save.branches.get(name);
@@ -392,29 +501,32 @@ fn branch_changes(repo: &Path, save: &Save, commit: &str) -> Result<Vec<String>,
                 "the branch {name} on this computer has work that is not in the saved records. Nothing was changed"
             )));
         }
-        let Some(saved) = saved.filter(|saved| *saved != at) else { continue };
-        if checked_out == format!("refs/heads/{name}") {
+    }
+    let in_use = checked_out(repo)?;
+    for (name, saved) in save.branches.iter().filter(|(name, saved)| local.get(*name) != Some(*saved)) {
+        // The files there would stay the old ones, and the next commit there would take the newer work out again.
+        if let Some(folder) = in_use.get(name) {
             return Err(NotDone::OtherRecords(format!(
-                "the branch {name} is checked out here, and the saved one is newer. Check out another branch first. Nothing was \
-                 changed"
+                "the branch {name} is checked out in {folder}, and the saved one is newer. Check out another branch there first, or \
+                 remove that worktree. Nothing was changed"
             )));
         }
-        changes.push(format!("update refs/heads/{name} {saved} {at}"));
+        changes.push(match local.get(name) {
+            Some(at) => format!("update refs/heads/{name} {saved} {at}"),
+            None => format!("create refs/heads/{name} {saved}"),
+        });
     }
-    let new = save.branches.iter().filter(|(name, _)| !local.contains_key(*name));
-    changes.extend(new.map(|(name, at)| format!("create refs/heads/{name} {at}")));
     Ok(changes)
 }
 
-/// Put the bytes that git has under `hash` at `path`, whole or not at all.
-fn write_record(repo: &Path, path: &str, hash: &str) -> Result<(), String> {
-    let bytes = git_bytes(repo, &["cat-file", "blob", hash])?;
+/// Put `bytes` at `path`, whole or not at all.
+fn write_record(repo: &Path, path: &str, bytes: &[u8]) -> Result<(), String> {
     let (part, file) = (repo.join(PART), repo.join(path));
     let write = || {
         fs::create_dir_all(file.parent().unwrap_or(repo))?;
         // A call that stopped can have left it. A new file, so nothing is written through a link.
         let _ = fs::remove_file(&part);
-        fs::OpenOptions::new().write(true).create_new(true).open(&part)?.write_all(&bytes)?;
+        fs::OpenOptions::new().write(true).create_new(true).open(&part)?.write_all(bytes)?;
         fs::rename(&part, &file)
     };
     write().map_err(|e| format!("{path}: {e}"))
@@ -426,15 +538,21 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     let last = last_save(repo, tip.as_deref())?;
     let half = read_ref(repo, HALF)?;
     if tip.is_some() && tip != last {
-        let fetch = ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", REMOTE, BRANCH];
-        over_network(repo, &fetch, "fetch the saved records")?;
+        // Without a filter, so a partial clone gets the files of the save too.
+        let fetch = ["fetch", "-q", "--no-tags", "--no-filter", "--no-write-fetch-head", "--no-recurse-submodules"];
+        over_network(repo, &[&fetch[..], &[REMOTE, BRANCH]].concat(), b"", "fetch the saved records")?;
     }
-    let Some(mut commit) = tip.or_else(|| half.clone()) else { return Ok(Restored::NoBranch) };
+    let paths = local_records(repo)?;
+    // When the branch is gone from the remote too, the last save is still on this computer.
+    let lost = match &last {
+        Some(last) if tip.is_none() && paths.is_empty() && has_records(repo, last)? => Some(last.clone()),
+        _ => None,
+    };
+    let Some(mut commit) = tip.or_else(|| half.clone()).or(lost) else { return Ok(Restored::NoBranch) };
     // The remote can be behind this computer, for example when somebody put the branch back.
     if let Some(last) = last.as_ref().filter(|last| is_in(repo, &commit, last)) {
         commit = last.clone();
     }
-    let paths = local_records(repo)?;
     // With no record at all, this computer lost them after its last save.
     if half.is_none() && last.as_ref() == Some(&commit) && !paths.is_empty() {
         return Ok(Restored::NewestAlready);
@@ -457,11 +575,14 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
         return Ok(Restored::NewestAlready);
     }
 
+    // All files before the first change, because a partial clone may still have to download some.
+    let bytes = saved_bytes(repo, &missing.iter().map(|(_, hash)| hash.as_str()).collect::<Vec<_>>())?;
+
     // The branches first, because the records name their commits.
     changes.push(format!("update {HALF} {commit}"));
     change_refs(repo, &changes)?;
-    for (path, hash) in missing {
-        write_record(repo, path, hash)?;
+    for ((path, _), bytes) in missing.iter().zip(&bytes) {
+        write_record(repo, path, bytes)?;
     }
     // Each of these is in an earlier save, for example an answer that a run took since then.
     for path in gone {
