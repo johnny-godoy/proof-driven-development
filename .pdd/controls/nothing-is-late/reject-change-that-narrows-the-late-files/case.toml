@@ -1,0 +1,5 @@
+# The change makes the problem name another file, so it would no longer be about this one.
+today = "2027-01-15"
+changed = ["src/names.py"]
+expect = "fail"
+says = "is late since"

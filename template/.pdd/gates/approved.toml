@@ -1,0 +1,15 @@
+# The text that you approved for a finished unit stays: its statements, its spec, and the wrong versions that they refuse.
+name = "approved"
+kinds = ["code"]
+when = "every-commit"
+cost_rank = 6
+command = ["python3", "{base}/.pdd/tools/gate_approved.py"]
+inputs = []
+negative_controls = [
+    "a-mutant-is-gone",
+    "a-new-statement-has-a-wrong-hash",
+    "a-statement-gets-weaker",
+    "a-statement-goes-back-to-red",
+    "a-statement-is-gone",
+    "the-spec-changes",
+]

@@ -1,0 +1,5 @@
+# The problem names a directory.
+today = "2027-01-15"
+changed = ["src/names.py"]
+expect = "fail"
+says = "is late since"

@@ -1,0 +1,11 @@
+# The claim names a test that nobody wrote.
+expect = 'no such test'
+[files]
+"claims/control.toml" = '''
+claim = "A claim."
+source = "requirements/library.toml"
+[[part]]
+name = "rule"
+says = "Something."
+test = "desk/tests/refusal.rs::a_test_that_nobody_wrote"
+'''

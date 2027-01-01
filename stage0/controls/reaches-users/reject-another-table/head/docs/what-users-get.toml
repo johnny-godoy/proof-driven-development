@@ -1,0 +1,11 @@
+[in_pdd]
+"scripts/a.py" = "plugin/skills/x.md"
+
+[missing]
+"job build" = "part 3"
+
+[only_here]
+"stage0/b.sh" = "It tests pdd."
+
+[later]
+"scripts/a.py" = "No."

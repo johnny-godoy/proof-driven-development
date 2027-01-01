@@ -1,0 +1,14 @@
+{
+  "gate": "verify",
+  "input_hashes": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  ],
+  "tool_versions": [
+    "verus 0.2026.12.13",
+    "rustc 1.100.1"
+  ],
+  "result": "maybe",
+  "time": 1797724800,
+  "model": "example-model"
+}
