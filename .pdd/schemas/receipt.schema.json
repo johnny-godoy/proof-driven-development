@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "receipt.schema.json",
+  "title": "A receipt, one entry of plan/events.jsonl",
+  "description": "docs/method.md, 'Running it on Claude Code': every gate writes a receipt with the gate, the input hashes, the tool versions, the result and the time; record the model in the receipt. Field types: decision 0006.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["gate", "input_hashes", "tool_versions", "result", "time", "model"],
+  "properties": {
+    "gate": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "input_hashes": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    },
+    "tool_versions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "result": { "type": "string", "enum": ["pass", "fail", "unknown"] },
+    "time": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+    "model": { "type": "string", "minLength": 1 }
+  }
+}

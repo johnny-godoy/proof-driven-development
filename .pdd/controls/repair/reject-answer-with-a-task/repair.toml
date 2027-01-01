@@ -1,0 +1,11 @@
+repair = "answer"
+why = "The interview about prices settled it."
+file = "decisions/0004-prices.md"
+quote = "Prices always include tax."
+
+[[task]]
+id = "x"
+kind = "code"
+task = "X."
+inputs = []
+outputs = ["x"]

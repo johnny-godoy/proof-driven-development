@@ -1,0 +1,2 @@
+# Commits that only change the layout. `git blame --ignore-revs-file .git-blame-ignore-revs` skips them, and GitHub does so by itself.
+8f747a923840cf5402850696c1295e5402313f77

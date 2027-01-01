@@ -1,0 +1,7 @@
+# Made by make_video.mjs from a record of a real run
+*.mp4
+*.jpg
+*.vtt
+*.txt
+# Made by session-folders.sh
+session-folders.html

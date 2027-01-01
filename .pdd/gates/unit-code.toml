@@ -1,0 +1,7 @@
+name = "unit-code"
+kinds = ["unit-code"]
+when = "every-commit"
+cost_rank = 44
+command = ["python3", "{base}/scripts/unit_gate.py", "code"]
+inputs = ["core", "statements", "mutants", "plan/units"]
+negative_controls = ["the-code-skips-a-statement"]

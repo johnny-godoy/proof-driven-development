@@ -1,0 +1,5 @@
+# A postponed problem says why it waits.
+today = "2027-01-15"
+changed = ["docs/a.md"]
+expect = "fail"
+says = "pdd cannot read"
