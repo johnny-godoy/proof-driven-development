@@ -1,0 +1,34 @@
+{
+  "status": "done",
+  "outputs": [
+    "driver/src/records_branch.rs",
+    "driver/tests/records_branch.rs"
+  ],
+  "events": [],
+  "notes": [
+    "pdd can save its records on the branch pdd/records of the remote, and another computer can get them back. For example, a test deletes the first clone, restores into a new one, and finds the same bytes in plan/ and the same commits on the branches pdd/...",
+    "A save never forces and never replaces the save of another computer. For example, a second computer without the saved records gets an error, and the remote stays as it is.",
+    "Getting the records back never overwrites work. For example, a changed record or a branch pdd/... with other work gives an error that names it, and nothing changes.",
+    "A log that is gone or that lost its start is not saved over the good one. For example, after `git clean -fdX` and one new log entry, the save stops, and the error says how to get the saved records back.",
+    "A missing log comes back, also when other records are still there. For example, after only plan/events.jsonl was deleted, restore writes it back.",
+    "A shallow clone that has only the last saves fetches the earlier ones first. For example, restore works after `git clone --depth 1 --no-single-branch`.",
+    "A save that reaches the remote late is known as a save of this computer. For example, when it arrives during the next push, the next save goes on from it.",
+    "A partial clone gets the files of a save with a fixed number of connections. For example, in the test the number is the same with 3 and with 15 saves.",
+    "Every network command of pdd tells SSH not to ask a question and to end when nothing moves, also when the user has an SSH command of their own.",
+    "The tests that use a stand-in for ssh also pass when the developer has set GIT_SSH_COMMAND."
+  ],
+  "concerns": [
+    "driver/src/cloud.rs: an earlier attempt changed `remote_git` for SSH, for every network command of pdd. The owner said that this is part of the task. This attempt did not change that file.",
+    "When a save is at the cut of a shallow clone, pdd fetches the whole history and the clone is no longer shallow. With only a part of the history, a branch could look as if the save did not contain it. In a large project this takes time, but it happens once.",
+    "Only the log is checked for a loss when some records are left. A single deleted file in plan/ops/ is saved as deleted, because pdd cannot tell it from a record that went away on purpose, and restore does not bring it back while the log is complete.",
+    "When the log is gone and another record is newer than the last save, restore gives an error that names that record, because it never overwrites.",
+    "The check of the log compares only whole lines. So a person can remove a last line that a crash cut off, and the next save still works.",
+    "When this computer has an older log that is in an earlier save, restore replaces it with the newest saved one and gives no error, because nothing is lost.",
+    "A partial clone that has the commits but not the files opened one connection for each record of the newest save too. This is close to the finding about the earlier saves, so all missing files now come in one fetch.",
+    "clippy is not installed for the toolchain of this session, so it was not run. All tests of pdd-driver pass, and the four new tests fail with the code from before this attempt."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [],
+  "shown_by": "nothing to see, no command calls the new module yet, and the new SSH options show only when a connection fails"
+}

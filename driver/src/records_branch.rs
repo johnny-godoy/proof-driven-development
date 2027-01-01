@@ -34,8 +34,10 @@ const BRANCH_LIST: &str = "branches-of-pdd";
 
 /// The last save that this computer made or got back.
 const LAST: &str = "refs/pdd/records";
-/// A save whose push did not end well. The remote may have it all the same.
-const SENT: &str = "refs/pdd/records-sent";
+/// One reference for each save whose push did not end well, with its commit as the name. The remote may have it all the same, or
+/// get it later. They stay until the remote has one of them or a later save: none of the others can arrive after that, because
+/// each push names the commit that it replaces.
+const SENT: &str = "refs/pdd/records-sent/";
 /// The save that `restore` writes back now. It stays when `restore` stops halfway.
 const HALF: &str = "refs/pdd/records-restoring";
 
@@ -152,6 +154,22 @@ fn saved_bytes(repo: &Path, hashes: &[&str]) -> Result<Vec<Vec<u8>>, String> {
     Ok(files)
 }
 
+/// Download the files of a save that a partial clone does not have, all at once. Git by itself opens a connection for each.
+fn download_files(repo: &Path, commit: &str) -> Result<(), String> {
+    let what = "fetch the files of the saved records";
+    let list = ["rev-list", "--objects", "--no-object-names", "--missing=print", &format!("{commit}^{{tree}}")];
+    let objects = String::from_utf8_lossy(&over_network(repo, &list, b"", what)?).into_owned();
+    let missing: String = objects.lines().filter_map(|l| l.strip_prefix('?')).map(|hash| format!("{hash}\n")).collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    // The remote needs no list of the commits that are here to send single files.
+    let fetch =
+        ["-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags", "--no-filter", "--no-write-fetch-head"];
+    let args = [&fetch[..], &["--no-recurse-submodules", "--stdin", REMOTE]].concat();
+    over_network(repo, &args, missing.as_bytes(), what).map(|_| ())
+}
+
 /// The commit of the branch on the remote, or `None` when the remote has no such branch.
 fn remote_tip(repo: &Path) -> Result<Option<String>, String> {
     let out = over_network(repo, &["ls-remote", REMOTE, BRANCH], b"", "look at the saved records")?;
@@ -175,22 +193,26 @@ fn change_refs(repo: &Path, changes: &[String]) -> Result<(), String> {
 /// This computer has the records of `commit` now.
 fn remember(repo: &Path, commit: &str) -> Result<(), String> {
     let mut changes = vec![format!("update {LAST} {commit}")];
-    for name in [SENT, HALF] {
-        if read_ref(repo, name)?.is_some() {
-            changes.push(format!("delete {name}"));
-        }
+    changes.extend(sent_saves(repo)?.iter().map(|sent| format!("delete {SENT}{sent}")));
+    if read_ref(repo, HALF)?.is_some() {
+        changes.push(format!("delete {HALF}"));
     }
     change_refs(repo, &changes)
+}
+
+/// The saves of this computer that the remote may have or get, although their push did not end well.
+fn sent_saves(repo: &Path) -> Result<Vec<String>, String> {
+    let out = git_bytes(repo, &["for-each-ref", "--format=%(objectname)", SENT])?;
+    Ok(String::from_utf8_lossy(&out).lines().map(str::to_string).collect())
 }
 
 /// The last save that this computer made or got back. A push can reach the remote when its answer does not come back. Then the
 /// remote has the save that this computer sent, and not one of another computer.
 fn last_save(repo: &Path, tip: Option<&str>) -> Result<Option<String>, String> {
-    let sent = read_ref(repo, SENT)?;
-    if let (Some(sent), Some(tip)) = (sent, tip) {
-        if sent == tip {
-            change_refs(repo, &[format!("update {LAST} {sent}"), format!("delete {SENT}")])?;
-        }
+    let sent = sent_saves(repo)?;
+    if let Some(tip) = tip.filter(|tip| sent.iter().any(|s| s == tip)) {
+        let forget = sent.iter().map(|sent| format!("delete {SENT}{sent}"));
+        change_refs(repo, &[format!("update {LAST} {tip}")].into_iter().chain(forget).collect::<Vec<_>>())?;
     }
     read_ref(repo, LAST)
 }
@@ -315,10 +337,38 @@ fn not_carried(repo: &Path, named: &BTreeSet<String>, carried: &[&String]) -> Re
     Ok(here.into_iter().filter(|c| new.contains(c)).map(str::to_string).collect())
 }
 
-/// Whether the save `commit` has a record in it.
-fn has_records(repo: &Path, commit: &str) -> Result<bool, String> {
-    let args = ["ls-tree", "-r", "--name-only", "--full-tree", commit, "plan/"];
-    Ok(!over_network(repo, &args, b"", "look at the last save")?.is_empty())
+/// The path of the log in the repository.
+fn log_name() -> String {
+    log_path(Path::new("")).display().to_string()
+}
+
+/// The path and the hash of each file that the commit has at one of these paths. A path that ends in `/` is a directory.
+fn files_at(repo: &Path, commit: &str, paths: &[&str]) -> Result<BTreeMap<String, String>, String> {
+    let args = [&["ls-tree", "-r", "-z", "--full-tree", commit, "--"], paths].concat();
+    let out = over_network(repo, &args, b"", "read the files of a save")?;
+    // "<mode> <type> <hash>\t<path>"
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let files = text.split_terminator('\0').filter_map(|entry| entry.split_once('\t'));
+    Ok(files.map(|(about, path)| (path.into(), about.rsplit(' ').next().unwrap_or_default().into())).collect())
+}
+
+/// What this computer lost of its last save, and what a person can do about it. `log` is the log on this computer. It only
+/// grows, so it must start with the one of the save. A last line without an end is no entry, and a person may have removed it.
+fn lost_since(repo: &Path, last: &str, no_records: bool, log: Option<&[u8]>) -> Result<Option<String>, String> {
+    let saved = files_at(repo, last, &["plan/"])?;
+    if no_records && !saved.is_empty() {
+        return Ok(Some("the records of pdd on this computer are gone. Get the saved records back first".into()));
+    }
+    let name = log_name();
+    let Some(hash) = saved.get(&name) else { return Ok(None) };
+    let Some(log) = log else {
+        return Ok(Some(format!("{name} on this computer is gone. Get the saved records back first")));
+    };
+    let saved = saved_bytes(repo, &[hash])?.concat();
+    let entries = saved.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
+    Ok((!log.starts_with(&saved[..entries])).then(|| {
+        format!("{name} on this computer does not go on from the saved one. Move it out of plan/ and get the saved records back first")
+    }))
 }
 
 /// Save the records on the branch `pdd/records` of the remote.
@@ -333,16 +383,14 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
     // names it. So in the other order, a save during a run never has a record that is ahead of the log or names a branch that the
     // save does not have. For a unit, the driver writes the log first and moves the branch after it. So the save also carries the
     // commits that the log names for the units.
-    let log = log_path(Path::new("")).display().to_string();
+    let log = log_name();
     paths.sort_by_key(|p| *p == log);
     let (before_log, log) = paths.split_at(paths.iter().position(|p| *p == log).unwrap_or(paths.len()));
     let mut records = hashes(repo, before_log, true)?;
     let log = hashes(repo, log, true)?;
     // From the bytes that this save holds, because a run can write to the log now.
-    let mut of_units = BTreeSet::new();
-    for hash in log.values() {
-        of_units.extend(commits_of_units(&git_bytes(repo, &["cat-file", "blob", hash])?));
-    }
+    let log_bytes = log.values().next().map(|hash| git_bytes(repo, &["cat-file", "blob", hash])).transpose()?;
+    let of_units = commits_of_units(log_bytes.as_deref().unwrap_or_default());
     records.extend(log);
     let branches = local_branches(repo)?;
     let tree = tree(repo, &records, &branches)?;
@@ -350,7 +398,7 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
         Some(last) => git_line(repo, &["rev-parse", "--verify", &format!("{last}^{{tree}}")]).map(|t| t == tree),
         None => Ok(records.is_empty() && branches.is_empty()),
     };
-    if read_ref(repo, SENT)?.is_none() && unchanged(&read_ref(repo, LAST)?)? {
+    if sent_saves(repo)?.is_empty() && unchanged(&read_ref(repo, LAST)?)? {
         return Ok(Saved::NothingNew);
     }
     let tip = remote_tip(repo)?;
@@ -373,13 +421,11 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
     if tip.is_some() && tip == last && unchanged(&last)? {
         return Ok(Saved::NothingNew);
     }
-    if let Some(last) = last.as_ref().filter(|_| records.is_empty()) {
-        if has_records(repo, last)? {
-            return Err(NotDone::OtherRecords(
-                "the records of pdd on this computer are gone, and the last save has them. Get the saved records back first. Nothing \
-                 was saved"
-                    .into(),
-            ));
+    if let Some(last) = &last {
+        if let Some(lost) = lost_since(repo, last, records.is_empty(), log_bytes.as_deref())? {
+            return Err(NotDone::OtherRecords(format!(
+                "{lost}. Nothing was saved, so that the last save stays as it is"
+            )));
         }
     }
     let mut parents: Vec<&String> = last.iter().collect();
@@ -395,12 +441,16 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
         [&who[..], &["commit-tree", "--no-gpg-sign", &tree, "-m", "chore: save the records of pdd"]].concat();
     args.extend(parents.iter().flat_map(|p| ["-p", p.as_str()]));
     let commit = git_line(repo, &args)?;
-    change_refs(repo, &[format!("update {SENT} {commit}")])?;
+    let sent_before = sent_saves(repo)?;
+    change_refs(repo, &[format!("update {SENT}{commit} {commit}")])?;
     let what = format!("{commit}:{BRANCH}");
     let push = ["push", "-q", "--no-follow-tags", "--recurse-submodules=no", REMOTE, &what];
     if let Err(why) = over_network(repo, &push, b"", "push the records") {
         match remote_tip(repo) {
             Ok(Some(tip)) if tip == commit => {}
+            // An earlier save of this computer arrived just now. The new one goes on from it. This ends, because the second call
+            // starts with no earlier save that can still arrive.
+            Ok(Some(tip)) if sent_before.contains(&tip) => return save(repo),
             Ok(Some(tip)) if !known(&tip) => return Err(of_another()),
             _ => return Err(why.into()),
         }
@@ -436,6 +486,7 @@ fn read_save(repo: &Path, commit: &str) -> Result<Save, NotDone> {
             return Err(refused(format!("{path:?} in it is no record of pdd")));
         }
     }
+    download_files(repo, commit)?;
     let list = list.ok_or_else(|| refused(format!("the file {BRANCH_LIST} is not in it")))?;
     let list = String::from_utf8_lossy(&saved_bytes(repo, &[&list])?.concat()).into_owned();
     let parents = git_bytes(repo, &["rev-parse", &format!("{commit}^@")])?;
@@ -456,22 +507,44 @@ fn read_save(repo: &Path, commit: &str) -> Result<Save, NotDone> {
     Ok(Save { records, branches })
 }
 
-/// The hashes that these paths had in any save up to `commit`, each with its path.
-fn saved_versions(repo: &Path, commit: &str, paths: &[&String]) -> Result<BTreeSet<(String, String)>, String> {
-    let ask = |lines: String| -> Result<Vec<Option<String>>, String> {
-        let args = ["cat-file", "--batch-check=%(objectname)"];
-        let out = over_network(repo, &args, lines.as_bytes(), "read the earlier saves")?;
-        let hash = |l: &str| (!l.ends_with(" missing")).then(|| l.to_string());
-        Ok(String::from_utf8_lossy(&out).lines().map(hash).collect())
+/// The first of these files that no save up to `commit` has with the same bytes. For each path, `local` has the hash of its bytes.
+/// This reads only the lists of the files, because in a partial clone each file would be a download of its own.
+fn in_no_save(repo: &Path, commit: &str, mut local: BTreeMap<&str, &str>) -> Result<Option<String>, String> {
+    let history = git_bytes(repo, &["rev-list", "--first-parent", commit])?;
+    for save in String::from_utf8_lossy(&history).lines() {
+        if local.is_empty() {
+            break;
+        }
+        let saved = files_at(repo, save, &[&[BRANCH_LIST], &local.keys().copied().collect::<Vec<_>>()[..]].concat())?;
+        // The first parent of the first save can be a commit of the project.
+        if !saved.contains_key(BRANCH_LIST) {
+            break;
+        }
+        local.retain(|path, hash| saved.get(*path).map(String::as_str) != Some(*hash));
+    }
+    Ok(local.keys().next().map(|path| path.to_string()))
+}
+
+/// Get the earlier saves too when a shallow clone has only the last ones. Git shows no parents for the oldest save that is here,
+/// and a plain fetch does not bring them, because the commit itself is here.
+fn fetch_earlier_saves(repo: &Path, commit: &str) -> Result<(), String> {
+    let list = repo.join(git_line(repo, &["rev-parse", "--git-path", "shallow"])?);
+    let cuts = match fs::read_to_string(&list) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        read => read.map_err(|e| format!("{}: {e}", list.display()))?,
     };
     let history = git_bytes(repo, &["rev-list", "--first-parent", commit])?;
     let history = String::from_utf8_lossy(&history).into_owned();
-    // The first parent of the first save can be a commit of the project.
-    let lists = ask(history.lines().map(|c| format!("{c}:{BRANCH_LIST}\n")).collect())?;
-    let saves = history.lines().zip(lists).take_while(|(_, list)| list.is_some()).map(|(c, _)| c);
-    let wanted: Vec<(&str, &String)> = saves.flat_map(|c| paths.iter().map(move |p| (c, *p))).collect();
-    let found = ask(wanted.iter().map(|(c, p)| format!("{c}:{p}\n")).collect())?;
-    Ok(wanted.iter().zip(found).filter_map(|((_, p), hash)| Some((p.to_string(), hash?))).collect())
+    // The end of the history can also be a commit of the project, and then all saves are here.
+    let Some(oldest) = history.lines().last().filter(|oldest| cuts.lines().any(|cut| cut == *oldest)) else {
+        return Ok(());
+    };
+    if files_at(repo, oldest, &[BRANCH_LIST])?.is_empty() {
+        return Ok(());
+    }
+    // All of the history: with a part of it, a branch of this computer could look as if the save did not contain it.
+    let fetch = ["fetch", "-q", "--unshallow", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules"];
+    over_network(repo, &[&fetch[..], &[REMOTE, BRANCH]].concat(), b"", "fetch the earlier saves").map(|_| ())
 }
 
 /// Each branch that is checked out, with the folder: in the main checkout, or in a worktree such as that of a session. A worktree
@@ -543,26 +616,32 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
         over_network(repo, &[&fetch[..], &[REMOTE, BRANCH]].concat(), b"", "fetch the saved records")?;
     }
     let paths = local_records(repo)?;
-    // When the branch is gone from the remote too, the last save is still on this computer.
+    let log = log_name();
+    let log = paths.contains(&log).then(|| fs::read(repo.join(&log)).map_err(|e| format!("{log}: {e}"))).transpose()?;
     let lost = match &last {
-        Some(last) if tip.is_none() && paths.is_empty() && has_records(repo, last)? => Some(last.clone()),
-        _ => None,
+        Some(last) => lost_since(repo, last, paths.is_empty(), log.as_deref())?.is_some(),
+        None => false,
     };
-    let Some(mut commit) = tip.or_else(|| half.clone()).or(lost) else { return Ok(Restored::NoBranch) };
+    // When the branch is gone from the remote too, the last save is still on this computer.
+    let on_this_computer = || half.clone().or_else(|| last.clone().filter(|_| lost));
+    let is_on_remote = tip.is_some();
+    let Some(mut commit) = tip.or_else(on_this_computer) else { return Ok(Restored::NoBranch) };
     // The remote can be behind this computer, for example when somebody put the branch back.
     if let Some(last) = last.as_ref().filter(|last| is_in(repo, &commit, last)) {
         commit = last.clone();
     }
-    // With no record at all, this computer lost them after its last save.
-    if half.is_none() && last.as_ref() == Some(&commit) && !paths.is_empty() {
+    if half.is_none() && last.as_ref() == Some(&commit) && !lost {
         return Ok(Restored::NewestAlready);
+    }
+    if is_on_remote {
+        fetch_earlier_saves(repo, &commit)?;
     }
 
     let save = read_save(repo, &commit)?;
     let local = hashes(repo, &paths, false)?;
     let other: Vec<&String> = local.iter().filter(|(p, h)| save.records.get(*p) != Some(*h)).map(|(p, _)| p).collect();
-    let versions = saved_versions(repo, &commit, &other)?;
-    if let Some(path) = other.iter().find(|p| !versions.contains(&(p.to_string(), local[**p].clone()))) {
+    let unknown = other.iter().map(|path| (path.as_str(), local[*path].as_str())).collect();
+    if let Some(path) = in_no_save(repo, &commit, unknown)? {
         return Err(NotDone::OtherRecords(format!(
             "{path} on this computer is not in the saved records, in no version of them. Nothing was changed"
         )));
