@@ -1,0 +1,355 @@
+# Stage 0: the hand-written gates. They do not use pdd.
+# - changes: which jobs a pull request can affect. It leaves out the others (proposals 0017 and 0018).
+# - selftest: runs every control through its gate.
+# - evidence: runs the evidence scripts that the change names. show-evidence puts the result into the pull request (proposal 0015).
+# - unit: judges the spec mutants of a unit, or makes its code mutants. trusted.toml says how many jobs share that.
+# - driver: verifies the core, and builds and tests the driver against it (proposal 0009).
+# - plugin: checks the plugin with a pinned Claude Code, which needs no sign-in (proposal 0012).
+# - template: sets up projects with `pdd init`, and checks them (proposals 0021 and 0022).
+# - mutants: six jobs share the code mutants of every unit, and judge them (proposal 0016).
+# - stage0: the last job. It runs the other gates on the change, and says whether the whole run passed.
+# A change to this file goes through a proposal or a direct approval of the owner (CLAUDE.md).
+name: stage0
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # Which of the slow jobs this change can affect (proposal 0017). The script and
+  # its lists come from the base branch, and also say which units to judge
+  # (proposal 0018). A base without such a script runs everything.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      mutants: ${{ steps.changes.outputs.mutants }}
+      rest: ${{ steps.changes.outputs.rest }}
+      units: ${{ steps.changes.outputs.units }}
+      unit_jobs: ${{ steps.changes.outputs.unit_jobs }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Say what this change can affect
+        id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          if git show "$BASE:stage0/changed.py" > "$RUNNER_TEMP/changed.py" && grep -q "def unit_jobs" "$RUNNER_TEMP/changed.py"; then
+            python3 "$RUNNER_TEMP/changed.py" --base "$BASE" --event "$EVENT" | tee -a "$GITHUB_OUTPUT"
+          else
+            python3 stage0/changed.py --event everything | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  selftest:
+    needs: [changes]
+    if: needs.changes.outputs.rest == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Verus
+        run: echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
+
+      - name: Self-test (every control through its gate)
+        run: python3 stage0/selftest.py
+
+      - name: Controls of the loop scripts
+        run: python3 scripts/test_loop.py
+
+      - name: Question pages work for everyone (each planted fault is found)
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/page_check
+          python3 scripts/render_questionnaire.py scripts/page_check/control.toml
+          CHROME="$(command -v google-chrome)" node scripts/page_check/check.mjs --controls
+
+  # Runs each evidence script that a commit names, and keeps what it made for
+  # the job show-evidence (proposal 0015). This job runs the code of the change,
+  # so it cannot write to the repository.
+  evidence:
+    needs: [changes]
+    if: needs.changes.outputs.rest == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      found: ${{ steps.named.outputs.found }}
+    env:
+      BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Which scripts does this change name
+        id: named
+        run: |
+          scripts="$(python3 stage0/gate_shown.py --base "$BASE")"
+          echo "$scripts"
+          if [ -n "$scripts" ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install the pinned Verus and what makes the pictures
+        if: steps.named.outputs.found == 'true'
+        run: |
+          echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
+          echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/page_check
+
+      - name: Make the evidence
+        if: steps.named.outputs.found == 'true'
+        run: python3 stage0/evidence.py make --base "$BASE" "$RUNNER_TEMP/evidence"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # Also when a script failed, so the pull request shows that.
+        if: always() && steps.named.outputs.found == 'true'
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 7
+
+  # Puts the evidence into one comment on the pull request. It is the only job
+  # that can write. So it runs nothing of the change: its script comes from the
+  # base branch, and it reads the evidence as data. A fork gets no such right.
+  # The job stage0 does not wait for it, because it checks nothing.
+  show-evidence:
+    needs: [evidence]
+    if: >-
+      always() && needs.evidence.outputs.found == 'true' && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/evidence
+
+      - name: Show it in the pull request
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The base has no such script only in the pull request that adds it.
+          git show "$BASE:stage0/evidence.py" > "$RUNNER_TEMP/evidence.py" || cp stage0/evidence.py "$RUNNER_TEMP/evidence.py"
+          python3 -I "$RUNNER_TEMP/evidence.py" post "$RUNNER_TEMP/evidence"
+
+  unit:
+    name: "unit ${{ matrix.unit }} ${{ matrix.step }} ${{ matrix.part }}"
+    needs: [changes]
+    if: needs.changes.outputs.mutants == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.unit_jobs) }}
+    env:
+      UNIT: ${{ matrix.unit }}
+      FILE: ${{ matrix.file }}
+      FUNCTIONS: ${{ matrix.functions }}
+      STEP: ${{ matrix.step }}
+      PART: ${{ matrix.part }}
+      PARTS: ${{ matrix.parts }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Verus
+        run: echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
+
+      - name: Statements are complete and wired, and the implementation ensures each one
+        run: |
+          implementations=()
+          for function in $FUNCTIONS; do implementations+=(--implementation "$FILE" "$function"); done
+          python3 scripts/check_statements.py --unit "$UNIT" "${implementations[@]}"
+
+      - name: Judge every spec mutant (fails unless each is killed or proven equivalent)
+        if: matrix.step == 'spec'
+        run: |
+          python3 scripts/run_mutants.py --unit "$UNIT" --part "$PART/$PARTS"
+          tar -cf "mutants-$UNIT-$STEP-$PART.tar" "mutants/$UNIT/generated"
+
+      - name: Generate the code mutants for the stage 0 mutant gates
+        if: matrix.step == 'code'
+        run: |
+          python3 scripts/mutate_code.py "$FILE" --unit "$UNIT" --part "$PART/$PARTS"
+          tar -cf "mutants-$UNIT-$STEP-$PART.tar" "mutants/$UNIT/code"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-${{ matrix.unit }}-${{ matrix.step }}-${{ matrix.part }}
+          path: mutants-${{ matrix.unit }}-${{ matrix.step }}-${{ matrix.part }}.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  driver:
+    needs: [changes]
+    if: needs.changes.outputs.rest == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Verus
+        run: dirname "$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_PATH"
+
+      - name: Verify the core and build the driver against the verified source (proposal 0009)
+        run: cargo verus build --locked -p pdd-driver
+
+      - name: Driver tests, with every control in .pdd/controls/start
+        run: cargo test --locked -p pdd-driver
+
+  plugin:
+    needs: [changes]
+    if: needs.changes.outputs.rest == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CLAUDE_VERSION: 2.1.358
+      CLAUDE_SHA256: 2da49c7c61ec87f27789f9f2e0cbd40b39a1dffa156f10df74c3e674cd83368a
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Claude Code
+        run: |
+          package=claude-code-linux-x64
+          curl -fsSL -o "$RUNNER_TEMP/claude.tgz" \
+            "https://registry.npmjs.org/@anthropic-ai/$package/-/$package-$CLAUDE_VERSION.tgz"
+          echo "$CLAUDE_SHA256  $RUNNER_TEMP/claude.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/claude"
+          tar -xzf "$RUNNER_TEMP/claude.tgz" -C "$RUNNER_TEMP/claude"
+          echo "CLAUDE=$RUNNER_TEMP/claude/package/claude" >> "$GITHUB_ENV"
+
+      - name: The plugin has the format that Claude Code expects
+        run: '"$CLAUDE" plugin validate --strict plugin'
+
+      - name: The driver finds the plugin that Claude Code installed
+        # Cargo also passes when no test has this name, so the count is checked.
+        run: |
+          set -o pipefail
+          cargo test --locked -p pdd-driver --test agent_files -- --ignored --exact \
+            the_driver_finds_the_plugin_that_the_real_claude_code_installed | tee "$RUNNER_TEMP/plugin-test"
+          grep -q "1 passed; 0 failed" "$RUNNER_TEMP/plugin-test"
+
+  # Judging the code mutants takes the longest, so six jobs share them
+  # (proposal 0016). stage0/selftest.py checks these numbers.
+  # Makes a project for each combination of the answers, and updates one. The
+  # project installs its own verifier, as the one of a user does.
+  template:
+    needs: [changes]
+    if: needs.changes.outputs.rest == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build pdd
+        run: cargo build --locked -p pdd-driver
+
+      # The jobs for GitLab make evidence, and they run here without GitLab.
+      - name: Install what makes the pictures
+        run: |
+          echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg rsync
+
+      - name: New projects are complete, verify, and keep the user's changes in an update
+        run: python3 stage0/try_template.py
+
+  mutants:
+    name: "mutants ${{ matrix.part }}"
+    needs: [changes, unit]
+    if: needs.changes.outputs.mutants == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Verus
+        run: echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-*
+          path: ${{ runner.temp }}/mutants
+          merge-multiple: true
+
+      - name: Unpack the generated mutants of every unit
+        # -k refuses a file that is already there, so two jobs cannot give two mutants one name.
+        run: for f in "$RUNNER_TEMP"/mutants/mutants-*.tar; do tar -xkf "$f"; done
+
+      - name: Every mutant is there, and this part of them is rejected
+        env:
+          UNITS: ${{ needs.changes.outputs.units }}
+        run: |
+          units=()
+          for unit in $UNITS; do units+=(--unit "$unit"); done
+          python3 stage0/run.py --gate mutant-count "${units[@]}"
+          python3 stage0/run.py --gate mutants --part ${{ matrix.part }}/6
+
+  # The branch rule requires the check named stage0, so its result stands for
+  # the whole run. It runs always, because GitHub skips a job when one that it
+  # needs failed, and a skipped job can count as a pass.
+  stage0:
+    needs: [changes, selftest, evidence, unit, driver, plugin, template, mutants]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Every other job passed, or this change cannot affect it
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 stage0/changed.py --verdict
+
+      - name: Install the pinned Verus
+        run: echo "VERUS=$(bash stage0/install_verus.sh "$RUNNER_TEMP/verus")" >> "$GITHUB_ENV"
+
+      - name: Gates on this change
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: python3 stage0/run.py --base "$BASE" --except mutants --except mutant-count

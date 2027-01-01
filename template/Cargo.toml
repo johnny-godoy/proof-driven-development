@@ -1,0 +1,4 @@
+# The verified core. Add your own crates to `members`; they can use the core like any other crate.
+[workspace]
+members = ["core"]
+resolver = "2"

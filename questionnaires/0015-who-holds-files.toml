@@ -1,0 +1,76 @@
+id = "file-holders-1"
+round = 1
+title = "Who holds which files"
+subtitle = "Interview for the first unit that pdd builds by itself"
+source = "/pdd:interview"
+intro = "You settled most of these rules on 23 December, in the questionnaire about what may start. Units came later, so two rules are missing. Please answer them, and then check the whole list."
+understood = "pdd works on several things at the same time. This unit decides whose files block a task that wants to start. Two pieces of work must never change the same file at the same time, and two pieces of work must never wait for each other for ever because of a reservation."
+out_of_scope = [
+    "Whether two lists of files overlap. That is proved already.",
+    "How many sessions run at once. That is proved already.",
+    "The order of the tasks.",
+    "A circle of waits that starts when you edit the files of a running task. pdd finds it and names the tasks, as today.",
+    "A command that cancels a whole unit. It does not exist yet.",
+]
+
+requirement = [
+    {id = "R1", text = "A task holds the files that it changes and the files that it reads, from its first session. Example: \"add-search\" started, so nobody else may change its files."},
+    {id = "R2", text = "A finished task holds its files until you merge it. Example: \"add-search\" is done and waits for your merge. A task that needs the same file still waits."},
+    {id = "R3", text = "A blocked task holds its files too. Example: \"add-search\" asked you a question. Its files stay held until you answer and it is merged."},
+    {id = "R4", text = "A merged task holds nothing. Example: you merged \"add-search\", so the next task may change its files."},
+    {id = "R5", text = "A cancelled task holds nothing, from that moment. Example: you cancel \"add-search\", and the next task starts at once."},
+    {id = "R6", text = "A task never waits for its own files, and the steps of one unit never wait for each other. Example: a second attempt of \"add-search\" starts although the first one took the files."},
+    {id = "R7", text = "A task that you open again reserves its files at once, if everything before it is finished. Example: you open \"add-search\" again, and a new task may not take its files first."},
+    {id = "R8", text = "If something before it is not finished, it reserves nothing. Example: \"add-search\" builds on \"add-index\", which is open again too. \"add-search\" reserves nothing until \"add-index\" is merged."},
+    {id = "R9", text = "A reservation does not stop work that took or reserved its files earlier. Example: \"fix-typo\" already works on the file when you open \"add-search\" again. \"fix-typo\" goes on, and \"add-search\" waits for it."},
+    {id = "R10", text = "So two pieces of work never both wait for a reservation of the other. Example: of \"fix-typo\" and \"add-search\", the one that was first can always go on."},
+    {id = "R11", text = "Deleting the file of a started task does not free its files. Example: you remove \"add-search\" from the plan while it works. Its files stay held until you cancel or merge it."},
+    {id = "R12", text = "When you change the file list of a started task, it keeps the old files and gets the new ones at its next start. Example: you replace \"a.rs\" with \"b.rs\" in the list. \"a.rs\" stays held until the merge."},
+]
+
+[[section]]
+id = "units"
+title = "Two rules for units"
+
+[[section]]
+id = "check"
+title = "The whole list"
+
+[[question]]
+id = "reopened-unit"
+section = "units"
+title = "A finished unit that you open again"
+question = "Does a finished and merged unit reserve its files at the moment when you open it again?"
+example = "The unit \"bookings\" is merged. You ask for its code again, because it is too slow. All sessions are busy. A new task that changes a file of \"bookings\" waits for a free session too. Today the new task goes first, as a test showed, and \"bookings\" waits for it. For a single task you already decided that it reserves its files at once."
+default = "Yes. It reserves its files at once, like a single task."
+alternatives = ["No. It takes its files only when its next session starts."]
+must_choose = true
+
+[question.path]
+default = ["You: open \"bookings\" again", "Its files are reserved", "\"bookings\" gets the next free session", "The new task waits for your merge"]
+1 = ["You: open \"bookings\" again", "The new task gets the next free session", "You: merge the new task", "\"bookings\" starts"]
+
+[[question]]
+id = "between-merges"
+section = "units"
+title = "A unit between its two merges"
+question = "Does a unit hold its files without a break, from its first step until you merge its code?"
+example = "You merged the statements of \"bookings\". The computer restarts before the first session for its code. A new task wants to change the spec of \"bookings\". Today each step holds the files only for itself, so after the first merge there can be a gap."
+default = "Yes. Only the merge of its code frees them."
+alternatives = ["No. The first merge frees them until the next session starts."]
+must_choose = true
+
+[question.path]
+default = ["You: merge the statements", "The unit still holds its files", "The code is written", "You: merge the code", "The new task starts"]
+1 = ["You: merge the statements", "The new task changes the spec", "The unit waits", "You: read the statements again"]
+
+[[question]]
+id = "confirm"
+section = "check"
+title = "The rules, all together"
+question = "Is the list \"What will be built\" at the top of this page right, together with your two answers above?"
+example = "The list says that a cancelled task frees its files at once. If you now want it to wait until its session has ended, choose \"No\" and write that."
+default = "Yes. Build this, with my answers above."
+alternatives = ["No. I wrote below what must change."]
+must_choose = true
+no_picture = "The question is about the list at the top of the page, which has an example for each rule."

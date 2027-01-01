@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "operation.schema.json",
+  "title": "An operation file, plan/operations/<id>.toml",
+  "description": "What one operation must do (proposal 0010, part 1). The driver reads it from a commit, never from the working tree.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "kind", "position", "task", "inputs", "outputs"],
+  "dependentRequired": { "due": ["reason"], "reason": ["due"] },
+  "properties": {
+    "id": { "description": "The file name without .toml.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "kind": { "description": "The kind of the operation, which decides its gates and its retry budget.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "position": { "description": "The position that does the work. Its prompt is .claude/agents/<position>.md.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "task": { "description": "What the session must do, in plain words.", "type": "string", "pattern": "[^\\s]" },
+    "inputs": { "description": "The repository paths that the session reads first.", "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "after": {
+      "description": "The operations that must be Done and merged before this one starts. A name that occurs twice counts once.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+    },
+    "due": { "description": "The last day of a postponed problem, as text: \"2027-01-15\". The problem is open while this field is here. After that day, `pdd ci` refuses a change of the files in `outputs`. The work that solves the problem takes `due` and `reason` out.", "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "reason": { "description": "Why the owner postponed the problem.", "type": "string", "pattern": "[^\\s]" },
+    "repairs": { "description": "The operation that this one was made for: the one in which the problem was found.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "outputs": {
+      "description": "The repository paths that the session may change. A directory stands for every path inside it. For a path that does not exist yet, a final / says that it will be a directory.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

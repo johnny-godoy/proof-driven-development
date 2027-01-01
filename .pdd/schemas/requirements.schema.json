@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "requirements.schema.json",
+  "title": "The requirements of a unit, requirements/<unit>.toml",
+  "description": "What the owner confirmed at the end of an interview (proposal 0014, section 6). The spec writer writes the spec from it, and the gate `unit-spec` checks that the spec names each number. The driver also checks that no number is there twice.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["unit", "goal", "confirmed", "requirement"],
+  "properties": {
+    "unit": { "description": "The file name without .toml, which is the id of the unit.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "goal": { "description": "What the unit is for and who uses it, in the owner's words.", "type": "string", "pattern": "[^\\s]" },
+    "confirmed": { "description": "The day on which the owner confirmed the last page of the interview.", "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "out_of_scope": {
+      "description": "What the unit does not do.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "[^\\s]" }
+    },
+    "requirement": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text", "example", "from"],
+        "properties": {
+          "id": { "description": "R1, R2 and so on. A number is never used for another requirement.", "type": "string", "pattern": "^R[1-9][0-9]*$" },
+          "text": { "description": "One rule in plain words.", "type": "string", "pattern": "[^\\s]" },
+          "example": { "description": "A case with its result, which the spec writer turns into a golden case.", "type": "string", "pattern": "[^\\s]" },
+          "from": { "description": "The answer that it comes from: the round and the title of the question.", "type": "string", "pattern": "[^\\s]" }
+        }
+      }
+    }
+  }
+}
