@@ -1,0 +1,31 @@
+{
+  "status": "done",
+  "outputs": [
+    "driver/src/records_branch.rs",
+    "driver/src/cloud.rs",
+    "driver/src/lib.rs",
+    "driver/tests/records_branch.rs"
+  ],
+  "events": [],
+  "shown_by": "nothing to see, no command of pdd calls this module yet, and the new SSH options show only when a connection fails",
+  "notes": [
+    "pdd can save its records on the branch pdd/records of the remote. Example: after a save, that branch holds plan/events.jsonl, the records of the operations and a list of the local pdd/ branches, and it carries their commits.",
+    "Another computer can get them back. Example: one clone saves and is deleted, and a new clone gets the same bytes in plan/ and the same commits on the branches.",
+    "A save never replaces the records of another computer. Example: when another computer saved first, the save gives an error that says so, and the remote stays as it is.",
+    "A computer that lost records does not save that loss. Example: when plan/events.jsonl was deleted, the save stops and says to get the saved records back first.",
+    "Getting the records back never overwrites work that is only on this computer. Example: for a branch pdd/op1/1 with work that no save has, the error names the branch and nothing changes.",
+    "A task that starts again can make its branch also after the records came back. Example: pdd deleted pdd/op1/2 to start again, and no computer brings that branch back.",
+    "An old name in a clone does not stop it from getting the records. Example: a clone still has refs/remotes/origin/pdd/records/1, and the restore works and leaves that name alone.",
+    "A saved branch that holds something else is refused before anything is written. Example: a link, a path outside plan/, or a branch named main.",
+    "Each network command of pdd over SSH now fails instead of asking, and ends after about a minute of silence. Example: a key with a passphrase gives an error and no question."
+  ],
+  "concerns": [
+    "This attempt changed no code. The last review did not run, because its session stopped at a limit. Findings 1 and 3 of the review before it are fixed in the last attempt: I read both fixes, and the tests for them pass.",
+    "All tests of the library (34), of driver/tests/cloud.rs (9) and of driver/tests/records_branch.rs (36) passed here. The format check and clippy did not run here, because rustfmt and clippy are not installed in this session.",
+    "driver/src/cloud.rs: the SSH options are for every network command of pdd, also for those that hand out tasks to cloud sessions. The owner's answer makes this a part of the task.",
+    "A task with the id records cannot push its branch beside pdd/records. Here only the error of the save names the branch in the way. The task run-goes-on-from-the-records-branch refuses the id."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": []
+}
