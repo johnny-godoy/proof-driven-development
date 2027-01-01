@@ -1,0 +1,31 @@
+{
+ "status": "done",
+ "outputs": [
+  "driver/src/records_branch.rs",
+  "driver/tests/records_branch.rs"
+ ],
+ "events": [],
+ "notes": [
+  "pdd can save its records on the branch `pdd/records` of `origin`, and get them back on another computer. For example, the folder of one computer is deleted, and a new clone gets the same records and the same commits on the branches `pdd/...`. No command uses this yet.",
+  "A save never overwrites the records of another computer. When another one saved in the meantime, it stops with an error that says so.",
+  "A restore never overwrites records or work that only this computer has. It names the file or the branch, and changes nothing.",
+  "A restore checks all of the saved branch before it writes anything, because everybody who can push can write that branch. It refuses a path outside `plan/`, a link, a branch that is not one of pdd, and a file in `plan/ops/` that is not the record of the operation in its name.",
+  "It also refuses a record or a unit entry in the log with a field that could do harm later. For example, a base commit `--output=/some/file` would make a later `git diff` write that file.",
+  "A restore does not take over the names of running processes, so the next run stops no process because of a record from another computer. The computer that saved the record keeps the name.",
+  "The results of the negative controls, `plan/controls.json`, stay on their computer. So each computer runs the controls of its gates itself, and a gate that is broken only there is found there.",
+  "When a restore stopped halfway and the remote then got other records, the error names the save, the files and the branches that are in the way, and gives the command to give that save up.",
+  "A network command of pdd over SSH never asks a question, and it ends when nothing moves."
+ ],
+ "concerns": [
+  "The record of an operation with a running process is not restored byte for byte: the field `running` is empty, as the accepted finding allows. All other records come back byte for byte. To see that such a record is still the saved one, `restore` compares it by its content with the saved versions.",
+  "`save` now also refuses a file in `plan/ops/` that `restore` would refuse. For example, `op2.json` with the record of `op1` stops the save with an error that names the file.",
+  "The checks of `base`, `last_commit`, the ids of new tasks, the folder of a session and the commits of units in the log go further than the finding. They follow from the owner's answer that nothing on the saved branch may write outside `plan/`. That these fields can do harm was found by reading the code, not by running an attack.",
+  "Somebody who can push can still write records that are well formed but not true, for example a task that is Done or an answer of the owner. The hash chain of the log has no secret, so it does not show that. A protection needs something like signed saves, and that is outside this task.",
+  "The change of `remote_git` in driver/src/cloud.rs for SSH is for every network command of pdd, as the owner answered. A task with the id `records` is refused by the later task run-goes-on-from-the-records-branch.",
+  "All tests of the package pdd-driver pass, and the new tests for the three findings fail on the code from before. `cargo clippy` and `cargo verus` were not run: clippy is not installed here, and the verifier was not set up."
+ ],
+ "deviations": [],
+ "findings": [],
+ "open_questions": [],
+ "shown_by": "nothing to see, no command of pdd calls this module yet, and the new SSH options show only when a connection fails"
+}
