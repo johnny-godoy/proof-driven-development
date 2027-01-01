@@ -1,0 +1,28 @@
+{
+ "status": "done",
+ "outputs": [
+  "driver/src/records_branch.rs",
+  "driver/tests/records_branch.rs"
+ ],
+ "events": [],
+ "notes": [
+  "pdd can save its records on the branch pdd/records of the remote and get them back on another computer. For example, a test saves from one clone, deletes it, restores into a new one, and finds the same bytes and the same commits.",
+  "A save also carries the local branches pdd/... and the commits that the log names for the units, so one push of one branch is enough.",
+  "A save never forces. When another computer saved in the meantime, it gives an error that says so, and the remote stays as it is.",
+  "A restore never overwrites. For example, a changed plan/ops/op1.json or a local branch with other work gives an error with its name, and nothing changes.",
+  "A save refuses to push a loss. For example, when plan/ops/op1.json, plan/pending.jsonl or the log is gone on this computer, it says which one, and a restore brings it back.",
+  "An answer or the list of the controls that is gone is no loss, because the driver deletes those itself.",
+  "A restore says when lost records are only in an own save that the remote does not go on from. It names that commit and the command that gives it up. For example, this happens when somebody deleted the branch on the remote and another computer then saved there.",
+  "A restore that stopped halfway ends with the second call, also when the remote was put back to an older save.",
+  "Each network command of pdd over SSH asks no question and ends when nothing moves. The SSH command of the user still runs."
+ ],
+ "concerns": [
+  "The options for SSH are in remote_git in driver/src/cloud.rs, so they hold for every network command of pdd. The owner's answer allows this as part of this task.",
+  "When an operation record is gone and the log has grown since the last save, neither save nor restore goes on by itself, because the task says that a restore never overwrites and changes nothing then. The error says to move the log out of plan/ first. After the restore the log can go back to its place. A test does this.",
+  "The check for lost records in an own save is stricter than before, also for a save that did not reach the remote. Each file of it must be in the save that comes back with the same bytes, unless that save goes on from it. Before, only the log was compared byte for byte."
+ ],
+ "deviations": [],
+ "findings": [],
+ "open_questions": [],
+ "shown_by": "nothing to see, no command calls the new module yet, and the new SSH options show only when a connection fails"
+}

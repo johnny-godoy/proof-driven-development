@@ -89,11 +89,13 @@ impl From<String> for NotDone {
 
 /// The directory with a record for each operation.
 const OPS: &str = "plan/ops";
+/// The blocks that wait for a person.
+const PENDING: &str = "plan/pending.jsonl";
 
 /// Whether the driver writes a record at `path`. `plan/` can hold files of the project too, and those are in the history of the
 /// project. The lock and the requests for cloud sessions are only about the run that goes on now.
 fn is_record(path: &str) -> bool {
-    if ["plan/events.jsonl", "plan/pending.jsonl", CONTROLS].contains(&path) {
+    if ["plan/events.jsonl", PENDING, CONTROLS].contains(&path) {
         return true;
     }
     match path.rsplit_once('/') {
@@ -365,23 +367,29 @@ fn files_at(repo: &Path, commit: &str, paths: &[&str]) -> Result<BTreeMap<String
     Ok(files.map(|(about, path)| (path.into(), about.rsplit(' ').next().unwrap_or_default().into())).collect())
 }
 
-/// What this computer lost of the save `last`, and what a person can do about it. `log` is the log on this computer. It only
-/// grows, so it must start with the one of the save. A last line without an end is no entry, and a person may have removed it.
-fn lost_since(repo: &Path, last: &str, no_records: bool, log: Option<&[u8]>) -> Result<Option<String>, String> {
+/// What this computer lost of the save `last`, and what a person can do about it. `here` has the path of each record on this
+/// computer, and `log` is its log. The driver deletes only answers and the list of the controls, so each other record of the save
+/// must be here. The log only grows, so it must start with the one of the save. A last line without an end is no entry, and a
+/// person may have removed it.
+fn lost_since(repo: &Path, last: &str, here: &BTreeSet<&str>, log: Option<&[u8]>) -> Result<Option<String>, String> {
     let saved = files_at(repo, last, &["plan/"])?;
-    if no_records && !saved.is_empty() {
+    if here.is_empty() && !saved.is_empty() {
         return Ok(Some("the records of pdd on this computer are gone. Get the saved records back first".into()));
     }
+    let gone = |path: &str| Ok(Some(format!("{path} on this computer is gone. Get the saved records back first")));
     let name = log_name();
-    let Some(hash) = saved.get(&name) else { return Ok(None) };
-    let Some(log) = log else {
-        return Ok(Some(format!("{name} on this computer is gone. Get the saved records back first")));
-    };
-    let saved = saved_bytes(repo, &[hash])?.concat();
-    let entries = saved.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
-    Ok((!log.starts_with(&saved[..entries])).then(|| {
-        format!("{name} on this computer does not go on from the saved one. Move it out of plan/ and get the saved records back first")
-    }))
+    if let Some(hash) = saved.get(&name) {
+        let Some(log) = log else { return gone(&name) };
+        let saved = saved_bytes(repo, &[hash])?.concat();
+        let entries = saved.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
+        if !log.starts_with(&saved[..entries]) {
+            return Ok(Some(format!(
+                "{name} on this computer does not go on from the saved one. Move it out of plan/ and get the saved records back first"
+            )));
+        }
+    }
+    let stays = |path: &str| path == PENDING || path.rsplit_once('/').is_some_and(|(dir, _)| dir == OPS);
+    saved.keys().find(|path| stays(path) && !here.contains(path.as_str())).map_or(Ok(None), |path| gone(path))
 }
 
 /// Save the records on the branch `pdd/records` of the remote.
@@ -432,7 +440,8 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
     }
     // A save that did not reach the remote goes on from the last one, so it has the newest records.
     if let Some(newest) = newest_sent(repo)?.or_else(|| last.clone()) {
-        if let Some(lost) = lost_since(repo, &newest, records.is_empty(), log_bytes.as_deref())? {
+        let here = records.keys().map(String::as_str).collect();
+        if let Some(lost) = lost_since(repo, &newest, &here, log_bytes.as_deref())? {
             return Err(NotDone::OtherRecords(format!(
                 "{lost}. Nothing was saved, so that the last save stays as it is"
             )));
@@ -634,7 +643,9 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     let log = paths.contains(&log).then(|| fs::read(repo.join(&log)).map_err(|e| format!("{log}: {e}"))).transpose()?;
     let sent = newest_sent(repo)?;
     let lost = match sent.as_ref().or(last.as_ref()) {
-        Some(newest) => lost_since(repo, newest, paths.is_empty(), log.as_deref())?.is_some(),
+        Some(newest) => {
+            lost_since(repo, newest, &paths.iter().map(String::as_str).collect(), log.as_deref())?.is_some()
+        }
         None => false,
     };
     let is_on_remote = tip.is_some();
@@ -662,23 +673,39 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     }
 
     let save = read_save(repo, &commit)?;
-    if let Some(sent) = sent.filter(|_| lost && from_sent.is_none()) {
-        let log =
-            save.records.get(&log_name()).map(|hash| saved_bytes(repo, &[hash])).transpose()?.map(|log| log.concat());
-        if lost_since(repo, &sent, save.records.is_empty(), log.as_deref())?.is_some() {
-            return Err(NotDone::OtherRecords(format!(
-                "the newest records of this computer are only in its save {sent}, which did not reach the remote, and another \
-                 computer saved other records since then. Nothing was changed. To give up the records in that save, run: \
-                 git for-each-ref --format='delete %(refname)' {SENT} | git update-ref --stdin"
-            )));
+    if lost && from_sent.is_none() {
+        // After this call, no reference holds these saves any more. So each of them must be in the history of the save that comes
+        // back, or hold nothing else than that one.
+        let drops = |own: &String| -> Result<bool, String> {
+            let differs = |(path, hash): (&String, &String)| save.records.get(path) != Some(hash);
+            Ok(!is_in(repo, own, &commit) && files_at(repo, own, &["plan/"])?.iter().any(differs))
+        };
+        let give_up_sent = format!("git for-each-ref --format='delete %(refname)' {SENT} | git update-ref --stdin");
+        let own_saves = [
+            (sent, "did not reach the remote", give_up_sent),
+            (last, "is not on the remote any more", format!("git update-ref -d {LAST}")),
+        ];
+        for (own, where_it_is, give_up) in own_saves {
+            let Some(own) = own.filter(|own| *own != commit) else { continue };
+            if drops(&own)? {
+                return Err(NotDone::OtherRecords(format!(
+                    "records that this computer lost are only in its save {own}, which {where_it_is}, and the remote has other \
+                     records now. Nothing was changed. To give up the records in that save, run: {give_up}"
+                )));
+            }
         }
     }
     let local = hashes(repo, &paths, false)?;
     let other: Vec<&String> = local.iter().filter(|(p, h)| save.records.get(*p) != Some(*h)).map(|(p, _)| p).collect();
     let unknown = other.iter().map(|path| (path.as_str(), local[*path].as_str())).collect();
     if let Some(path) = in_no_save(repo, &commit, unknown)? {
+        let way_out = if lost {
+            ". Other records of this computer are gone. To get those back, move this file out of plan/ first"
+        } else {
+            ""
+        };
         return Err(NotDone::OtherRecords(format!(
-            "{path} on this computer is not in the saved records, in no version of them. Nothing was changed"
+            "{path} on this computer is not in the saved records, in no version of them. Nothing was changed{way_out}"
         )));
     }
     let mut changes = branch_changes(repo, &save, &commit)?;

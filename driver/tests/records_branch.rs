@@ -541,6 +541,75 @@ fn a_log_that_is_gone_or_that_lost_its_start_is_not_saved_over_the_good_one() {
 }
 
 #[test]
+fn a_record_that_the_driver_never_deletes_is_not_saved_as_gone_and_comes_back() {
+    let (dir, a) = project("lost-one");
+    write_records(&a);
+    write(&a, "plan/controls.json", "{}");
+    save(&a).unwrap();
+    let (records, before) = (plan(&a), tip(&dir));
+    for path in ["plan/ops/op1.json", "plan/pending.jsonl"] {
+        fs::remove_file(a.join(path)).unwrap();
+        let Err(NotDone::OtherRecords(why)) = save(&a) else { panic!("it saved the loss of {path}") };
+        assert!(why.contains(path) && why.contains("is gone"), "{why}");
+        assert_eq!(tip(&dir), before);
+        assert_eq!(restore(&a), Ok(Restored::Restored), "{path}");
+        assert_eq!(plan(&a), records);
+    }
+
+    // The log went on after the loss. No call takes the new entries away, and the error names the way out.
+    fs::remove_dir_all(a.join("plan/ops")).unwrap();
+    add_to_log(&a, "more");
+    assert!(matches!(save(&a), Err(NotDone::OtherRecords(_))));
+    let now = state(&a);
+    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the new entry was not seen") };
+    assert!(why.contains("plan/events.jsonl") && why.contains("move this file out of plan/"), "{why}");
+    assert_eq!(state(&a), now);
+    fs::rename(a.join("plan/events.jsonl"), dir.join("longer-log")).unwrap();
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    fs::rename(dir.join("longer-log"), a.join("plan/events.jsonl")).unwrap();
+    assert_eq!(save(&a), Ok(Saved::Pushed));
+
+    // The driver deletes these itself, so they are no loss.
+    for path in ["plan/answers/op1.json", "plan/controls.json"] {
+        fs::remove_file(a.join(path)).unwrap();
+        assert_eq!(restore(&a), Ok(Restored::NewestAlready), "{path}");
+        assert_eq!(save(&a), Ok(Saved::Pushed), "{path}");
+    }
+}
+
+#[test]
+fn a_restore_says_when_lost_records_are_only_in_the_last_save_and_the_remote_does_not_go_on_from_it() {
+    let (dir, a) = project("only-last");
+    write_records(&a);
+    save(&a).unwrap();
+    let last = git(&a, &["rev-parse", "refs/pdd/records"]);
+    git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records"]);
+    let b = computer(&dir, "b");
+    assert_eq!(restore(&b), Ok(Restored::NoBranch));
+    add_to_log(&b, "b");
+    assert_eq!(save(&b), Ok(Saved::Pushed));
+
+    delete_ignored(&a);
+    assert!(matches!(save(&a), Err(NotDone::OtherRecords(_))));
+    let before = state(&a);
+    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("nobody was told of the loss") };
+    assert!(why.contains(&last), "{why}");
+    assert_eq!(state(&a), before);
+    // The way out that the error names.
+    let command = why.split("run: ").nth(1).unwrap();
+    assert!(Command::new("sh").args(["-c", command]).current_dir(&a).status().unwrap().success());
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(log_of(&a), log_of(&b));
+
+    // Another computer went on from the last save. Then nothing is lost.
+    add_to_log(&b, "b again");
+    save(&b).unwrap();
+    delete_ignored(&a);
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(log_of(&a), log_of(&b));
+}
+
+#[test]
 fn a_shallow_clone_that_has_only_the_end_of_the_saves_restores_them() {
     let (dir, a) = project("cut-off");
     for n in 0..4 {
