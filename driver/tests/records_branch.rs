@@ -68,6 +68,22 @@ fn write_records(repo: &Path) {
     write(repo, "plan/answers/op1.json", "yes\n");
 }
 
+/// One more line at the end of the log. A run only ever adds to it.
+fn add_to_log(repo: &Path, text: &str) {
+    let mut log = fs::OpenOptions::new().create(true).append(true).open(repo.join("plan/events.jsonl")).unwrap();
+    log.write_all(format!("{text}\n").as_bytes()).unwrap();
+}
+
+fn log_of(repo: &Path) -> Vec<u8> {
+    fs::read(repo.join("plan/events.jsonl")).unwrap()
+}
+
+/// Delete what git ignores, as `git clean -fdX` does. All records are ignored.
+fn delete_ignored(repo: &Path) {
+    git(repo, &["clean", "-fdXq"]);
+    assert!(!repo.join("plan/events.jsonl").exists());
+}
+
 /// One more commit on the local branch `name`, on top of its last one or of `main`. It returns the commit.
 fn work_on(repo: &Path, name: &str, text: &str) -> String {
     let full = format!("refs/heads/{name}");
@@ -213,7 +229,7 @@ fn a_computer_does_not_save_over_the_records_of_another_one() {
     git(&b, &["branch", "-q", "-D", "pdd/looked"]);
     fs::remove_file(b.join("plan/events.jsonl")).unwrap();
     assert_eq!(restore(&b), Ok(Restored::Restored));
-    write(&b, "plan/events.jsonl", "b\n");
+    add_to_log(&b, "b");
     assert_eq!(save(&b), Ok(Saved::Pushed));
     write(&a, "plan/events.jsonl", "a\n");
     assert!(matches!(save(&a), Err(NotDone::OtherRecords(_))));
@@ -227,15 +243,15 @@ fn an_older_computer_gets_the_newer_records_and_no_file_that_went_away() {
     save(&a).unwrap();
     let b = computer(&dir, "b");
     restore(&b).unwrap();
-    write(&b, "plan/events.jsonl", "more\n");
+    add_to_log(&b, "more");
     fs::remove_file(b.join("plan/answers/op1.json")).unwrap();
     let two = work_on(&b, "pdd/op1/1", "two");
     // Two saves, so the records of `a` are not those of the save just before the last one.
     save(&b).unwrap();
-    write(&b, "plan/events.jsonl", "even more\n");
+    add_to_log(&b, "even more");
     save(&b).unwrap();
     assert_eq!(restore(&a), Ok(Restored::Restored));
-    assert_eq!(fs::read_to_string(a.join("plan/events.jsonl")).unwrap(), "even more\n");
+    assert_eq!(log_of(&a), log_of(&b));
     assert!(!a.join("plan/answers/op1.json").exists(), "a run took this answer, so it must not come back");
     assert_eq!(git(&a, &["rev-parse", "pdd/op1/1"]), two);
 }
@@ -287,7 +303,7 @@ fn a_push_that_arrived_without_an_answer_is_not_the_save_of_another_computer() {
     let (dir, a) = project("no-answer");
     write_records(&a);
     save(&a).unwrap();
-    write(&a, "plan/events.jsonl", "more\n");
+    add_to_log(&a, "more");
     // The remote takes the push and then goes away, before it answers.
     let (remote, away) = (dir.join("remote"), dir.join("away"));
     let hook = remote.join("hooks/post-receive");
@@ -303,7 +319,7 @@ fn a_push_that_arrived_without_an_answer_is_not_the_save_of_another_computer() {
     let arrived = tip(&dir);
     assert_eq!(save(&a), Ok(Saved::NothingNew));
     assert_eq!(tip(&dir), arrived);
-    write(&a, "plan/events.jsonl", "even more\n");
+    add_to_log(&a, "even more");
     assert_eq!(save(&a), Ok(Saved::Pushed));
 }
 
@@ -343,6 +359,166 @@ fn a_computer_that_lost_all_its_records_gets_them_back() {
     assert_eq!(plan(&a), before);
 }
 
+#[test]
+fn a_log_that_is_gone_or_that_lost_its_start_is_not_saved_over_the_good_one() {
+    let (dir, a) = project("lost-log");
+    write_records(&a);
+    save(&a).unwrap();
+    let (records, before) = (plan(&a), tip(&dir));
+    let not_saved = |why_not: &str| {
+        let Err(NotDone::OtherRecords(why)) = save(&a) else { panic!("it saved the loss") };
+        assert!(why.contains("plan/events.jsonl") && why.contains(why_not), "{why}");
+        assert_eq!(tip(&dir), before);
+    };
+
+    // Only the log is gone. It comes back, also when the branch on the remote is gone.
+    for on_remote in [true, false] {
+        fs::remove_file(a.join("plan/events.jsonl")).unwrap();
+        not_saved("is gone");
+        if !on_remote {
+            git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records"]);
+        }
+        assert_eq!(restore(&a), Ok(Restored::Restored));
+        assert_eq!(plan(&a), records);
+        git(&dir.join("remote"), &["update-ref", "refs/heads/pdd/records", before.rsplit(' ').next().unwrap()]);
+    }
+
+    // All records are gone, and the next run began a new log.
+    delete_ignored(&a);
+    add_to_log(&a, "new");
+    not_saved("does not go on");
+    let now = state(&a);
+    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the new log was not seen") };
+    assert!(why.contains("plan/events.jsonl"), "{why}");
+    assert_eq!(state(&a), now);
+    // The way out that the error of `save` names.
+    fs::rename(a.join("plan/events.jsonl"), dir.join("new-log")).unwrap();
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(plan(&a), records);
+
+    // The last line of this log has no end, so it is no entry. A person removes it, and the log goes on from there.
+    write(&a, "plan/events.jsonl", "{\"n\":1}\r\n{\"n\":2}\n");
+    add_to_log(&a, "{\"n\":3}");
+    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
+    assert_eq!(save(&a), Ok(Saved::Pushed));
+}
+
+#[test]
+fn a_shallow_clone_that_has_only_the_end_of_the_saves_restores_them() {
+    let (dir, a) = project("cut-off");
+    for n in 0..4 {
+        git(&a, &["commit", "-q", "--allow-empty", "-m", &n.to_string()]);
+    }
+    git(&a, &["push", "-q", "origin", "main"]);
+    write_records(&a);
+    let old = log_of(&a);
+    for n in 0..4 {
+        work_on(&a, "pdd/op1/1", &n.to_string());
+        add_to_log(&a, &n.to_string());
+        save(&a).unwrap();
+    }
+    write(&a, "plan/operations/op1.toml", "id = \"op1\"\r\n");
+    let url = format!("file://{}", dir.join("remote").display());
+    let older = [&old[..], b"0\n"].concat();
+    let check = |b: &Path, name: &str| {
+        // The log of the first save, which the clone does not have.
+        write(b, "plan/events.jsonl", &older);
+        assert_eq!(restore(b), Ok(Restored::Restored), "{name}");
+        assert_eq!(plan(b), plan(&a), "{name}");
+        assert_eq!(refs(b, "refs/heads/pdd/"), refs(&a, "refs/heads/pdd/"), "{name}");
+        assert_eq!(restore(b), Ok(Restored::NewestAlready), "{name}");
+    };
+    for depth in ["1", "2", "3"] {
+        let name = format!("all-{depth}");
+        git(&dir, &["clone", "-q", "--depth", depth, "--no-single-branch", &url, &name]);
+        check(&dir.join(&name), &name);
+    }
+    let fetched = |name: &str| {
+        git(&dir, &["clone", "-q", "--depth", "1", &url, name]);
+        git(&dir.join(name), &["fetch", "-q", "--depth", "1", "origin", "pdd/records"]);
+        dir.join(name)
+    };
+    check(&fetched("fetched"), "fetched");
+    // The clone has the end of the saves from before the last one.
+    let b = fetched("before-the-last");
+    add_to_log(&a, "last");
+    save(&a).unwrap();
+    check(&b, "before-the-last");
+    add_to_log(&b, "b");
+    assert_eq!(save(&b), Ok(Saved::Pushed));
+}
+
+#[test]
+fn a_save_that_arrives_late_is_not_the_save_of_another_computer() {
+    let (dir, a) = project("late");
+    let remote = dir.join("remote");
+    let hook = |text: &str| {
+        write(&remote, "hooks/pre-receive", format!("#!/bin/sh\n{text}\n"));
+        fs::set_permissions(remote.join("hooks/pre-receive"), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let sent = || -> Vec<String> {
+        refs(&a, "refs/pdd/records-sent/").lines().map(|l| l.rsplit(' ').next().unwrap().to_string()).collect()
+    };
+    let fails = |text: &str| {
+        let before = sent();
+        add_to_log(&a, text);
+        hook("exit 1");
+        assert!(matches!(save(&a), Err(NotDone::Failed(_))));
+        fs::remove_file(remote.join("hooks/pre-receive")).unwrap();
+        let new = sent().into_iter().find(|s| !before.contains(s)).unwrap();
+        // The remote has the commit now, and its branch moves later.
+        git(&a, &["push", "-q", "origin", &format!("{new}:refs/late/{new}")]);
+        new
+    };
+    let parent = || git(&remote, &["rev-parse", "pdd/records^1"]);
+    write_records(&a);
+    save(&a).unwrap();
+
+    // The first one arrives while the next save goes out.
+    let first = fails("one");
+    add_to_log(&a, "two");
+    hook(&format!("env -u GIT_QUARANTINE_PATH git update-ref refs/heads/pdd/records {first}"));
+    // Only once: the hook takes itself away.
+    let text = fs::read_to_string(remote.join("hooks/pre-receive")).unwrap();
+    hook(&format!("rm '{}'\n{}", remote.join("hooks/pre-receive").display(), text.lines().last().unwrap()));
+    assert_eq!(save(&a), Ok(Saved::Pushed));
+    assert_eq!((parent(), sent()), (first, vec![]));
+
+    // Two were sent, and the older one arrives. That is no reason to restore something, and the next save goes on from it.
+    for restore_first in [true, false] {
+        let (older, newer) = (fails("three"), fails("four"));
+        assert_eq!(sent().len(), 2);
+        assert!(older != newer);
+        git(&remote, &["update-ref", "refs/heads/pdd/records", &older]);
+        if restore_first {
+            assert_eq!(restore(&a), Ok(Restored::NewestAlready));
+        }
+        assert_eq!(save(&a), Ok(Saved::Pushed));
+        assert_eq!((parent(), sent()), (older, vec![]));
+    }
+    let b = computer(&dir, "b");
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    assert_eq!(log_of(&b), log_of(&a));
+}
+
+/// Whether the test `name` goes on here. Its stand-in for ssh is in the git settings, and these variables of the developer would
+/// come first. So the test runs once more in a process without them, and only that one goes on.
+fn runs_without_ssh_variables(name: &str) -> bool {
+    const CHILD: &str = "PDD_TEST_WITHOUT_SSH_VARIABLES";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    for variable in ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT"] {
+        child.env_remove(variable);
+    }
+    let out = child.args(["--exact", name, "--nocapture"]).env(CHILD, "1").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    // A wrong name would run no test, and that is no error for the test program.
+    assert!(out.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    false
+}
+
 /// A program in the place of ssh. It writes down its arguments and runs the command for the other computer on this one.
 /// `first` runs before that.
 fn stand_in_for_ssh(dir: &Path, name: &str, first: &str) -> (PathBuf, PathBuf) {
@@ -358,6 +534,9 @@ fn stand_in_for_ssh(dir: &Path, name: &str, first: &str) -> (PathBuf, PathBuf) {
 
 #[test]
 fn over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end() {
+    if !runs_without_ssh_variables("over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end") {
+        return;
+    }
     let (dir, a) = project("ssh");
     git(&a, &["remote", "set-url", "origin", &format!("ssh://host{}", dir.join("remote").display())]);
     write_records(&a);
@@ -374,7 +553,7 @@ fn over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end() {
         let (program, log) = stand_in_for_ssh(&dir, name, first);
         let mine = if gets_options { " -i my-key" } else { "" };
         git(&a, &["config", "core.sshCommand", &format!("{start}'{}'{mine}", program.display())]);
-        write(&a, "plan/events.jsonl", name);
+        add_to_log(&a, name);
         assert_eq!(save(&a), Ok(Saved::Pushed), "{name}");
         let calls = fs::read_to_string(log).unwrap();
         assert!(calls.contains("git-receive-pack"), "{calls}");
@@ -389,11 +568,17 @@ fn over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end() {
 
 #[test]
 fn a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_it_changes_anything() {
+    if !runs_without_ssh_variables(
+        "a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_it_changes_anything",
+    ) {
+        return;
+    }
     let (dir, a) = project("partial");
     write_records(&a);
     work_on(&a, "pdd/op1/1", "one");
     save(&a).unwrap();
-    write(&a, "plan/events.jsonl", "more\n");
+    let old = log_of(&a);
+    add_to_log(&a, "more");
     save(&a).unwrap();
     let remote = dir.join("remote");
     git(&remote, &["config", "uploadpack.allowFilter", "true"]);
@@ -410,7 +595,7 @@ fn a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_i
         let b = dir.join(name);
         git(&b, &["fetch", "-q", "origin", refs]);
         // An older version of a record. Git compares it with the earlier saves.
-        write(&b, "plan/events.jsonl", b"{\"n\":1}\r\n{\"n\":2}\n\xff\0");
+        write(&b, "plan/events.jsonl", &old);
         fs::remove_file(&log).unwrap();
         assert_eq!(restore(&b), Ok(Restored::Restored), "{name}");
         let calls = fs::read_to_string(&log).unwrap();
@@ -418,11 +603,11 @@ fn a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_i
         for call in calls.lines() {
             assert!(call.contains("BatchMode=yes") && call.contains("ServerAliveInterval="), "{name}: {call}");
         }
-        assert_eq!(fs::read(b.join("plan/events.jsonl")).unwrap(), b"more\n");
+        assert_eq!(log_of(&b), log_of(&a));
         assert_eq!(plan(&b)["plan/ops/op1.json"], b"{}\r\n");
 
         // Another computer saves. This one only asks the remote, in the same quiet way.
-        write(&a, "plan/events.jsonl", format!("after {name}\n"));
+        add_to_log(&a, &format!("after {name}"));
         save(&a).unwrap();
         write(&b, "plan/events.jsonl", "mine\n");
         fs::remove_file(&log).unwrap();
@@ -430,9 +615,43 @@ fn a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_i
         for call in fs::read_to_string(&log).unwrap().lines() {
             assert!(call.contains("BatchMode=yes"), "{name}: {call}");
         }
-        write(&a, "plan/events.jsonl", "more\n");
-        save(&a).unwrap();
     }
+}
+
+#[test]
+fn a_partial_clone_needs_no_connection_for_each_earlier_save_or_record() {
+    if !runs_without_ssh_variables("a_partial_clone_needs_no_connection_for_each_earlier_save_or_record") {
+        return;
+    }
+    let (dir, a) = project("connections");
+    let remote = dir.join("remote");
+    git(&remote, &["config", "uploadpack.allowFilter", "true"]);
+    git(&remote, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    write_records(&a);
+    let old = log_of(&a);
+    save(&a).unwrap();
+    let (program, log) = stand_in_for_ssh(&dir, "ssh", "");
+    let (setting, url) = (format!("core.sshCommand={}", program.display()), format!("ssh://host{}", remote.display()));
+    let mut calls = vec![];
+    for saves in [2, 12] {
+        for n in 0..saves {
+            add_to_log(&a, &format!("{saves} {n}"));
+            write(&a, &format!("plan/ops/of-{saves}-{n}.json"), format!("{saves} {n}"));
+            save(&a).unwrap();
+        }
+        // One clone has the commits of the saves already, and the other one does not.
+        for (name, single) in [("fetched", "--no-single-branch"), ("new", "--single-branch")] {
+            let name = format!("{name}-{saves}");
+            git(&dir, &["clone", "-q", "--filter=blob:none", single, "-c", &setting, &url, &name]);
+            let b = dir.join(&name);
+            write(&b, "plan/events.jsonl", &old);
+            fs::remove_file(&log).unwrap();
+            assert_eq!(restore(&b), Ok(Restored::Restored), "{name}");
+            assert_eq!(plan(&b).len(), plan(&a).len());
+            calls.push(fs::read_to_string(&log).unwrap().lines().count());
+        }
+    }
+    assert_eq!(calls[..2], calls[2..], "the number of connections grows with the saves: {calls:?}");
 }
 
 #[test]
