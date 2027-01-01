@@ -1,0 +1,5 @@
+# The name of the other file begins in the same way.
+today = "2027-01-15"
+changed = ["src/names.pyi", "docs/a.md"]
+expect = "pass"
+says = ""

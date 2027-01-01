@@ -1,0 +1,8 @@
+repair = "split"
+
+[[task]]
+id = "read-the-list"
+kind = "code"
+task = "Read the list from the file."
+inputs = []
+outputs = ["src/list.rs"]

@@ -1,0 +1,8 @@
+# Candidate inputs for the mutant search (scripts/mutate_spec.py), beside the calls in the golden cases of spec.rs.
+
+[spec_plan]
+inputs = [
+    # A gate of another kind after a gate of the kind: a mutant that drops the wrong end of the list on a gate of
+    # another kind loses the gate of the kind.
+    "(seq![Gate { name: seq![b'a'], kinds: seq![seq![b'p']], cost_rank: 10, negative_controls: seq![seq![b'x']] }, Gate { name: seq![b'b'], kinds: seq![seq![b'c']], cost_rank: 20, negative_controls: seq![seq![b'x']] }], seq![b'p'])",
+]

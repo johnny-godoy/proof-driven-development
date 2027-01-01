@@ -1,0 +1,4 @@
+expect = "statements/library/never_read.rs: the hash in its header"
+
+[files]
+"statements/library/never_read.rs" = "// pdd-status: frozen\n// pdd-sha256: 0000000000000000000000000000000000000000000000000000000000000000\n"

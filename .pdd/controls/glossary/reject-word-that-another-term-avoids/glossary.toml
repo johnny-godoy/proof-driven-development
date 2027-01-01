@@ -1,0 +1,12 @@
+[[term]]
+word = "file holder"
+meaning = "The task that may change a file now."
+avoid = ["owner", "lock"]
+
+[[term]]
+word = "task"
+meaning = "One piece of work for one session."
+
+[[term]]
+word = "Lock"
+meaning = "Again."

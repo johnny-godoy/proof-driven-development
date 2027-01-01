@@ -1,0 +1,5 @@
+# The owner gives another date with the merge.
+today = "2027-01-15"
+changed = ["src/names.py"]
+expect = "pass"
+says = "and it was 2027-01-14"

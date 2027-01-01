@@ -1,0 +1,7 @@
+name = "unit-statements"
+kinds = ["unit-statements"]
+when = "every-commit"
+cost_rank = 41
+command = ["python3", "{base}/scripts/unit_gate.py", "statements"]
+inputs = ["core", "statements", "mutants", "plan/units"]
+negative_controls = ["a-statement-calls-the-spec", "the-spec-breaks-a-statement"]

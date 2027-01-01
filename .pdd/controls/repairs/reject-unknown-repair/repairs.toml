@@ -1,0 +1,3 @@
+[[repair]]
+name = "remove-task"
+does = "Takes the stuck task out."
