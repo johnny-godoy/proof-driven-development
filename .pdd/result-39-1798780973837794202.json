@@ -1,0 +1,28 @@
+{
+ "status": "done",
+ "outputs": [
+  "driver/src/records_branch.rs",
+  "driver/tests/records_branch.rs"
+ ],
+ "events": [],
+ "notes": [
+  "pdd can save its records on the branch `pdd/records` of the remote: one commit holds the files in `plan/` that the driver writes and carries each local branch `pdd/...`, so one push is enough.",
+  "pdd can get the records back on another computer: after the first computer is gone, a new clone gets the same bytes in `plan/` and the same commits on the branches.",
+  "Neither side overwrites the other: when two computers have different records, the save or the restore gives an error that says so, and changes nothing.",
+  "A branch that was lost comes back, and one that the driver deleted on purpose does not: after the driver drops the work of a task to start it again, a restore leaves the name `pdd/op1/2` free, so the task can start.",
+  "A restore also deletes a branch on an older computer when an earlier save has it and the newest save does not. Its commit stays in the history of the saves. A branch that is checked out stays. When its task needs the name again, the restore gives an error that names the folder.",
+  "A restore works in a clone that still has an old name such as `origin/pdd/records/1`, because its fetches write no `origin/...` name any more.",
+  "Git commands for the network never ask a question over SSH, and they end when the other side is silent for a minute."
+ ],
+ "concerns": [
+  "The change of `remote_git` in driver/src/cloud.rs adds the SSH options to every network command of pdd, also to those that hand out tasks to cloud sessions. The owner allowed this.",
+  "When a branch is lost by accident and this computer saves before it restores, the save no longer lists the branch. Other computers then delete it too, as the accepted finding asks. The commit stays in the history of `pdd/records`, but the name is gone.",
+  "The driver deleted a branch on purpose when the record of its task has no base, the task is no step of a unit, and the branch is that of the live phase. This follows `start_again` and `start_worktree` in driver/src/operation.rs, so a change there must keep it true. A unit test calls the real `start_again`.",
+  "After a restore deleted a branch, it runs `git worktree prune`, as the driver does in `remove_worktree`. Else git makes no new worktree in a place whose folder was deleted by hand.",
+  "The task id `records` is still accepted. The task run-goes-on-from-the-records-branch refuses it."
+ ],
+ "deviations": [],
+ "findings": [],
+ "open_questions": [],
+ "shown_by": "nothing to see, no command of pdd calls this module yet, and the new SSH options show only when a connection fails"
+}

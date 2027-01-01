@@ -3,6 +3,7 @@
 
 use pdd_driver::receipts::append_record;
 use pdd_driver::records_branch::{restore, save, NotDone, Restored, Saved};
+use pdd_driver::worker::{create_worktree, remove_worktree};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
@@ -643,9 +644,125 @@ fn a_branch_that_is_gone_comes_back_and_newer_work_on_this_computer_stays() {
     git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
     assert_eq!(save(&a), Ok(Saved::Pushed));
     assert_eq!(restore(&a), Ok(Restored::NewestAlready));
-    // On the other computer it stays, because a restore deletes no branch.
+    // On the other computer it goes away too, because an earlier save has it. One that no save ever had stays, and so does one that
+    // is checked out.
+    git(&b, &["branch", "-q", "pdd/mine", &one]);
+    git(&b, &["worktree", "add", "-q", ".pdd/work/op1-1", "pdd/op1/1"]);
     assert_eq!(restore(&b), Ok(Restored::NewestAlready));
     assert_eq!(git(&b, &["rev-parse", "pdd/op1/1"]), one);
+    git(&b, &["worktree", "remove", ".pdd/work/op1-1"]);
+    add_to_log(&a, "after that");
+    save(&a).unwrap();
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    let without_mine = refs(&b, "refs/heads/pdd/").replace(&format!("refs/heads/pdd/mine {one}\n"), "");
+    assert_eq!(without_mine, refs(&a, "refs/heads/pdd/"));
+    assert_eq!(git(&b, &["rev-parse", "pdd/mine"]), one);
+    git(&b, &["merge-base", "--is-ancestor", &one, "refs/pdd/records"]);
+}
+
+/// The record of `op1` in the phase `phase`. Without a base, its next session starts from the base branch.
+fn write_op1(repo: &Path, phase: u32, base: Option<&str>, unit: Option<&str>) {
+    let record = json!({
+        "operation": "op1", "kind": "k", "state": "Running", "retries_left": 1, "blocks": 0, "phase": phase, "base": base,
+        "unit": unit,
+    });
+    write(repo, "plan/ops/op1.json", record.to_string());
+}
+
+#[test]
+fn a_branch_that_the_driver_deleted_to_start_again_stays_away_on_every_computer() {
+    let (dir, a) = project("start-again");
+    write_records(&a);
+    let main = git(&a, &["rev-parse", "main"]);
+    work_on(&a, "pdd/op1/1", "earlier phase");
+    create_worktree(&a, "op1", 2, "main").unwrap();
+    write_op1(&a, 2, Some(&main), None);
+    save(&a).unwrap();
+    let (b, c) = (computer(&dir, "b"), computer(&dir, "c"));
+    for other in [&b, &c] {
+        assert_eq!(restore(other), Ok(Restored::Restored));
+    }
+    let branches = refs(&a, "refs/heads/pdd/");
+
+    // What `start_again` of the driver does.
+    remove_worktree(&a, "op1", 2).unwrap();
+    add_to_log(&a, "start again");
+    write_op1(&a, 2, None, None);
+    let now = state(&a);
+    assert_eq!(restore(&a), Ok(Restored::NewestAlready), "no save came after the deletion");
+    assert_eq!(state(&a), now);
+    // The branch of the earlier phase is not deleted on purpose, so it comes back when it is lost.
+    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(state(&a), now);
+    create_worktree(&a, "op1", 2, "main").unwrap();
+    remove_worktree(&a, "op1", 2).unwrap();
+    save(&a).unwrap();
+
+    // A worktree can hold work, so it stays, and the error says what to do.
+    git(&b, &["worktree", "add", "-q", ".pdd/work/op1-2", "pdd/op1/2"]);
+    let before = state(&b);
+    let Err(NotDone::OtherRecords(why)) = restore(&b) else { panic!("the task of b cannot start") };
+    assert!(why.contains("pdd/op1/2") && why.contains(".pdd/work/op1-2"), "{why}");
+    assert_eq!(state(&b), before);
+    // Git still knows the worktree when only its folder is deleted.
+    fs::remove_dir_all(b.join(".pdd/work/op1-2")).unwrap();
+    for other in [&b, &c] {
+        assert_eq!(restore(other), Ok(Restored::Restored));
+        assert_eq!(refs(other, "refs/heads/pdd/"), refs(&a, "refs/heads/pdd/"));
+        create_worktree(other, "op1", 2, "main").unwrap();
+    }
+    assert_eq!(refs(&b, "refs/heads/pdd/"), branches);
+
+    // A save while a session starts can hold the record from before and the new branch.
+    create_worktree(&a, "op1", 2, "main").unwrap();
+    add_to_log(&a, "starts");
+    save(&a).unwrap();
+    let d = computer(&dir, "d");
+    assert_eq!(restore(&d), Ok(Restored::Restored));
+    assert_eq!(restore(&d), Ok(Restored::NewestAlready));
+    create_worktree(&d, "op1", 2, "main").unwrap();
+}
+
+#[test]
+fn a_lost_branch_of_a_step_of_a_unit_comes_back_also_when_its_record_has_no_base() {
+    let (_, a) = project("step-branch");
+    write_records(&a);
+    write_op1(&a, 1, None, Some("u"));
+    let one = work_on(&a, "pdd/op1/1", "one");
+    save(&a).unwrap();
+    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(git(&a, &["rev-parse", "pdd/op1/1"]), one);
+}
+
+#[test]
+fn an_old_name_of_a_branch_of_the_remote_in_a_clone_does_not_stop_a_restore() {
+    let (dir, a) = project("old-tracking");
+    write_records(&a);
+    for n in 0..3 {
+        git(&a, &["commit", "-q", "--allow-empty", "-m", &n.to_string()]);
+    }
+    git(&a, &["push", "-q", "origin", "main", "main:refs/heads/pdd/records/1"]);
+    let b = computer(&dir, "b");
+    let url = format!("file://{}", dir.join("remote").display());
+    git(&dir, &["clone", "-q", "--depth", "1", "--no-single-branch", &url, "shallow"]);
+    let c = dir.join("shallow");
+    assert!(matches!(save(&a), Err(NotDone::Failed(_))));
+    git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records/1"]);
+    for n in 0..3 {
+        add_to_log(&a, &n.to_string());
+        save(&a).unwrap();
+    }
+    // This clone has only the end of the saves, so a second fetch gets the others.
+    git(&c, &["fetch", "-q", "--depth", "1", "--refmap=", "origin", "pdd/records"]);
+    for clone in [&b, &c] {
+        let old = refs(clone, "refs/remotes/");
+        assert!(old.contains("refs/remotes/origin/pdd/records/1"), "{old}");
+        assert_eq!(restore(clone), Ok(Restored::Restored));
+        assert_eq!(log_of(clone), log_of(&a));
+        assert_eq!(refs(clone, "refs/remotes/"), old);
+    }
 }
 
 #[test]
@@ -974,6 +1091,7 @@ fn a_partial_clone_needs_no_connection_for_each_earlier_save_or_record() {
         for n in 0..saves {
             add_to_log(&a, &format!("{saves} {n}"));
             write(&a, &format!("plan/ops/of-{saves}-{n}.json"), format!("{saves} {n}"));
+            work_on(&a, "pdd/op1/1", &format!("{saves} {n}"));
             save(&a).unwrap();
         }
         // One clone has the commits of the saves already, and the other one does not.
@@ -982,8 +1100,11 @@ fn a_partial_clone_needs_no_connection_for_each_earlier_save_or_record() {
             git(&dir, &["clone", "-q", "--filter=blob:none", single, "-c", &setting, &url, &name]);
             let b = dir.join(&name);
             write(&b, "plan/events.jsonl", &old);
+            // No save lists this branch, so the restore reads the lists of all of them.
+            git(&b, &["branch", "-q", "pdd/mine", "main"]);
             fs::remove_file(&log).unwrap();
             assert_eq!(restore(&b), Ok(Restored::Restored), "{name}");
+            assert_eq!(git(&b, &["rev-parse", "pdd/mine"]), git(&b, &["rev-parse", "main"]));
             assert_eq!(plan(&b).len(), plan(&a).len());
             calls.push(fs::read_to_string(&log).unwrap().lines().count());
         }

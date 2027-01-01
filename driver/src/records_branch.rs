@@ -14,7 +14,7 @@
 use crate::cloud::remote_git;
 use crate::gates::TempDir;
 use crate::git::{git, git_bytes, git_line};
-use crate::operation::{log_path, LEFT_ANSWERS};
+use crate::operation::{log_path, valid_operation, OpRecord, LEFT_ANSWERS};
 use crate::own_writes::CONTROLS;
 use crate::receipts::decode_line;
 use crate::waits::is_in;
@@ -28,6 +28,10 @@ use std::process::Command;
 
 const REMOTE: &str = "origin";
 const BRANCH: &str = "refs/heads/pdd/records";
+
+/// The start of each fetch of the branch. With an empty `--refmap`, git does not also write `refs/remotes/origin/pdd/records`. It
+/// could not do that in a clone that still has the old name `refs/remotes/origin/pdd/records/1`, and then the fetch would fail.
+const FETCH: [&str; 6] = ["fetch", "-q", "--refmap=", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules"];
 
 /// The file in each save that lists the branches: a commit, a space and a name on each line.
 const BRANCH_LIST: &str = "branches-of-pdd";
@@ -157,12 +161,15 @@ fn saved_bytes(repo: &Path, hashes: &[&str]) -> Result<Vec<Vec<u8>>, String> {
     Ok(files)
 }
 
-/// Download the files of a save that a partial clone does not have, all at once. Git by itself opens a connection for each.
-fn download_files(repo: &Path, commit: &str) -> Result<(), String> {
+/// Download the files of these saves that a partial clone does not have, all at once. Git by itself opens a connection for each.
+/// `wanted` says for the hash of a file whether the caller needs it.
+fn download_files(repo: &Path, saves: &[&str], wanted: impl Fn(&str) -> bool) -> Result<(), String> {
     let what = "fetch the files of the saved records";
-    let list = ["rev-list", "--objects", "--no-object-names", "--missing=print", &format!("{commit}^{{tree}}")];
-    let objects = String::from_utf8_lossy(&over_network(repo, &list, b"", what)?).into_owned();
-    let missing: String = objects.lines().filter_map(|l| l.strip_prefix('?')).map(|hash| format!("{hash}\n")).collect();
+    let list = ["rev-list", "--objects", "--no-object-names", "--missing=print", "--stdin"];
+    let trees: String = saves.iter().map(|commit| format!("{commit}^{{tree}}\n")).collect();
+    let objects = String::from_utf8_lossy(&over_network(repo, &list, trees.as_bytes(), what)?).into_owned();
+    let missing = objects.lines().filter_map(|l| l.strip_prefix('?')).filter(|hash| wanted(hash));
+    let missing: String = missing.map(|hash| format!("{hash}\n")).collect();
     if missing.is_empty() {
         return Ok(());
     }
@@ -528,7 +535,7 @@ fn read_save(repo: &Path, commit: &str) -> Result<Save, NotDone> {
             return Err(refused(format!("{path:?} in it is no record of pdd")));
         }
     }
-    download_files(repo, commit)?;
+    download_files(repo, &[commit], |_| true)?;
     let list = list.ok_or_else(|| refused(format!("the file {BRANCH_LIST} is not in it")))?;
     let list = String::from_utf8_lossy(&saved_bytes(repo, &[&list])?.concat()).into_owned();
     let parents = git_bytes(repo, &["rev-parse", &format!("{commit}^@")])?;
@@ -585,8 +592,8 @@ fn fetch_earlier_saves(repo: &Path, commit: &str) -> Result<(), String> {
         return Ok(());
     }
     // All of the history: with a part of it, a branch of this computer could look as if the save did not contain it.
-    let fetch = ["fetch", "-q", "--unshallow", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules"];
-    over_network(repo, &[&fetch[..], &[REMOTE, BRANCH]].concat(), b"", "fetch the earlier saves").map(|_| ())
+    let args = [&FETCH[..], &["--unshallow", REMOTE, BRANCH]].concat();
+    over_network(repo, &args, b"", "fetch the earlier saves").map(|_| ())
 }
 
 /// Each branch that is checked out, with the folder: in the main checkout, or in a worktree such as that of a session. A worktree
@@ -605,17 +612,62 @@ fn checked_out(repo: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(text.split("\n\n").filter_map(of_worktree).collect())
 }
 
-/// The branches in the list of the save `commit` that this computer does not have, each with its commit.
+/// The path of the record of the operation that the branch `name` belongs to, when it can be one of an operation.
+fn record_of_branch(name: &str) -> Option<String> {
+    let (operation, _) = name.strip_prefix("pdd/")?.rsplit_once('/')?;
+    valid_operation(operation).then(|| format!("{OPS}/{operation}.json"))
+}
+
+/// Whether the next session of the operation with this record makes the branch `name` itself, so that it must not be there.
+///
+/// An operation that has no base yet starts from the base branch, and git makes the branch of its live phase then. When there was one
+/// before, the driver deleted it on purpose (`start_again`). A branch of an earlier phase stays for ever, and a step of a unit moves
+/// its branch also when it is there already.
+fn is_made_anew(record: &[u8], name: &str) -> bool {
+    serde_json::from_slice::<OpRecord>(record)
+        .is_ok_and(|r| r.unit.is_none() && r.base.is_none() && name == format!("pdd/{}/{}", r.operation, r.phase))
+}
+
+/// Those of the branches `names` that a save up to `commit` lists.
+fn listed_before(repo: &Path, commit: &str, names: &BTreeSet<&str>) -> Result<BTreeSet<String>, String> {
+    if names.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let history = git_bytes(repo, &["rev-list", "--first-parent", commit])?;
+    let history = String::from_utf8_lossy(&history).into_owned();
+    let (mut saves, mut lists) = (vec![], BTreeSet::new());
+    for save in history.lines() {
+        // The first parent of the first save can be a commit of the project.
+        let Some(list) = files_at(repo, save, &[BRANCH_LIST])?.remove(BRANCH_LIST) else { break };
+        saves.push(save);
+        lists.insert(list);
+    }
+    download_files(repo, &saves, |hash| lists.contains(hash))?;
+    let lists = saved_bytes(repo, &lists.iter().map(String::as_str).collect::<Vec<_>>())?.concat();
+    let lists = String::from_utf8_lossy(&lists).into_owned();
+    let listed = lists.lines().filter_map(|l| l.split_once(' ')).map(|(_, name)| name);
+    Ok(listed.filter(|name| names.contains(name)).map(str::to_string).collect())
+}
+
+/// The branches in the list of the save `commit` that this computer lost, each with its commit. One that the driver deleted on
+/// purpose is not lost.
 fn branches_gone(repo: &Path, commit: &str) -> Result<BTreeMap<String, String>, String> {
     let files = files_at(repo, commit, &[BRANCH_LIST])?;
     let list = saved_bytes(repo, &files.values().map(String::as_str).collect::<Vec<_>>())?.concat();
     let list = String::from_utf8_lossy(&list).into_owned();
     let local = local_branches(repo)?;
-    let gone = list.lines().filter_map(|l| l.split_once(' ')).filter(|(_, name)| !local.contains_key(*name));
+    let on_purpose = |name: &str| {
+        record_of_branch(name).is_some_and(|p| fs::read(repo.join(p)).is_ok_and(|record| is_made_anew(&record, name)))
+    };
+    let gone = list.lines().filter_map(|l| l.split_once(' '));
+    let gone = gone.filter(|(_, name)| !local.contains_key(*name) && !on_purpose(name));
     Ok(gone.map(|(at, name)| (name.to_string(), at.to_string())).collect())
 }
 
-/// The changes that bring the local branches to those of the save. A branch that the save does not list stays.
+/// The changes that bring the local branches to those of the save. A branch that an earlier save lists and this one does not was
+/// deleted since then, so it goes away here too, if it is not checked out. Its commit stays in the history of the save. Another
+/// branch that the save does not list stays. A branch that the next session makes itself goes away in any case. A save during
+/// the start of a session can list such a branch beside the older record.
 ///
 /// The commit of each local branch must be in the history of the save, and not only in that of the saved branch: the driver can
 /// delete a branch and make it again from another commit, and then the save before still holds the old one.
@@ -630,7 +682,33 @@ fn branch_changes(repo: &Path, save: &Save, commit: &str) -> Result<Vec<String>,
         }
     }
     let in_use = checked_out(repo)?;
-    for (name, saved) in save.branches.iter().filter(|(name, saved)| local.get(*name) != Some(*saved)) {
+    let mut made_anew = BTreeSet::new();
+    for name in local.keys().chain(save.branches.keys()) {
+        if let Some(hash) = record_of_branch(name).and_then(|path| save.records.get(&path)) {
+            if is_made_anew(&saved_bytes(repo, &[hash])?.concat(), name) {
+                made_anew.insert(name.as_str());
+            }
+        }
+    }
+    let not_listed = local.keys().map(String::as_str).filter(|name| !save.branches.contains_key(*name)).collect();
+    let deleted = listed_before(repo, commit, &not_listed)?;
+    for (name, at) in &local {
+        match in_use.get(name) {
+            // Git would not make the branch again, so the task could not start.
+            Some(folder) if made_anew.contains(name.as_str()) => {
+                return Err(NotDone::OtherRecords(format!(
+                    "the branch {name} is checked out in {folder}, and in the saved records its task starts again with a new \
+                     branch of this name. Check out another branch there first, or remove that worktree. Nothing was changed"
+                )));
+            }
+            None if made_anew.contains(name.as_str()) || deleted.contains(name) => {
+                changes.push(format!("delete refs/heads/{name} {at}"));
+            }
+            _ => {}
+        }
+    }
+    let wanted = save.branches.iter().filter(|(name, _)| !made_anew.contains(name.as_str()));
+    for (name, saved) in wanted.filter(|(name, saved)| local.get(*name) != Some(*saved)) {
         // The files there would stay the old ones, and the next commit there would take the saved work out again.
         if let Some(folder) = in_use.get(name) {
             return Err(NotDone::OtherRecords(format!(
@@ -666,8 +744,8 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     let half = read_ref(repo, HALF)?;
     if tip.is_some() && tip != last {
         // Without a filter, so a partial clone gets the files of the save too.
-        let fetch = ["fetch", "-q", "--no-tags", "--no-filter", "--no-write-fetch-head", "--no-recurse-submodules"];
-        over_network(repo, &[&fetch[..], &[REMOTE, BRANCH]].concat(), b"", "fetch the saved records")?;
+        let args = [&FETCH[..], &["--no-filter", REMOTE, BRANCH]].concat();
+        over_network(repo, &args, b"", "fetch the saved records")?;
     }
     let paths = local_records(repo)?;
     let log = log_name();
@@ -778,6 +856,10 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     // The branches first, because the records name their commits.
     changes.push(format!("update {HALF} {commit}"));
     change_refs(repo, &changes)?;
+    if changes.iter().any(|change| change.starts_with("delete refs/heads/")) {
+        // Git can still know a worktree whose folder is gone, and it makes no new one in that place before it forgets the old one.
+        git_bytes(repo, &["worktree", "prune"])?;
+    }
     for ((path, _), bytes) in missing.iter().zip(&bytes) {
         write_record(repo, path, bytes)?;
     }
@@ -792,11 +874,13 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operation::start_again;
     use crate::own_writes::OwnWrites;
+    use crate::worker::create_worktree;
+    use serde_json::json;
 
-    #[test]
-    fn a_save_changes_nothing_that_the_driver_watches() {
-        let dir = TempDir::new("records-test").unwrap();
+    /// A project with one commit, a record and a remote.
+    fn project(dir: &TempDir) -> std::path::PathBuf {
         let (repo, remote) = (dir.path().join("project"), dir.path().join("remote"));
         fs::create_dir_all(repo.join("plan/ops")).unwrap();
         fs::write(repo.join("plan/ops/op1.json"), "{}").unwrap();
@@ -805,6 +889,32 @@ mod tests {
         git_bytes(&repo, &["remote", "add", REMOTE, remote.to_str().unwrap()]).unwrap();
         let commit = ["-c", "user.name=t", "-c", "user.email=t@invalid", "commit", "-q", "--allow-empty", "-m", "x"];
         git_bytes(&repo, &commit).unwrap();
+        repo
+    }
+
+    #[test]
+    fn a_task_that_starts_again_can_make_its_branch_after_a_restore() {
+        let dir = TempDir::new("records-again").unwrap();
+        let repo = project(&dir);
+        let head = git_line(&repo, &["rev-parse", "HEAD"]).unwrap();
+        let work = create_worktree(&repo, "op1", 1, &head).unwrap();
+        let mut record: OpRecord = serde_json::from_value(json!({
+            "operation": "op1", "kind": "k", "state": "Running", "retries_left": 1, "blocks": 0, "phase": 1,
+            "worktree": work, "base": head,
+        }))
+        .unwrap();
+        let mut writes = OwnWrites::open(&repo).unwrap();
+        writes.store(&record).unwrap();
+        assert_eq!(save(&repo), Ok(Saved::Pushed));
+        start_again(&mut writes, &mut record).unwrap();
+        assert_eq!(restore(&repo), Ok(Restored::NewestAlready));
+        create_worktree(&repo, "op1", 1, &head).unwrap();
+    }
+
+    #[test]
+    fn a_save_changes_nothing_that_the_driver_watches() {
+        let dir = TempDir::new("records-test").unwrap();
+        let repo = project(&dir);
         git_bytes(&repo, &["branch", "pdd/op1/1"]).unwrap();
         let mut writes = OwnWrites::open(&repo).unwrap();
         assert_eq!(save(&repo), Ok(Saved::Pushed));
