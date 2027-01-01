@@ -14,11 +14,12 @@
 
 use crate::config::Problem;
 use crate::gates::TempDir;
-use crate::git::{git, git_line};
+use crate::git::{git, git_bytes, git_line};
 use crate::operation::nonce;
 use crate::review::CHANGE;
 use crate::worker::{read_result, stays_inside, Brief, WorkerEnd, SESSION_FILES};
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -160,10 +161,56 @@ pub fn stopped(repo: &Path, name: &str) -> Result<(), String> {
     write_whole(&note(repo, name, "stopped"), "")
 }
 
+/// What makes OpenSSH fail instead of asking, and end when it cannot connect or the other side is silent for a minute.
+const QUIET_SSH: &str = "-o BatchMode=yes -o ConnectTimeout=60 -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
+
+/// The SSH command that git would use in `repo`, with the options of `QUIET_SSH`. They come last, and ssh takes the first value
+/// of an option, so the options in the user's own command win. `None` leaves the command to git: the program is known to take
+/// other options, or nothing can be added to it. `env` gives the value of an environment variable.
+fn quiet_ssh(repo: &Path, env: impl Fn(&str) -> Option<OsString>) -> Option<String> {
+    let text = |name: &str| env(name).map(OsString::into_string).transpose().ok();
+    let setting = |name: &str| {
+        let value = git_bytes(repo, &["config", "--get", name]).ok()?;
+        Some(String::from_utf8_lossy(&value).trim_end_matches('\n').to_string())
+    };
+    // The same order as in git. Only the value of GIT_SSH is a path and not a line for the shell.
+    let (command, program) = match text("GIT_SSH_COMMAND")?.or_else(|| setting("core.sshCommand")) {
+        Some(line) => {
+            let program = line.split_whitespace().next()?.to_string();
+            (line, program)
+        }
+        None => match text("GIT_SSH")? {
+            Some(path) => (format!("'{}'", path.replace('\'', r"'\''")), path),
+            None => ("ssh".into(), "ssh".into()),
+        },
+    };
+    let name = program.rsplit('/').next().unwrap_or_default();
+    let is_openssh = match text("GIT_SSH_VARIANT")?.or_else(|| setting("ssh.variant")).as_deref() {
+        Some("plink" | "putty" | "tortoiseplink" | "simple") => return None,
+        Some("auto") => false,
+        Some(_) => true,
+        None if name == "ssh" || name == "ssh.exe" => true,
+        None if command.to_lowercase().contains("plink") => return None,
+        None => false,
+    };
+    if is_openssh {
+        return Some(format!("{command} {QUIET_SSH}"));
+    }
+    // A program of the user, for example a script that calls ssh. As git does, ask it with `-G` whether it takes the options of
+    // OpenSSH. The shell asks, so this happens only when git uses SSH.
+    Some(format!(
+        "pdd_ssh() {{ if {command} {QUIET_SSH} -G pdd.invalid </dev/null >/dev/null 2>&1; then {command} {QUIET_SSH} \"$@\"; \
+         else {command} \"$@\"; fi; }}; pdd_ssh"
+    ))
+}
+
 /// Git for the network: it never asks a question, and it ends when nothing moves for a minute.
 pub(crate) fn remote_git(repo: &Path) -> Command {
     let mut command = git(repo);
     command.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"]).env("GIT_TERMINAL_PROMPT", "0");
+    if let Some(ssh) = quiet_ssh(repo, |name| std::env::var_os(name)) {
+        command.env("GIT_SSH_COMMAND", ssh);
+    }
     command
 }
 
@@ -382,5 +429,46 @@ pub fn run_in_cloud(repo: &Path, dir: &Path, brief: &Brief, timeout: Duration, s
             Ok(result) => WorkerEnd::Result(result),
             Err(problems) => WorkerEnd::NoValidResult(problems),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A repository, with this value of `core.sshCommand` when it is not empty.
+    fn project(ssh_command: &str) -> TempDir {
+        let dir = TempDir::new("ssh-test").unwrap();
+        git_bytes(dir.path(), &["init", "-q"]).unwrap();
+        if !ssh_command.is_empty() {
+            git_bytes(dir.path(), &["config", "core.sshCommand", ssh_command]).unwrap();
+        }
+        dir
+    }
+
+    fn quiet(ssh_command: &str, env: &[(&str, &str)]) -> Option<String> {
+        let value = |name: &str| env.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v));
+        quiet_ssh(project(ssh_command).path(), value)
+    }
+
+    #[test]
+    fn the_ssh_command_of_the_user_stays_and_gets_the_options_that_end_it() {
+        let with = |command: &str| Some(format!("{command} {QUIET_SSH}"));
+        assert_eq!(quiet("", &[]), with("ssh"));
+        assert_eq!(quiet("ssh -i mine", &[]), with("ssh -i mine"));
+        // The same order as in git.
+        let both = [("GIT_SSH_COMMAND", "/usr/bin/ssh -p 2"), ("GIT_SSH", "/other/ssh")];
+        assert_eq!(quiet("ssh -i mine", &both), with("/usr/bin/ssh -p 2"));
+        assert_eq!(quiet("ssh -i mine", &both[1..]), with("ssh -i mine"));
+        assert_eq!(quiet("", &[("GIT_SSH", "/it's mine/ssh")]), with(r"'/it'\''s mine/ssh'"));
+        assert_eq!(quiet("", &[("GIT_SSH_COMMAND", "mine"), ("GIT_SSH_VARIANT", "ssh")]), with("mine"));
+    }
+
+    #[test]
+    fn a_program_that_takes_no_options_of_openssh_is_left_alone() {
+        assert_eq!(quiet("plink -i mine", &[]), None);
+        assert_eq!(quiet("", &[("GIT_SSH", "/opt/TortoisePlink.exe")]), None);
+        assert_eq!(quiet("mine", &[("GIT_SSH_VARIANT", "simple")]), None);
+        assert_eq!(quiet(" ", &[]), None);
     }
 }
