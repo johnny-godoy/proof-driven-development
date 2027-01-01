@@ -1,0 +1,33 @@
+{
+ "status": "done",
+ "outputs": [
+  "driver/src/records_branch.rs",
+  "driver/tests/records_branch.rs"
+ ],
+ "events": [],
+ "notes": [
+  "The new module driver/src/records_branch.rs saves the records of pdd on the branch pdd/records of origin, and gets them back on another computer. No command calls it yet.",
+  "A save is one commit with the records, a list of the local branches pdd/..., and their commits as parents, so one push carries all. It never forces.",
+  "A restore never overwrites: it names the file or the branch that differs, and changes nothing. When it stops halfway, a second call finishes it.",
+  "A restore now checks the whole saved branch before it writes anything, with the same functions that the driver reads it with later: the log with its hash chain, each state of a unit, each record of an operation and each answer. For example, a log with the commit `--output=/home/user/file` is refused with both line ends, in an older entry and in an entry of another type.",
+  "The check also covers fields that it did not look at before: the name of a unit in the log, and in a record the unit, the units of a repair and the tasks that a postponed problem waits for.",
+  "A save does the same check, so it never pushes something that no computer could get back. For example, a log with a broken line gives an error that names the line.",
+  "A save during a run reads everything again when the log grew in the meantime. So a record is never more than one step behind the saved log, and the branch of a unit is never ahead of it. After 20 reads it gives up with an error that says to save again.",
+  "A restore deletes old branches first and makes new ones after that, so `pdd/x` can become `pdd/x/1` on another computer.",
+  "When a local branch that stays leaves no place for a saved one, the error names the branch to rename or delete, and nothing changes. For example, a local branch `pdd` or a branch that is checked out.",
+  "A lost branch is not brought back when a newer local branch took its place, for example `pdd/x/1` instead of `pdd/x`."
+ ],
+ "concerns": [
+  "A save and a restore now refuse a log, a record or an answer that the driver cannot read, and a record that does not fit the log. To look for false refusals, a temporary copy of the driver ran this check at the end of every driver run in the whole test suite: more than 600 sets of records passed, and the 3 refused ones are from the tests that forge the log or a record.",
+  "A last line of the log without an end is still saved and restored, as before, because it is no entry. When only the end of the line is missing, the line is checked like the others.",
+  "The check finds fields that could do harm. It cannot see that somebody who can push wrote a whole valid log, for example with an approval of the owner in it: the hash chain has no secret.",
+  "The function save_while has an argument that only the unit tests use, to write to the log between two reads.",
+  "Most of the changed lines in the tests are new data: the old tests used logs and answers that the driver cannot read.",
+  "From the earlier phases, allowed by the answers of the owner: driver/src/cloud.rs also changes the SSH command of every network command of pdd (`remote_git`), not only its visibility.",
+  "The refusal of the task id `records` is not here. It belongs to the task run-goes-on-from-the-records-branch."
+ ],
+ "deviations": [],
+ "findings": [],
+ "open_questions": [],
+ "shown_by": "nothing to see, no command of pdd calls this module yet, and the new SSH options show only when a connection fails"
+}
