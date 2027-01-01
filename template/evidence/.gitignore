@@ -1,0 +1,8 @@
+# What the scripts here make. CI makes it again and shows it in the pull request, so nobody commits it.
+*.gif
+*.html
+*.jpg
+*.mp4
+*.png
+*.txt
+*.vtt

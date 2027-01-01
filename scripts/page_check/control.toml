@@ -1,0 +1,38 @@
+# A small questionnaire with every part that a page can have. check.mjs --controls checks it, and then breaks it.
+id = "control"
+title = "Control page"
+subtitle = "Every part of a question page"
+source = "scripts/page_check/check.mjs"
+intro = "This page is only for the check."
+round = 1
+understood = "You want to sell books."
+still_open = ["Who sends the books?"]
+out_of_scope = ["A shop with paper money"]
+
+[[section]]
+id = "paying"
+title = "Paying"
+note = "Two questions."
+
+[[question]]
+id = "goal"
+section = "paying"
+kind = "open"
+title = "The goal"
+question = "What is the shop for?"
+example = "Sell more books to people far away."
+no_picture = "It has no answers to compare."
+
+[[question]]
+id = "refund"
+section = "paying"
+must_choose = true
+title = "Full refund"
+question = "Does a returned book give the full price back?"
+example = "You pay 10 for a book and send it back after two days."
+default = "Yes. The full price."
+alternatives = ["No. Half of the price."]
+path.default = ["You: send the book back", "The shop checks the book", "You get 10 back"]
+path.1 = ["You: send the book back", "You get 5 back"]
+image = { file = "control.svg", alt = "A book goes from the buyer to the shop, and money goes back.", caption = "The book goes back first, then the money." }
+video = { file = "control.mp4", poster = "control.svg", captions = "control.vtt", text = "A white picture for one second.", caption = "A video of one second." }

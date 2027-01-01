@@ -1,0 +1,2 @@
+reject
+verifier::external_body not in trusted.toml

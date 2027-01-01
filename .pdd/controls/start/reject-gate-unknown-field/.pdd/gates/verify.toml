@@ -1,0 +1,8 @@
+name = "verify"
+kinds = ["proof"]
+when = "every-commit"
+cost_rank = 40
+command = ["python3", "stage0/run.py"]
+inputs = ["core/**/*.rs"]
+negative_controls = ["proof-fails"]
+retries = 3

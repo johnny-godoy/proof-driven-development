@@ -1,0 +1,40 @@
+id = "save-records-on-a-branch"
+kind = "driver-code"
+position = "implementer"
+task = """
+Write a new module driver/src/records_branch.rs that saves the records of pdd on a branch of the remote `origin`, and gets them back
+on another computer (proposal 0024, part 2). Nothing calls it yet: a later task connects it to `pdd run`. Add only its `pub mod` line to
+driver/src/lib.rs.
+
+The records are the files in `plan/` that the driver writes. `plan/operations/`, `plan/units/` and `plan/steps.toml` are no records, because
+they are in the history of the project. `plan/lock` and `plan/handouts/` are not saved either: both are only about a run that goes on now.
+
+`save(repo)` makes one commit with the records and pushes it to the branch `pdd/records` of `origin`.
+- The records name commits that are only in the repository on this computer, on local branches whose names start with `pdd/`. So the
+  commit also keeps those: it holds a file with the name and the commit of each such branch, and it has their commits as further parents,
+  so that one push of one branch carries all of them. Leave out a commit that is a parent already.
+- Its first parent is the last commit of `pdd/records` that this computer saved or got back. The push never forces. When the branch on
+  the remote has a commit that this computer does not know, another computer saved there: `save` gives an error that says so in plain
+  words, and changes nothing on the remote.
+- When nothing changed since the last save, it makes no commit and does not push.
+- It changes nothing that driver/src/own_writes.rs watches: not the git settings, not the main checkout or its index, and no file in
+  `plan/`. Keep what it must remember in a ref under `refs/pdd/`. Use a temporary index, as driver/src/cloud.rs does.
+- Each file is saved byte for byte, also when the project has a `.gitattributes` that changes line ends.
+
+`restore(repo)` fetches the branch and writes the records and the local branches back.
+- It says whether it restored something, whether the remote has no such branch, or whether this computer has the newest records already.
+- It never overwrites. When this computer has records that are not in the saved history, or a local branch `pdd/...` that points to a
+  commit which the saved one does not contain, it gives an error that names the file or the branch, and it changes nothing.
+- A saved path that would leave `plan/`, a symbolic link, or a branch name that does not start with `pdd/` is refused before anything
+  is written, because everybody who can push to the repository could write that branch.
+- When it stops halfway, a second call finishes the work.
+
+The remote may be slow or away. A git command for the network never asks a question and ends when nothing moves, as `remote_git` in
+driver/src/cloud.rs does. That function is private there: make it `pub(crate)`, and change nothing else in that file.
+
+Test all of this in driver/tests/records_branch.rs, with a local bare repository as the remote, as driver/tests/cloud.rs does. One test
+saves from one clone, deletes that clone, restores into a new one, and finds the same bytes in `plan/` and the same commits on the branches.
+Nobody sees this change yet, so the evidence is "nothing to see", with that reason.
+"""
+inputs = ["proposals/0024-one-cloud-session-per-task.md", "driver/src/own_writes.rs", "driver/src/git.rs", "driver/src/operation.rs", "driver/tests/cloud.rs"]
+outputs = ["driver/src/records_branch.rs", "driver/src/cloud.rs", "driver/src/lib.rs", "driver/tests/records_branch.rs"]
