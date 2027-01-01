@@ -182,6 +182,18 @@ fn remote_tip(repo: &Path) -> Result<Option<String>, String> {
     Ok(tip.map(|(commit, _)| commit.to_string()))
 }
 
+/// The branch on the remote that leaves no place for the branch `pdd/records`, for example `pdd/records/1`. Git cannot hold a branch
+/// and another one whose name goes on after it with a slash.
+fn branch_in_the_way(repo: &Path) -> Result<Option<String>, String> {
+    let (above, below) = ("refs/heads/pdd", format!("{BRANCH}/"));
+    let args = ["ls-remote", REMOTE, above, &format!("{below}*")];
+    let out = over_network(repo, &args, b"", "look at the branches of the remote")?;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let mut names = text.lines().filter_map(|l| l.split_once('\t')).map(|(_, name)| name);
+    let found = names.find(|name| *name == above || name.starts_with(&below));
+    Ok(found.map(|name| name.trim_start_matches("refs/heads/").to_string()))
+}
+
 fn read_ref(repo: &Path, name: &str) -> Result<Option<String>, String> {
     let commit = git_line(repo, &["for-each-ref", "--format=%(objectname)", name])?;
     Ok((!commit.is_empty()).then_some(commit))
@@ -475,6 +487,13 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
             // starts with no earlier save that can still arrive.
             Ok(Some(tip)) if sent_before.iter().any(|(_, sent)| *sent == tip) => return save(repo),
             Ok(Some(tip)) if !known(&tip) => return Err(of_another()),
+            Ok(None) => {
+                let Ok(Some(name)) = branch_in_the_way(repo) else { return Err(why.into()) };
+                return Err(NotDone::Failed(format!(
+                    "cannot save the records on the branch pdd/records, because the remote has the branch {name}, and git cannot \
+                     hold both names at the same time. Rename or delete {name} on the remote, and save again"
+                )));
+            }
             _ => return Err(why.into()),
         }
     }
@@ -586,6 +605,16 @@ fn checked_out(repo: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(text.split("\n\n").filter_map(of_worktree).collect())
 }
 
+/// The branches in the list of the save `commit` that this computer does not have, each with its commit.
+fn branches_gone(repo: &Path, commit: &str) -> Result<BTreeMap<String, String>, String> {
+    let files = files_at(repo, commit, &[BRANCH_LIST])?;
+    let list = saved_bytes(repo, &files.values().map(String::as_str).collect::<Vec<_>>())?.concat();
+    let list = String::from_utf8_lossy(&list).into_owned();
+    let local = local_branches(repo)?;
+    let gone = list.lines().filter_map(|l| l.split_once(' ')).filter(|(_, name)| !local.contains_key(*name));
+    Ok(gone.map(|(at, name)| (name.to_string(), at.to_string())).collect())
+}
+
 /// The changes that bring the local branches to those of the save. A branch that the save does not list stays.
 ///
 /// The commit of each local branch must be in the history of the save, and not only in that of the saved branch: the driver can
@@ -664,6 +693,21 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
         let of_last = last.clone().filter(|_| lost || is_on_remote);
         half.clone().filter(goes_on).or_else(|| of_last.filter(goes_on))
     };
+    // This computer has all records of its newest save, and maybe newer ones, but not all branches. Those come back alone, so the
+    // newer records and the newer work on the other branches stay as they are.
+    let newest = sent.as_ref().or(last.as_ref()).filter(|s| goes_on(s) || last.as_ref().is_some_and(goes_on));
+    if let Some(newest) = newest.filter(|_| half.is_none() && !lost) {
+        if !branches_gone(repo, newest)?.is_empty() {
+            if is_on_remote {
+                fetch_earlier_saves(repo, newest)?;
+            }
+            // This checks the list before one of its names is used.
+            read_save(repo, newest)?;
+            let create = |(name, at): (String, String)| format!("create refs/heads/{name} {at}");
+            change_refs(repo, &branches_gone(repo, newest)?.into_iter().map(create).collect::<Vec<_>>())?;
+            return Ok(Restored::Restored);
+        }
+    }
     let Some(commit) = from_sent.clone().or_else(on_this_computer).or_else(|| tip.clone()) else {
         return Ok(Restored::NoBranch);
     };
@@ -675,12 +719,16 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     }
 
     let save = read_save(repo, &commit)?;
-    if lost && from_sent.is_none() {
+    if from_sent.is_none() {
         // After this call, no reference holds these saves any more. So each of them must be in the history of the save that comes
         // back, or hold nothing else than that one.
         let drops = |own: &String| -> Result<bool, String> {
+            if is_in(repo, own, &commit) {
+                return Ok(false);
+            }
             let differs = |(path, hash): (&String, &String)| save.records.get(path) != Some(hash);
-            Ok(!is_in(repo, own, &commit) && files_at(repo, own, &["plan/"])?.iter().any(differs))
+            Ok((lost && files_at(repo, own, &["plan/"])?.iter().any(differs))
+                || branches_gone(repo, own)?.values().any(|at| !is_in(repo, at, &commit)))
         };
         let give_up_sent = format!("git for-each-ref --format='delete %(refname)' {SENT} | git update-ref --stdin");
         let own_saves = [
@@ -691,8 +739,8 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
             let Some(own) = own.filter(|own| *own != commit) else { continue };
             if drops(&own)? {
                 return Err(NotDone::OtherRecords(format!(
-                    "records that this computer lost are only in its save {own}, which {where_it_is}, and the remote has other \
-                     records now. Nothing was changed. To give up the records in that save, run: {give_up}"
+                    "records or branches that this computer lost are only in its save {own}, which {where_it_is}, and the \
+                     remote has other records now. Nothing was changed. To give up what is only in that save, run: {give_up}"
                 )));
             }
         }

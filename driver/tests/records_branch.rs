@@ -614,6 +614,99 @@ fn a_record_that_the_driver_never_deletes_is_not_saved_as_gone_and_comes_back() 
 }
 
 #[test]
+fn a_branch_that_is_gone_comes_back_and_newer_work_on_this_computer_stays() {
+    let (dir, a) = project("branch-gone");
+    write_records(&a);
+    let one = work_on(&a, "pdd/op1/1", "one");
+    work_on(&a, "pdd/op2/1", "two");
+    save(&a).unwrap();
+    let branches = refs(&a, "refs/heads/pdd/");
+    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(refs(&a, "refs/heads/pdd/"), branches);
+    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
+    assert_eq!(save(&a), Ok(Saved::NothingNew));
+
+    // With newer records and newer work on another branch, only the branch comes back.
+    add_to_log(&a, "newer");
+    work_on(&a, "pdd/op2/1", "newer");
+    let before = state(&a);
+    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(state(&a), before);
+    assert_eq!(save(&a), Ok(Saved::Pushed));
+    let b = computer(&dir, "b");
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    assert_eq!(git(&b, &["rev-parse", "pdd/op1/1"]), one);
+
+    // The driver deletes a branch itself, so a save without it is fine.
+    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
+    assert_eq!(save(&a), Ok(Saved::Pushed));
+    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
+    // On the other computer it stays, because a restore deletes no branch.
+    assert_eq!(restore(&b), Ok(Restored::NewestAlready));
+    assert_eq!(git(&b, &["rev-parse", "pdd/op1/1"]), one);
+}
+
+#[test]
+fn a_branch_that_only_a_save_of_this_computer_has_is_not_lost() {
+    // Whether an earlier save reached the remote.
+    for saved_before in [false, true] {
+        let (dir, a) = project(&format!("branch-only-sent-{saved_before}"));
+        write_records(&a);
+        if saved_before {
+            save(&a).unwrap();
+        }
+        let one = work_on(&a, "pdd/op1/1", "one");
+        save_that_fails(&dir, &a, "newest");
+        git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
+        assert_eq!(restore(&a), Ok(Restored::Restored), "{saved_before}");
+        assert_eq!(git(&a, &["rev-parse", "pdd/op1/1"]), one);
+        assert_eq!(save(&a), Ok(Saved::Pushed));
+    }
+
+    // The save reached the remote, and then somebody deleted the branch there and another computer saved the same records.
+    let (dir, a) = project("branch-other-history");
+    write_records(&a);
+    let one = work_on(&a, "pdd/op1/1", "one");
+    save(&a).unwrap();
+    git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records"]);
+    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
+    assert_eq!(restore(&a), Ok(Restored::Restored), "the remote has nothing, but this computer has its save");
+    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
+    let b = computer(&dir, "b");
+    write_records(&b);
+    save(&b).unwrap();
+    let before = state(&a);
+    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the branch was lost without a word") };
+    let own = git(&a, &["rev-parse", "refs/pdd/records"]);
+    assert!(why.contains(&own) && why.contains("git update-ref -d refs/pdd/records"), "{why}");
+    assert_eq!(state(&a), before);
+    git(&a, &["merge-base", "--is-ancestor", &one, &own]);
+    git(&a, &["update-ref", "-d", "refs/pdd/records"]);
+    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
+}
+
+#[test]
+fn a_save_names_the_branch_on_the_remote_that_leaves_no_place_for_the_records() {
+    let (dir, a) = project("in-the-way");
+    write_records(&a);
+    let remote = dir.join("remote");
+    // Not in the way, also when the name looks like it.
+    git(&a, &["push", "-q", "origin", "main:refs/heads/pdd/records-of-mine", "main:refs/heads/x/pdd/records/1"]);
+    for name in ["pdd/records/1", "pdd/records/deep/er"] {
+        git(&a, &["push", "-q", "origin", &format!("main:refs/heads/{name}")]);
+        let Err(NotDone::Failed(why)) = save(&a) else { panic!("{name} is not in the way") };
+        assert!(why.contains(&format!("the remote has the branch {name},")), "{why}");
+        assert!(!why.contains("cannot lock ref"), "{why}");
+        git(&remote, &["update-ref", "-d", &format!("refs/heads/{name}")]);
+    }
+    // Another reason for a failed push stays as git gives it.
+    save_that_fails(&dir, &a, "more");
+    assert_eq!(save(&a), Ok(Saved::Pushed));
+}
+
+#[test]
 fn a_restore_says_when_lost_records_are_only_in_the_last_save_and_the_remote_does_not_go_on_from_it() {
     let (dir, a) = project("only-last");
     write_records(&a);
