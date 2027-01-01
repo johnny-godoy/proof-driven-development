@@ -1,0 +1,7 @@
+name = "unit-kill"
+kinds = ["unit-kill"]
+when = "every-commit"
+cost_rank = 43
+command = ["python3", "{base}/scripts/unit_gate.py", "kill"]
+inputs = ["core", "statements", "mutants", "plan/units"]
+negative_controls = ["a-mutant-survives"]

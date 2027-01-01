@@ -1,0 +1,44 @@
+# A claim about the whole program (proposal 0020). `python3 scripts/claims.py` works out how strong each part is.
+claim = "pdd stops when somebody changed an earlier entry of its log."
+source = 'docs/method/running-on-claude-code.md: "Append each receipt to `events.jsonl` with the hash of the previous entry, so a rewrite of history breaks the chain."'
+
+[[part]]
+name = "check"
+says = "The check accepts a log only when each entry names the hash of the entry before it."
+proof = "statements/receipts/verify_rejects_an_entry_that_does_not_name_the_hash_before_it.rs"
+
+[[part]]
+name = "start"
+says = "A run stops at its start when the check does not accept the log."
+test = "driver/tests/operation.rs::a_changed_log_stops_the_driver_at_start"
+[[part.fault]]
+says = "The run goes on after the check refused the log."
+file = "driver/src/operation.rs"
+old = 'Ok(false) => Err(format!("{}: the hash chain does not verify; the log was changed", log.display())),'
+new = "Ok(false) => Ok(()),"
+
+[[link]]
+from = "check"
+to = "start"
+says = "The driver computes the hashes from the lines in the file, so a changed text does not fit the entry after it."
+test = "driver/tests/receipts.rs::a_log_with_one_changed_content_is_rejected"
+[[link.fault]]
+says = "The driver takes the hash that the next entry names, in place of the hash of the line."
+file = "driver/src/receipts.rs"
+old = """
+        log.lines.push(line.to_string());
+    }
+    Ok(log)"""
+new = """
+        log.lines.push(line.to_string());
+    }
+    log.hashes = log.entries.iter().skip(1).map(|e| e.prev.clone()).chain(log.hashes.last().cloned()).collect();
+    Ok(log)"""
+
+[[condition]]
+says = "Two different lines do not have the same SHA-256 hash."
+home = "assumed"
+
+[[condition]]
+says = "Nobody computes the whole chain again after the change, and nobody removes entries at the end. The check does not see that."
+home = "assumed"

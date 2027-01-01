@@ -1,0 +1,2 @@
+expect = "mutants/library/one_book_more_than_the_limit.rs: it belongs"
+delete = ["mutants/library/one_book_more_than_the_limit.rs"]

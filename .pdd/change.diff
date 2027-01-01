@@ -1,0 +1,3138 @@
+diff --git a/driver/src/cloud.rs b/driver/src/cloud.rs
+index c51930f..07719ae 100644
+--- a/driver/src/cloud.rs
++++ b/driver/src/cloud.rs
+@@ -14,11 +14,12 @@
+ 
+ use crate::config::Problem;
+ use crate::gates::TempDir;
+-use crate::git::{git, git_line};
++use crate::git::{git, git_bytes, git_line};
+ use crate::operation::nonce;
+ use crate::review::CHANGE;
+ use crate::worker::{read_result, stays_inside, Brief, WorkerEnd, SESSION_FILES};
+ use serde::{Deserialize, Serialize};
++use std::ffi::OsString;
+ use std::fs;
+ use std::io::Write;
+ use std::path::{Path, PathBuf};
+@@ -160,10 +161,58 @@ pub fn stopped(repo: &Path, name: &str) -> Result<(), String> {
+     write_whole(&note(repo, name, "stopped"), "")
+ }
+ 
++/// What makes OpenSSH fail instead of asking, and end when it cannot connect or the other side is silent for a minute.
++const QUIET_SSH: &str = "-o BatchMode=yes -o ConnectTimeout=60 -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
++
++/// The SSH command that git would use, with the options of `QUIET_SSH`. They come last, and ssh takes the first value of an
++/// option, so the options in the user's own command win. `None` leaves the command to git: the program is known to take other
++/// options, or nothing can be added to it. `env` gives the value of an environment variable, and `setting` that of a git setting.
++fn quiet_ssh(env: impl Fn(&str) -> Option<OsString>, setting: impl Fn(&str) -> Option<String>) -> Option<String> {
++    let text = |name: &str| env(name).map(OsString::into_string).transpose().ok();
++    // The same order as in git. Only the value of GIT_SSH is a path and not a line for the shell.
++    let (command, program) = match text("GIT_SSH_COMMAND")?.or_else(|| setting("core.sshCommand")) {
++        Some(line) => {
++            let program = line.split_whitespace().next()?.to_string();
++            (line, program)
++        }
++        None => match text("GIT_SSH")? {
++            Some(path) => (format!("'{}'", path.replace('\'', r"'\''")), path),
++            None => ("ssh".into(), "ssh".into()),
++        },
++    };
++    let name = program.rsplit('/').next().unwrap_or_default();
++    // With `auto`, git looks at the name of the program, as without a variant.
++    let variant = text("GIT_SSH_VARIANT")?.or_else(|| setting("ssh.variant")).filter(|v| v != "auto");
++    let is_openssh = match variant.as_deref() {
++        Some("plink" | "putty" | "tortoiseplink" | "simple") => return None,
++        Some(_) => true,
++        None if name == "ssh" || name == "ssh.exe" => true,
++        None if command.to_lowercase().contains("plink") => return None,
++        None => false,
++    };
++    if is_openssh {
++        return Some(format!("{command} {QUIET_SSH}"));
++    }
++    // A program of the user, for example a script that calls ssh. As git does, ask it with `-G` whether it takes the options of
++    // OpenSSH. The shell asks, so this happens only when git uses SSH. It asks in a subshell, because the command can start with
++    // `exec` and would end the shell.
++    Some(format!(
++        "pdd_ssh() {{ if ({command} {QUIET_SSH} -G pdd.invalid) </dev/null >/dev/null 2>&1; then {command} {QUIET_SSH} \"$@\"; \
++         else {command} \"$@\"; fi; }}; pdd_ssh"
++    ))
++}
++
+ /// Git for the network: it never asks a question, and it ends when nothing moves for a minute.
+-fn remote_git(repo: &Path) -> Command {
++pub(crate) fn remote_git(repo: &Path) -> Command {
+     let mut command = git(repo);
+     command.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"]).env("GIT_TERMINAL_PROMPT", "0");
++    let setting = |name: &str| {
++        let value = git_bytes(repo, &["config", "--get", name]).ok()?;
++        Some(String::from_utf8_lossy(&value).trim_end_matches('\n').to_string())
++    };
++    if let Some(ssh) = quiet_ssh(|name| std::env::var_os(name), setting) {
++        command.env("GIT_SSH_COMMAND", ssh);
++    }
+     command
+ }
+ 
+@@ -384,3 +433,57 @@ pub fn run_in_cloud(repo: &Path, dir: &Path, brief: &Brief, timeout: Duration, s
+         },
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// With this value of `core.sshCommand` when it is not empty, and with no other setting. The variables and the git settings of
++    /// the developer do not count here.
++    fn quiet(ssh_command: &str, env: &[(&str, &str)]) -> Option<String> {
++        let value = |name: &str| env.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v));
++        let setting =
++            |name: &str| (name == "core.sshCommand" && !ssh_command.is_empty()).then(|| ssh_command.to_string());
++        quiet_ssh(value, setting)
++    }
++
++    #[test]
++    fn the_ssh_command_of_the_user_stays_and_gets_the_options_that_end_it() {
++        let with = |command: &str| Some(format!("{command} {QUIET_SSH}"));
++        assert_eq!(quiet("", &[]), with("ssh"));
++        assert_eq!(quiet("ssh -i mine", &[]), with("ssh -i mine"));
++        // The same order as in git.
++        let both = [("GIT_SSH_COMMAND", "/usr/bin/ssh -p 2"), ("GIT_SSH", "/other/ssh")];
++        assert_eq!(quiet("ssh -i mine", &both), with("/usr/bin/ssh -p 2"));
++        assert_eq!(quiet("ssh -i mine", &both[1..]), with("ssh -i mine"));
++        assert_eq!(quiet("", &[("GIT_SSH", "/it's mine/ssh")]), with(r"'/it'\''s mine/ssh'"));
++        assert_eq!(quiet("", &[("GIT_SSH_COMMAND", "mine"), ("GIT_SSH_VARIANT", "ssh")]), with("mine"));
++    }
++
++    #[test]
++    fn a_program_that_takes_no_options_of_openssh_is_left_alone() {
++        assert_eq!(quiet("plink -i mine", &[]), None);
++        assert_eq!(quiet("", &[("GIT_SSH", "/opt/TortoisePlink.exe")]), None);
++        assert_eq!(quiet("mine", &[("GIT_SSH_VARIANT", "simple")]), None);
++        assert_eq!(quiet(" ", &[]), None);
++    }
++
++    #[test]
++    fn with_the_variant_auto_the_name_of_the_program_counts_as_without_a_variant() {
++        let auto = ("GIT_SSH_VARIANT", "auto");
++        assert_eq!(quiet("/opt/plink -i mine", &[auto]), None);
++        assert_eq!(quiet("", &[("GIT_SSH", "/opt/plink"), auto]), None);
++        for command in ["ssh -i mine", "my-script"] {
++            assert_eq!(quiet(command, &[auto]), quiet(command, &[]));
++        }
++        let setting = |name: &str| {
++            let value = match name {
++                "core.sshCommand" => "plink",
++                "ssh.variant" => "auto",
++                _ => return None,
++            };
++            Some(value.to_string())
++        };
++        assert_eq!(quiet_ssh(|_| None, setting), None);
++    }
++}
+diff --git a/driver/src/lib.rs b/driver/src/lib.rs
+index 2eba5d3..7040396 100644
+--- a/driver/src/lib.rs
++++ b/driver/src/lib.rs
+@@ -22,6 +22,7 @@ mod protected_files;
+ pub mod pull_request;
+ pub mod questions;
+ pub mod receipts;
++pub mod records_branch;
+ pub mod repair;
+ pub mod review;
+ pub mod run;
+diff --git a/driver/src/records_branch.rs b/driver/src/records_branch.rs
+new file mode 100644
+index 0000000..0467658
+--- /dev/null
++++ b/driver/src/records_branch.rs
+@@ -0,0 +1,1332 @@
++//! The records of pdd on the branch `pdd/records` of the remote, so that another computer can go on with a run (proposal 0024,
++//! part 2).
++//!
++//! This is I/O outside the verified core (SAMPLED ON CODE). Each save is one commit. It holds the records, and a file with the
++//! name and the commit of each local branch `pdd/...`. Its first parent is the save before it. Its other parents are the commits
++//! of those branches, and the commits that the log names for the units when no branch has them yet. So one push of one branch
++//! carries all that the records name.
++//!
++//! Everybody who can push to the repository can write this branch. So `restore` checks all of it before it writes anything. It reads
++//! the log, the records and the answers with the same functions as the driver (`check_records`), and it looks at each field that the
++//! driver uses in a path, hands to git or uses to find a process. `save` does the same check, so each save can come back.
++//!
++//! `save` changes nothing that the driver watches during a run (`own_writes.rs`). `restore` writes to `plan/`, so it is only for a
++//! time when no run goes on.
++
++use crate::answer::Answer;
++use crate::cloud::remote_git;
++use crate::gates::TempDir;
++use crate::git::{git, git_bytes, git_line};
++use crate::operation::{check_log, check_record, log_path, valid_operation, OpRecord, LEFT_ANSWERS};
++use crate::receipts::{decode_line, read_log};
++use crate::repair::new_tasks;
++use crate::unit_decision::UnitDecision;
++use crate::unit_state::{unit_states, UnitState};
++use crate::waits::is_in;
++use serde_json::Value;
++use std::collections::{BTreeMap, BTreeSet};
++use std::fmt;
++use std::fs;
++use std::io::Write;
++use std::path::Path;
++use std::process::Command;
++use std::thread::sleep;
++use std::time::Duration;
++
++const REMOTE: &str = "origin";
++const BRANCH: &str = "refs/heads/pdd/records";
++
++/// The start of each fetch of the branch. With an empty `--refmap`, git does not also write `refs/remotes/origin/pdd/records`. It
++/// could not do that in a clone that still has the old name `refs/remotes/origin/pdd/records/1`, and then the fetch would fail.
++const FETCH: [&str; 6] = ["fetch", "-q", "--refmap=", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules"];
++
++/// The file in each save that lists the branches: a commit, a space and a name on each line.
++const BRANCH_LIST: &str = "branches-of-pdd";
++
++/// The last save that this computer made or got back.
++const LAST: &str = "refs/pdd/records";
++/// One reference for each save whose push did not end well, with a number as the name, so the newest is the last one. The remote may
++/// have it all the same, or get it later. When one of them arrives, the older ones go away. The newer ones cannot arrive after that,
++/// because each push names the commit that it replaces. But they stay until a later save is on the remote, because the newest can be
++/// the only copy of the newest records.
++const SENT: &str = "refs/pdd/records-sent/";
++/// The save that `restore` writes back now. It stays when `restore` stops halfway.
++const HALF: &str = "refs/pdd/records-restoring";
++
++/// Where `restore` writes a file before it gets its name. The end of the name says that it is no record.
++const PART: &str = "plan/.restoring.part";
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Saved {
++    Pushed,
++    /// Nothing changed since the last save.
++    NothingNew,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Restored {
++    Restored,
++    /// The remote has no saved records.
++    NoBranch,
++    /// This computer has the newest records already.
++    NewestAlready,
++}
++
++/// Why nothing was saved or restored.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum NotDone {
++    /// This computer and the remote have different records. A second try does not help.
++    OtherRecords(String),
++    /// The saved branch holds something that pdd does not write there.
++    Refused(String),
++    /// Something else, for example a remote that is away. A second try may help.
++    Failed(String),
++}
++
++impl fmt::Display for NotDone {
++    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
++        let (NotDone::OtherRecords(why) | NotDone::Refused(why) | NotDone::Failed(why)) = self;
++        f.write_str(why)
++    }
++}
++
++impl std::error::Error for NotDone {}
++
++impl From<String> for NotDone {
++    fn from(why: String) -> NotDone {
++        NotDone::Failed(why)
++    }
++}
++
++/// The directory with a record for each operation.
++const OPS: &str = "plan/ops";
++/// The blocks that wait for a person.
++const PENDING: &str = "plan/pending.jsonl";
++
++/// Whether the driver writes a record at `path`. `plan/` can hold files of the project too, and those are in the history of the
++/// project. The lock and the requests for cloud sessions are only about the run that goes on now. `plan/controls.json` says which gates
++/// rejected their controls on this computer. Another computer has other programs, and somebody could forge the file, so each
++/// computer runs the controls itself.
++fn is_record(path: &str) -> bool {
++    if ["plan/events.jsonl", PENDING].contains(&path) {
++        return true;
++    }
++    match path.rsplit_once('/') {
++        Some((OPS, name)) => name.ends_with(".json"),
++        Some((LEFT_ANSWERS, name)) => name.ends_with(".json") || name.ends_with(".decision"),
++        _ => false,
++    }
++}
++
++/// Whether `path` stays in `plan/` and git and a list of lines can hold it.
++fn is_plain_path(path: &str) -> bool {
++    let plain = |part: &str| !["", ".", ".."].contains(&part) && !part.eq_ignore_ascii_case(".git");
++    path.starts_with("plan/") && path.split('/').all(plain) && !path.chars().any(char::is_control)
++}
++
++fn failed(what: &str, why: impl fmt::Display) -> String {
++    format!("cannot {what}: {why}")
++}
++
++/// The output of a command that must succeed. `input` comes from a file, so a long one cannot block the command.
++fn output(mut command: Command, input: &[u8], what: &str) -> Result<Vec<u8>, String> {
++    let scratch = TempDir::new("input").map_err(|e| failed(what, e))?;
++    let file = scratch.path().join("input");
++    fs::write(&file, input).map_err(|e| failed(what, e))?;
++    command.stdin(fs::File::open(&file).map_err(|e| failed(what, e))?);
++    let out = command.output().map_err(|e| failed(what, e))?;
++    out.status.success().then_some(out.stdout).ok_or(failed(what, String::from_utf8_lossy(&out.stderr).trim()))
++}
++
++fn git_with_input(repo: &Path, args: &[&str], input: &[u8], what: &str) -> Result<Vec<u8>, String> {
++    let mut command = git(repo);
++    command.args(args);
++    output(command, input, what)
++}
++
++/// Git for a command that uses the network, or that can use it: in a partial clone, git downloads a missing object when a command
++/// reads it. So each command that reads a save, or a commit that may not be here, goes through this function.
++fn over_network(repo: &Path, args: &[&str], input: &[u8], what: &str) -> Result<Vec<u8>, String> {
++    let mut command = remote_git(repo);
++    command.args(args);
++    output(command, input, what)
++}
++
++/// The bytes of each of these files of a save, in the same order.
++fn saved_bytes(repo: &Path, hashes: &[&str]) -> Result<Vec<Vec<u8>>, String> {
++    let input: String = hashes.iter().map(|hash| format!("{hash}\n")).collect();
++    let out = over_network(repo, &["cat-file", "--batch"], input.as_bytes(), "read the saved records")?;
++    // For each file: "<hash> blob <size>", a new line, the bytes and a new line.
++    let (mut rest, mut files) = (&out[..], vec![]);
++    for hash in hashes {
++        let file = rest.iter().position(|b| *b == b'\n').and_then(|end| {
++            let size = std::str::from_utf8(&rest[..end]).ok()?.strip_prefix(&format!("{hash} blob "))?.parse().ok()?;
++            let (bytes, after) = rest[end + 1..].split_at_checked(size)?;
++            rest = after.strip_prefix(b"\n")?;
++            Some(bytes.to_vec())
++        });
++        files.push(file.ok_or_else(|| failed("read the saved records", format!("git does not have the file {hash}")))?);
++    }
++    Ok(files)
++}
++
++/// Download the files of these saves that a partial clone does not have, all at once. Git by itself opens a connection for each.
++/// `wanted` says for the hash of a file whether the caller needs it.
++fn download_files(repo: &Path, saves: &[&str], wanted: impl Fn(&str) -> bool) -> Result<(), String> {
++    let what = "fetch the files of the saved records";
++    let list = ["rev-list", "--objects", "--no-object-names", "--missing=print", "--stdin"];
++    let trees: String = saves.iter().map(|commit| format!("{commit}^{{tree}}\n")).collect();
++    let objects = String::from_utf8_lossy(&over_network(repo, &list, trees.as_bytes(), what)?).into_owned();
++    let missing = objects.lines().filter_map(|l| l.strip_prefix('?')).filter(|hash| wanted(hash));
++    let missing: String = missing.map(|hash| format!("{hash}\n")).collect();
++    if missing.is_empty() {
++        return Ok(());
++    }
++    // The remote needs no list of the commits that are here to send single files.
++    let fetch =
++        ["-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags", "--no-filter", "--no-write-fetch-head"];
++    let args = [&fetch[..], &["--no-recurse-submodules", "--stdin", REMOTE]].concat();
++    over_network(repo, &args, missing.as_bytes(), what).map(|_| ())
++}
++
++/// The commit of the branch on the remote, or `None` when the remote has no such branch.
++fn remote_tip(repo: &Path) -> Result<Option<String>, String> {
++    let out = over_network(repo, &["ls-remote", REMOTE, BRANCH], b"", "look at the saved records")?;
++    let text = String::from_utf8_lossy(&out).into_owned();
++    // Git also lists a longer name that ends in this one.
++    let tip = text.lines().filter_map(|l| l.split_once('\t')).find(|(_, name)| *name == BRANCH);
++    Ok(tip.map(|(commit, _)| commit.to_string()))
++}
++
++/// The branch on the remote that leaves no place for the branch `pdd/records`, for example `pdd/records/1`. Git cannot hold a branch
++/// and another one whose name goes on after it with a slash.
++fn branch_in_the_way(repo: &Path) -> Result<Option<String>, String> {
++    let (above, below) = ("refs/heads/pdd", format!("{BRANCH}/"));
++    let args = ["ls-remote", REMOTE, above, &format!("{below}*")];
++    let out = over_network(repo, &args, b"", "look at the branches of the remote")?;
++    let text = String::from_utf8_lossy(&out).into_owned();
++    let mut names = text.lines().filter_map(|l| l.split_once('\t')).map(|(_, name)| name);
++    let found = names.find(|name| *name == above || name.starts_with(&below));
++    Ok(found.map(|name| name.trim_start_matches("refs/heads/").to_string()))
++}
++
++fn read_ref(repo: &Path, name: &str) -> Result<Option<String>, String> {
++    let commit = git_line(repo, &["for-each-ref", "--format=%(objectname)", name])?;
++    Ok((!commit.is_empty()).then_some(commit))
++}
++
++/// Change all these references, or none of them.
++fn change_refs(repo: &Path, changes: &[String]) -> Result<(), String> {
++    let input = changes.join("\n") + "\n";
++    git_with_input(repo, &["update-ref", "--stdin"], input.as_bytes(), "change the branches").map(|_| ())
++}
++
++/// The remote has `commit`, or had it, and this computer has its records now. Nothing of a save that was only sent is missing in it.
++fn remember(repo: &Path, commit: &str) -> Result<(), String> {
++    let mut changes = vec![format!("update {LAST} {commit}")];
++    changes.extend(sent_saves(repo)?.iter().map(|(name, _)| format!("delete {name}")));
++    if read_ref(repo, HALF)?.is_some() {
++        changes.push(format!("delete {HALF}"));
++    }
++    change_refs(repo, &changes)
++}
++
++/// The saves of this computer whose push did not end well, each as its reference and its commit. The newest is the last one.
++fn sent_saves(repo: &Path) -> Result<Vec<(String, String)>, String> {
++    let out = git_bytes(repo, &["for-each-ref", "--sort=refname", "--format=%(refname) %(objectname)", SENT])?;
++    let text = String::from_utf8_lossy(&out).into_owned();
++    Ok(text.lines().filter_map(|l| l.split_once(' ')).map(|(name, commit)| (name.into(), commit.into())).collect())
++}
++
++/// Keep a save before its push.
++fn keep_sent(repo: &Path, sent_before: &[(String, String)], commit: &str) -> Result<(), String> {
++    let newest = sent_before.last().and_then(|(name, _)| name.strip_prefix(SENT)?.parse::<u64>().ok());
++    change_refs(repo, &[format!("create {SENT}{:010} {commit}", newest.map_or(0, |n| n + 1))])
++}
++
++/// The last save that this computer made or got back. A push can reach the remote when its answer does not come back. Then the
++/// remote has the save that this computer sent, and not one of another computer.
++fn last_save(repo: &Path, tip: Option<&str>) -> Result<Option<String>, String> {
++    let sent = sent_saves(repo)?;
++    if let Some((tip, arrived)) = tip.and_then(|tip| Some((tip, sent.iter().rposition(|(_, s)| s == tip)?))) {
++        let forget = sent[..=arrived].iter().map(|(name, _)| format!("delete {name}"));
++        change_refs(repo, &[format!("update {LAST} {tip}")].into_iter().chain(forget).collect::<Vec<_>>())?;
++    }
++    read_ref(repo, LAST)
++}
++
++/// The newest save that only this computer has. Call it after `last_save`, which takes out the ones that arrived.
++fn newest_sent(repo: &Path) -> Result<Option<String>, String> {
++    Ok(sent_saves(repo)?.pop().map(|(_, commit)| commit))
++}
++
++/// The path of each record on this computer.
++fn local_records(repo: &Path) -> Result<Vec<String>, String> {
++    let mut records = vec![];
++    for dir in ["plan", OPS, LEFT_ANSWERS] {
++        match fs::symlink_metadata(repo.join(dir)) {
++            Ok(m) if m.is_dir() => {}
++            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
++            Ok(_) => return Err(format!("{dir} is not a directory")),
++            Err(e) => return Err(format!("{dir}: {e}")),
++        }
++        for entry in fs::read_dir(repo.join(dir)).map_err(|e| format!("{dir}: {e}"))? {
++            let entry = entry.map_err(|e| format!("{dir}: {e}"))?;
++            let path = format!("{dir}/{}", entry.file_name().to_string_lossy());
++            let kind = entry.file_type().map_err(|e| format!("{path}: {e}"))?;
++            if !is_record(&path) || kind.is_dir() {
++                continue;
++            }
++            if entry.file_name().to_str().is_none() || !is_plain_path(&path) {
++                return Err(format!("{path:?} has a name that pdd cannot save"));
++            }
++            if !kind.is_file() {
++                return Err(format!("{path} is a link or another special file, and pdd saves only plain files"));
++            }
++            records.push(path);
++        }
++    }
++    records.sort();
++    Ok(records)
++}
++
++/// The hash that git gives the bytes of each file. With `store`, git keeps the bytes too. A file that went away since it was
++/// listed is left out.
++fn hashes(repo: &Path, paths: &[String], store: bool) -> Result<BTreeMap<String, String>, String> {
++    let scratch = TempDir::new("records").map_err(|e| e.to_string())?;
++    let (mut names, mut copies) = (vec![], String::new());
++    for path in paths {
++        let bytes = match fs::read(repo.join(path)) {
++            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
++            read => read.map_err(|e| format!("{path}: {e}"))?,
++        };
++        let copy = scratch.path().join(names.len().to_string());
++        fs::write(&copy, bytes).map_err(|e| format!("{}: {e}", copy.display()))?;
++        copies += &format!("{}\n", copy.display());
++        names.push(path.clone());
++    }
++    // Without filters, so no `.gitattributes` changes a byte.
++    let args = ["hash-object", "--no-filters", "--stdin-paths", "-w"];
++    let args = if store { &args[..] } else { &args[..3] };
++    let out = git_with_input(repo, args, copies.as_bytes(), "read the records")?;
++    Ok(names.into_iter().zip(String::from_utf8_lossy(&out).lines().map(str::to_string)).collect())
++}
++
++/// Each local branch `pdd/...` with its commit. A local copy of the branch with the records is none of them.
++fn local_branches(repo: &Path) -> Result<BTreeMap<String, String>, String> {
++    let out = git_bytes(repo, &["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/pdd/"])?;
++    let text = String::from_utf8(out).map_err(|_| "a branch has a name that is not UTF-8")?;
++    let branches = text.lines().filter_map(|l| l.split_once(' ')).filter(|(_, name)| *name != BRANCH);
++    Ok(branches.map(|(commit, name)| (name.trim_start_matches("refs/heads/").into(), commit.into())).collect())
++}
++
++/// One tree with the records and the list of the branches.
++fn tree(
++    repo: &Path,
++    records: &BTreeMap<String, String>,
++    branches: &BTreeMap<String, String>,
++) -> Result<String, String> {
++    let list: String = branches.iter().map(|(name, commit)| format!("{commit} {name}\n")).collect();
++    let store = ["hash-object", "-w", "--no-filters", "--stdin"];
++    let list = git_with_input(repo, &store, list.as_bytes(), "store the list of the branches")?;
++    let mut entries = format!("100644 {}\t{BRANCH_LIST}\0", String::from_utf8_lossy(&list).trim());
++    entries.extend(records.iter().map(|(path, hash)| format!("100644 {hash}\t{path}\0")));
++    let scratch = TempDir::new("index").map_err(|e| e.to_string())?;
++    let with_index = |args: &[&str], input: &[u8]| {
++        let mut command = git(repo);
++        command.args(args).env("GIT_INDEX_FILE", scratch.path().join("index"));
++        output(command, input, "store the records")
++    };
++    with_index(&["update-index", "-z", "--index-info"], entries.as_bytes())?;
++    Ok(String::from_utf8_lossy(&with_index(&["write-tree"], b"")?).trim().to_string())
++}
++
++/// Whether `text` is the full hash of a commit. Git would take another text for an option or for a name.
++fn is_hash(text: &str) -> bool {
++    text.len() >= 40 && text.chars().all(|c| c.is_ascii_hexdigit())
++}
++
++/// The fields of the state of a unit that name a commit.
++const COMMITS_OF_A_UNIT: [&str; 5] = ["start", "commit", "statements", "yes_at", "base"];
++
++fn commits_of(state: &UnitState) -> impl Iterator<Item = &String> {
++    [&state.start, &state.commit]
++        .into_iter()
++        .chain([&state.statements, &state.yes_at, &state.base].into_iter().flatten())
++}
++
++/// The part of the log that the driver can read. A last line without an end is no entry: a crash can leave one, and a person removes
++/// it before the next run. But when only the end is missing, a person can add it, so such a line counts.
++fn entries(log: &[u8]) -> Vec<u8> {
++    let (whole, rest) = log.split_at(log.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1));
++    match std::str::from_utf8(rest).map(str::trim_end) {
++        Ok(line) if decode_line(line).is_ok() => [whole, line.as_bytes(), b"\n"].concat(),
++        _ => whole.to_vec(),
++    }
++}
++
++/// What the files of a save say, after the check of all of them.
++struct Checked {
++    /// For the path of each record of an operation, that record.
++    ops: BTreeMap<String, OpRecord>,
++    /// The commits that the newest entry of each unit in the log names.
++    of_units: BTreeSet<String>,
++}
++
++/// Check the files of a save as the driver reads them later, or say what is wrong. For each path, `files` has the bytes.
++///
++/// Nobody reads `plan/pending.jsonl` strictly: the driver only looks there for the name and the phase of an operation.
++fn check_records(files: &BTreeMap<String, Vec<u8>>) -> Result<Checked, String> {
++    // The functions of the driver read the log from a repository. This folder stands in for it.
++    let scratch = TempDir::new("log").map_err(|e| e.to_string())?;
++    let (dir, log) = (scratch.path(), log_path(scratch.path()));
++    let write = |bytes: &[u8]| {
++        fs::create_dir_all(dir.join("plan")).and_then(|()| fs::write(&log, bytes)).map_err(|e| format!("the log: {e}"))
++    };
++    if let Some(bytes) = files.get(&log_name()) {
++        write(&entries(bytes))?;
++    }
++    let in_plan = |why: String| why.replace(&format!("{}/", dir.display()), "");
++    check_log(dir).map_err(in_plan)?;
++    let read = read_log(&log).map_err(|p| in_plan(format!("{}: {}", p.file, p.reason)))?;
++    let mut lines: BTreeMap<String, String> = BTreeMap::new();
++    for (line, entry) in read.lines.iter().zip(&read.entries) {
++        let content: Value = serde_json::from_slice(&entry.content).map_err(|e| format!("{}: {e}", log_name()))?;
++        if let Some(why) = wrong_in_entry(&content) {
++            return Err(format!("{} {why}", log_name()));
++        }
++        if let Some(operation) = content["operation"].as_str() {
++            *lines.entry(operation.to_string()).or_default() += &format!("{line}\n");
++        }
++    }
++    let states = unit_states(dir).map_err(in_plan)?;
++    for (unit, state) in &states {
++        state.at.core().map_err(|why| format!("{}, unit '{unit}': {why}", log_name()))?;
++    }
++    let mut ops = BTreeMap::new();
++    for (path, bytes) in files {
++        if is_op(path) {
++            let record = read_op(path, bytes)?;
++            // Only the entries of this operation, because the check reads the log again for each record.
++            write(lines.get(&record.operation).map_or("", String::as_str).as_bytes())?;
++            check_record(dir, &record).map_err(|why| format!("{path} does not fit the log: {}", in_plan(why)))?;
++            ops.insert(path.clone(), record);
++        } else if let Some(name) = path.strip_prefix(LEFT_ANSWERS) {
++            if !is_answer(name.trim_start_matches('/'), bytes) {
++                return Err(format!("{path} is no answer and no decision for the task or the unit of this name"));
++            }
++        }
++    }
++    Ok(Checked { ops, of_units: states.values().flat_map(commits_of).cloned().collect() })
++}
++
++/// What is wrong in this entry of the log. The driver reads the commits of a unit also from older entries, and it does not look at the
++/// type of each entry (`last_approval` in `protected_files.rs`). So this looks at every entry that names a unit.
++fn wrong_in_entry(entry: &Value) -> Option<String> {
++    let unit = entry["unit"].as_str()?;
++    if !valid_operation(unit) {
++        return Some(format!("names the unit {unit:?}, which is no name of a unit"));
++    }
++    let mut commits = COMMITS_OF_A_UNIT.iter().filter_map(|field| entry["state"][field].as_str());
++    let commit = commits.find(|commit| !is_hash(commit))?;
++    Some(format!("names the commit {commit:?} of the unit {unit}, which is no hash"))
++}
++
++/// Whether `bytes` are what `pdd answer` or `pdd decide` leaves in the file `name`.
++fn is_answer(name: &str, bytes: &[u8]) -> bool {
++    let (of, kind) = name.rsplit_once('.').unwrap_or_default();
++    let named = match kind {
++        "json" => serde_json::from_slice::<Answer>(bytes).map(|a| a.operation),
++        _ => serde_json::from_slice::<UnitDecision>(bytes).map(|d| d.unit),
++    };
++    valid_operation(of) && named.is_ok_and(|named| named == of)
++}
++
++/// Read the record of an operation from its file `path`, or say why it is not one that the driver wrote. The driver makes paths and
++/// arguments of git from some of its fields, so one that somebody else wrote could do harm.
++fn read_op(path: &str, bytes: &[u8]) -> Result<OpRecord, String> {
++    let record: OpRecord =
++        serde_json::from_slice(bytes).map_err(|e| format!("{path} is not the record of an operation: {e}"))?;
++    match what_is_wrong(path, &record) {
++        Some(why) => Err(why),
++        None => Ok(record),
++    }
++}
++
++fn what_is_wrong(path: &str, record: &OpRecord) -> Option<String> {
++    let name = &record.operation;
++    if !valid_operation(name) || path != format!("{OPS}/{name}.json") {
++        return Some(format!("{path} is the record of another operation, {name:?}"));
++    }
++    let mut commits =
++        [&record.base, &record.last_commit].into_iter().flatten().chain(record.repairs.iter().map(|r| &r.base));
++    if let Some(commit) = commits.find(|commit| !is_hash(commit)) {
++        return Some(format!("{path} names the commit {commit:?}, which is no hash"));
++    }
++    let tasks = record.postponed.iter().map(|p| &p.id).chain(new_tasks(record).map(|t| &t.id));
++    let waits = record.repairs.iter().flat_map(|r| r.waits.iter().chain(&r.units));
++    let waits = waits.chain(record.postponed.iter().flat_map(|p| &p.after)).chain(&record.unit);
++    if let Some(id) = tasks.chain(waits).find(|id| !valid_operation(id)) {
++        return Some(format!("{path} names the task or the unit {id:?}, which is no name of one"));
++    }
++    let is_own = |folder: &str| {
++        let folder = Path::new(folder);
++        let phase = folder.file_name().and_then(|f| f.to_str()?.strip_prefix(name.as_str())?.strip_prefix('-'));
++        phase.is_some_and(|phase| phase.parse::<u32>().is_ok())
++            && folder.parent().is_some_and(|p| p.ends_with(".pdd/work"))
++    };
++    if let Some(folder) = record.worktree.as_ref().filter(|folder| !is_own(folder)) {
++        return Some(format!("{path} names the folder {folder:?}, which is no folder of its sessions"));
++    }
++    None
++}
++
++/// This record as another computer gets it, or `None` when that is the same. `running` names the processes of a session or a gate on
++/// the computer that saved, and the next run stops each process with that name. On another computer those are never its own.
++fn without_processes(mut record: OpRecord) -> Option<OpRecord> {
++    record.running.take().map(|_| record)
++}
++
++/// Those of the commits `named` that no commit of `carried` has in its history. A commit that is not on this computer is left
++/// out: no save can carry it.
++fn not_carried(repo: &Path, named: &BTreeSet<String>, carried: &[&String]) -> Result<Vec<String>, String> {
++    let (what, format) = ("look at the commits of the units", "--batch-check=%(objecttype) %(objectname)");
++    let input: String = named.iter().map(|c| format!("{c}\n")).collect();
++    let here = over_network(repo, &["cat-file", format], input.as_bytes(), what)?;
++    let here = String::from_utf8_lossy(&here).into_owned();
++    let here: Vec<&str> = here.lines().filter_map(|l| l.strip_prefix("commit ")).collect();
++    if here.is_empty() {
++        return Ok(vec![]);
++    }
++    let input: String =
++        here.iter().map(|c| format!("{c}\n")).chain(carried.iter().map(|c| format!("^{c}\n"))).collect();
++    let new = git_with_input(repo, &["rev-list", "--stdin"], input.as_bytes(), what)?;
++    let new = String::from_utf8_lossy(&new).into_owned();
++    let new: BTreeSet<&str> = new.lines().collect();
++    Ok(here.into_iter().filter(|c| new.contains(c)).map(str::to_string).collect())
++}
++
++/// The path of the log in the repository.
++fn log_name() -> String {
++    log_path(Path::new("")).display().to_string()
++}
++
++/// The path and the hash of each file that the commit has at one of these paths. A path that ends in `/` is a directory.
++fn files_at(repo: &Path, commit: &str, paths: &[&str]) -> Result<BTreeMap<String, String>, String> {
++    let args = [&["ls-tree", "-r", "-z", "--full-tree", commit, "--"], paths].concat();
++    let out = over_network(repo, &args, b"", "read the files of a save")?;
++    // "<mode> <type> <hash>\t<path>"
++    let text = String::from_utf8_lossy(&out).into_owned();
++    let files = text.split_terminator('\0').filter_map(|entry| entry.split_once('\t'));
++    Ok(files.map(|(about, path)| (path.into(), about.rsplit(' ').next().unwrap_or_default().into())).collect())
++}
++
++/// What this computer lost of the save `last`, and what a person can do about it. `here` has the path of each record on this
++/// computer, and `log` is its log. The driver deletes only answers, so each other record of the save must be here. The log only
++/// grows, so it must start with the one of the save. A last line without an end is no entry, and a person may have removed it.
++fn lost_since(repo: &Path, last: &str, here: &BTreeSet<&str>, log: Option<&[u8]>) -> Result<Option<String>, String> {
++    let saved = files_at(repo, last, &["plan/"])?;
++    if here.is_empty() && !saved.is_empty() {
++        return Ok(Some("the records of pdd on this computer are gone. Get the saved records back first".into()));
++    }
++    let gone = |path: &str| Ok(Some(format!("{path} on this computer is gone. Get the saved records back first")));
++    let name = log_name();
++    if let Some(hash) = saved.get(&name) {
++        let Some(log) = log else { return gone(&name) };
++        let saved = saved_bytes(repo, &[hash])?.concat();
++        let entries = saved.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
++        if !log.starts_with(&saved[..entries]) {
++            return Ok(Some(format!(
++                "{name} on this computer does not go on from the saved one. Move it out of plan/ and get the saved records back first"
++            )));
++        }
++    }
++    let stays = |path: &str| path == PENDING || is_op(path);
++    saved.keys().find(|path| stays(path) && !here.contains(path.as_str())).map_or(Ok(None), |path| gone(path))
++}
++
++/// How often `save` reads the records before it gives up, and how long it waits in between.
++const READS: u32 = 20;
++const BETWEEN_READS: Duration = Duration::from_millis(50);
++
++/// What this computer has at one moment.
++struct Now {
++    /// For the path of each record, the hash of its bytes. Git has the bytes.
++    records: BTreeMap<String, String>,
++    branches: BTreeMap<String, String>,
++    log: Option<Vec<u8>>,
++}
++
++/// Read the records and the branches, also while a run writes to them.
++///
++/// The driver writes the log first. After it, it writes the record of an operation or moves the branch of a unit. So at each moment, a
++/// record is at most one step behind the log, and the branch of a unit is never ahead of it. Both stay true here only when no entry
++/// came to the log while this read the rest, so it reads all of it again when one did. The driver makes the branch of a session
++/// before a record names it, so the branches come after the records. The branch of a unit can be behind the log. So the save also
++/// carries the commits that the log names for the units. A run also adds lines to `plan/pending.jsonl`, and half of one would spoil
++/// the next one, so this looks at that file in the same way.
++///
++/// `meanwhile` is what a run does after the records are read, and again after the branches are. Only a test does something there.
++fn read_now(repo: &Path, meanwhile: &mut dyn FnMut()) -> Result<Now, String> {
++    let grows = || -> Result<[Option<Vec<u8>>; 2], String> {
++        let read = |path: &str| match fs::read(repo.join(path)) {
++            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
++            read => read.map(Some).map_err(|e| format!("{path}: {e}")),
++        };
++        Ok([read(&log_name())?, read(PENDING)?])
++    };
++    for _ in 0..READS {
++        // Before the list of the files, because a run can also make the record of a new operation.
++        let before = grows()?;
++        let records = hashes(repo, &local_records(repo)?, true)?;
++        meanwhile();
++        let branches = local_branches(repo)?;
++        meanwhile();
++        let after = grows()?;
++        if before == after {
++            let [log, _] = after;
++            return Ok(Now { records, branches, log });
++        }
++        sleep(BETWEEN_READS);
++    }
++    Err("the run writes to its log all the time, so the records do not fit together. Save again".into())
++}
++
++/// Save the records on the branch `pdd/records` of the remote. A run can go on at the same time.
++pub fn save(repo: &Path) -> Result<Saved, NotDone> {
++    save_while(repo, &mut || ())
++}
++
++fn save_while(repo: &Path, meanwhile: &mut dyn FnMut()) -> Result<Saved, NotDone> {
++    if read_ref(repo, HALF)?.is_some() {
++        return Err("getting the saved records back stopped halfway: get them back again before a save"
++            .to_string()
++            .into());
++    }
++    let Now { records, branches, log } = read_now(repo, meanwhile)?;
++    let tree = tree(repo, &records, &branches)?;
++    let unchanged = |last: &Option<String>| match last {
++        Some(last) => git_line(repo, &["rev-parse", "--verify", &format!("{last}^{{tree}}")]).map(|t| t == tree),
++        None => Ok(records.is_empty() && branches.is_empty()),
++    };
++    if sent_saves(repo)?.is_empty() && unchanged(&read_ref(repo, LAST)?)? {
++        return Ok(Saved::NothingNew);
++    }
++    let tip = remote_tip(repo)?;
++    let last = last_save(repo, tip.as_deref())?;
++    // Each save goes on from the one before it. So this needs no commit that is not here.
++    let saves = last.as_ref().map(|last| git_bytes(repo, &["rev-list", "--first-parent", last])).transpose()?;
++    let saves = String::from_utf8_lossy(&saves.unwrap_or_default()).into_owned();
++    let known = |tip: &str| saves.lines().any(|save| save == tip);
++    let of_another = || {
++        NotDone::OtherRecords(
++            "another computer saved its records on the branch pdd/records, and this computer does not have them. Nothing was saved, \
++             so that no records are lost"
++                .into(),
++        )
++    };
++    if tip.as_deref().is_some_and(|tip| !known(tip)) {
++        return Err(of_another());
++    }
++    // A save that did not reach the remote goes on from the last one, so it has the newest records.
++    if let Some(newest) = newest_sent(repo)?.or_else(|| last.clone()) {
++        let here = records.keys().map(String::as_str).collect();
++        if let Some(lost) = lost_since(repo, &newest, &here, log.as_deref())? {
++            return Err(NotDone::OtherRecords(format!(
++                "{lost}. Nothing was saved, so that the last save stays as it is"
++            )));
++        }
++    }
++    // The save before may have reached the remote after all.
++    if tip.is_some() && tip == last && unchanged(&last)? {
++        return Ok(Saved::NothingNew);
++    }
++    // No computer could get a save with something else in it back. After the check for a loss, which names a better way out.
++    let of_units = check_records(&files_of(repo, &records)?)?.of_units;
++    let mut parents: Vec<&String> = last.iter().collect();
++    for commit in branches.values() {
++        if !parents.contains(&commit) {
++            parents.push(commit);
++        }
++    }
++    let of_units = not_carried(repo, &of_units, &parents)?;
++    parents.extend(&of_units);
++    let who = ["-c", "user.name=pdd", "-c", "user.email=pdd@invalid"];
++    let mut args =
++        [&who[..], &["commit-tree", "--no-gpg-sign", &tree, "-m", "chore: save the records of pdd"]].concat();
++    args.extend(parents.iter().flat_map(|p| ["-p", p.as_str()]));
++    let commit = git_line(repo, &args)?;
++    let sent_before = sent_saves(repo)?;
++    keep_sent(repo, &sent_before, &commit)?;
++    let what = format!("{commit}:{BRANCH}");
++    let push = ["push", "-q", "--no-follow-tags", "--recurse-submodules=no", REMOTE, &what];
++    if let Err(why) = over_network(repo, &push, b"", "push the records") {
++        match remote_tip(repo) {
++            Ok(Some(tip)) if tip == commit => {}
++            // An earlier save of this computer arrived just now. The new one goes on from it. This ends, because the second call
++            // starts with no earlier save that can still arrive.
++            Ok(Some(tip)) if sent_before.iter().any(|(_, sent)| *sent == tip) => return save(repo),
++            Ok(Some(tip)) if !known(&tip) => return Err(of_another()),
++            Ok(None) => {
++                let Ok(Some(name)) = branch_in_the_way(repo) else { return Err(why.into()) };
++                return Err(NotDone::Failed(format!(
++                    "cannot save the records on the branch pdd/records, because the remote has the branch {name}, and git cannot \
++                     hold both names at the same time. Rename or delete {name} on the remote, and save again"
++                )));
++            }
++            _ => return Err(why.into()),
++        }
++    }
++    remember(repo, &commit)?;
++    Ok(Saved::Pushed)
++}
++
++/// What one save holds.
++struct Save {
++    /// For the path of each record, the hash of its bytes.
++    records: BTreeMap<String, String>,
++    branches: BTreeMap<String, String>,
++    /// Each record of an operation that `restore` does not write byte for byte, because it named a process.
++    without_processes: BTreeMap<String, OpRecord>,
++}
++
++/// Whether the record of an operation is at `path`.
++fn is_op(path: &str) -> bool {
++    path.rsplit_once('/').is_some_and(|(dir, _)| dir == OPS)
++}
++
++/// The bytes of each of these records, whose hashes git has.
++fn files_of(repo: &Path, records: &BTreeMap<String, String>) -> Result<BTreeMap<String, Vec<u8>>, String> {
++    let bytes = saved_bytes(repo, &records.values().map(String::as_str).collect::<Vec<_>>())?;
++    Ok(records.keys().cloned().zip(bytes).collect())
++}
++
++/// Read a save, and refuse all of it when a part of it is nothing that `save` writes.
++fn read_save(repo: &Path, commit: &str) -> Result<Save, NotDone> {
++    let refused = |what: String| NotDone::Refused(format!("the branch pdd/records is not used, because {what}"));
++    let out = over_network(repo, &["ls-tree", "-r", "-z", "--full-tree", commit], b"", "read the saved records")?;
++    let entries = String::from_utf8(out).map_err(|_| refused("it has a file name that is not UTF-8".into()))?;
++    let (mut records, mut list) = (BTreeMap::new(), None);
++    for entry in entries.split_terminator('\0') {
++        let (about, path) = entry.split_once('\t').unwrap_or_default();
++        let (mode, hash) = (about.split(' ').next().unwrap_or_default(), about.rsplit(' ').next().unwrap_or_default());
++        if mode != "100644" {
++            return Err(refused(format!("{path:?} in it is a link or another thing that is no plain file")));
++        }
++        if path == BRANCH_LIST {
++            list = Some(hash.to_string());
++        } else if is_plain_path(path) && is_record(path) {
++            records.insert(path.to_string(), hash.to_string());
++        } else {
++            return Err(refused(format!("{path:?} in it is no record of pdd")));
++        }
++    }
++    download_files(repo, &[commit], |_| true)?;
++    let list = list.ok_or_else(|| refused(format!("the file {BRANCH_LIST} is not in it")))?;
++    let list = String::from_utf8_lossy(&saved_bytes(repo, &[&list])?.concat()).into_owned();
++    let parents = git_bytes(repo, &["rev-parse", &format!("{commit}^@")])?;
++    let parents = String::from_utf8_lossy(&parents).into_owned();
++    let mut branches = BTreeMap::new();
++    for line in list.lines() {
++        let (at, name) = line.split_once(' ').unwrap_or_default();
++        let full = format!("refs/heads/{name}");
++        let is_name = name.starts_with("pdd/") && git_bytes(repo, &["check-ref-format", &full]).is_ok();
++        if !is_name || full == BRANCH {
++            return Err(refused(format!("it names the branch {name:?}, which is no branch of the work of pdd")));
++        }
++        if !parents.lines().any(|p| p == at) {
++            return Err(refused(format!("it does not hold the commit of the branch {name}")));
++        }
++        branches.insert(name.to_string(), at.to_string());
++    }
++    // Git could make the first of the two, and then `restore` would stop halfway on every call.
++    let above = |name: &String| name.match_indices('/').map(|(i, _)| name[..i].to_string()).collect::<Vec<_>>();
++    if let Some(name) = branches.keys().flat_map(above).find(|above| branches.contains_key(above)) {
++        return Err(refused(format!(
++            "it names the branch {name} and another one below that name, and git cannot hold both"
++        )));
++    }
++    let checked = check_records(&files_of(repo, &records)?).map_err(refused)?;
++    let without = checked.ops.into_iter().filter_map(|(path, op)| Some((path, without_processes(op)?))).collect();
++    Ok(Save { records, branches, without_processes: without })
++}
++
++/// The record of an operation on this computer, when it names no process, so that an earlier `restore` can have written it.
++fn restored_op(repo: &Path, path: &str) -> Option<OpRecord> {
++    let record: OpRecord = serde_json::from_slice(&fs::read(repo.join(path)).ok()?).ok()?;
++    record.running.is_none().then_some(record)
++}
++
++/// The first of these files that no save up to `commit` has with the same bytes. For each path, `local` has the hash of its bytes.
++/// This reads only the lists of the files, because in a partial clone each file would be a download of its own. Only a record of an
++/// operation that is in none of them is compared with the files too: `restore` writes it without its processes.
++fn in_no_save(repo: &Path, commit: &str, mut local: BTreeMap<&str, &str>) -> Result<Option<String>, String> {
++    let history = git_bytes(repo, &["rev-list", "--first-parent", commit])?;
++    let history = String::from_utf8_lossy(&history).into_owned();
++    let (mut saves, mut versions) = (vec![], BTreeSet::new());
++    for save in history.lines() {
++        if local.is_empty() {
++            break;
++        }
++        let saved = files_at(repo, save, &[&[BRANCH_LIST], &local.keys().copied().collect::<Vec<_>>()[..]].concat())?;
++        // The first parent of the first save can be a commit of the project.
++        if !saved.contains_key(BRANCH_LIST) {
++            break;
++        }
++        local.retain(|path, hash| saved.get(*path).map(String::as_str) != Some(*hash));
++        saves.push(save);
++        versions.extend(saved.into_iter().filter(|(path, _)| is_op(path)));
++    }
++    versions.retain(|(path, _)| local.contains_key(path.as_str()));
++    let wanted: BTreeSet<&str> = versions.iter().map(|(_, hash)| hash.as_str()).collect();
++    if !wanted.is_empty() {
++        download_files(repo, &saves, |hash| wanted.contains(hash))?;
++        let bytes = saved_bytes(repo, &versions.iter().map(|(_, hash)| hash.as_str()).collect::<Vec<_>>())?;
++        for ((path, _), bytes) in versions.iter().zip(&bytes) {
++            let saved = serde_json::from_slice(bytes).ok().and_then(without_processes);
++            if saved.is_some() && saved == restored_op(repo, path) {
++                local.remove(path.as_str());
++            }
++        }
++    }
++    Ok(local.keys().next().map(|path| path.to_string()))
++}
++
++/// Get the earlier saves too when a shallow clone has only the last ones. Git shows no parents for the oldest save that is here,
++/// and a plain fetch does not bring them, because the commit itself is here.
++fn fetch_earlier_saves(repo: &Path, commit: &str) -> Result<(), String> {
++    let list = repo.join(git_line(repo, &["rev-parse", "--git-path", "shallow"])?);
++    let cuts = match fs::read_to_string(&list) {
++        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
++        read => read.map_err(|e| format!("{}: {e}", list.display()))?,
++    };
++    let history = git_bytes(repo, &["rev-list", "--first-parent", commit])?;
++    let history = String::from_utf8_lossy(&history).into_owned();
++    // The end of the history can also be a commit of the project, and then all saves are here.
++    let Some(oldest) = history.lines().last().filter(|oldest| cuts.lines().any(|cut| cut == *oldest)) else {
++        return Ok(());
++    };
++    if files_at(repo, oldest, &[BRANCH_LIST])?.is_empty() {
++        return Ok(());
++    }
++    // All of the history: with a part of it, a branch of this computer could look as if the save did not contain it.
++    let args = [&FETCH[..], &["--unshallow", REMOTE, BRANCH]].concat();
++    over_network(repo, &args, b"", "fetch the earlier saves").map(|_| ())
++}
++
++/// Each branch that is checked out, with the folder: in the main checkout, or in a worktree such as that of a session. A worktree
++/// whose folder is gone does not count.
++fn checked_out(repo: &Path) -> Result<BTreeMap<String, String>, String> {
++    let out = git_bytes(repo, &["worktree", "list", "--porcelain"])?;
++    let text = String::from_utf8_lossy(&out).into_owned();
++    let of_worktree = |about: &str| {
++        let value = |key: &str| about.lines().find_map(|l| l.strip_prefix(key)).map(str::to_string);
++        let is_gone = about.lines().any(|l| l.split(' ').next() == Some("prunable"));
++        if is_gone {
++            return None;
++        }
++        Some((value("branch refs/heads/")?, value("worktree ")?))
++    };
++    Ok(text.split("\n\n").filter_map(of_worktree).collect())
++}
++
++/// The path of the record of the operation that the branch `name` belongs to, when it can be one of an operation.
++fn record_of_branch(name: &str) -> Option<String> {
++    let (operation, _) = name.strip_prefix("pdd/")?.rsplit_once('/')?;
++    valid_operation(operation).then(|| format!("{OPS}/{operation}.json"))
++}
++
++/// Whether the next session of the operation with this record makes the branch `name` itself, so that it must not be there.
++///
++/// An operation that has no base yet starts from the base branch, and git makes the branch of its live phase then. When there was one
++/// before, the driver deleted it on purpose (`start_again`). A branch of an earlier phase stays for ever, and a step of a unit moves
++/// its branch also when it is there already.
++fn is_made_anew(record: &[u8], name: &str) -> bool {
++    serde_json::from_slice::<OpRecord>(record)
++        .is_ok_and(|r| r.unit.is_none() && r.base.is_none() && name == format!("pdd/{}/{}", r.operation, r.phase))
++}
++
++/// Those of the branches `names` that a save up to `commit` lists.
++fn listed_before(repo: &Path, commit: &str, names: &BTreeSet<&str>) -> Result<BTreeSet<String>, String> {
++    if names.is_empty() {
++        return Ok(BTreeSet::new());
++    }
++    let history = git_bytes(repo, &["rev-list", "--first-parent", commit])?;
++    let history = String::from_utf8_lossy(&history).into_owned();
++    let (mut saves, mut lists) = (vec![], BTreeSet::new());
++    for save in history.lines() {
++        // The first parent of the first save can be a commit of the project.
++        let Some(list) = files_at(repo, save, &[BRANCH_LIST])?.remove(BRANCH_LIST) else { break };
++        saves.push(save);
++        lists.insert(list);
++    }
++    download_files(repo, &saves, |hash| lists.contains(hash))?;
++    let lists = saved_bytes(repo, &lists.iter().map(String::as_str).collect::<Vec<_>>())?.concat();
++    let lists = String::from_utf8_lossy(&lists).into_owned();
++    let listed = lists.lines().filter_map(|l| l.split_once(' ')).map(|(_, name)| name);
++    Ok(listed.filter(|name| names.contains(name)).map(str::to_string).collect())
++}
++
++/// The branches in the list of the save `commit` that this computer lost, each with its commit. One that the driver deleted on
++/// purpose is not lost.
++fn branches_gone(repo: &Path, commit: &str) -> Result<BTreeMap<String, String>, String> {
++    let files = files_at(repo, commit, &[BRANCH_LIST])?;
++    let list = saved_bytes(repo, &files.values().map(String::as_str).collect::<Vec<_>>())?.concat();
++    let list = String::from_utf8_lossy(&list).into_owned();
++    let local = local_branches(repo)?;
++    let on_purpose = |name: &str| {
++        record_of_branch(name).is_some_and(|p| fs::read(repo.join(p)).is_ok_and(|record| is_made_anew(&record, name)))
++    };
++    let gone = list.lines().filter_map(|l| l.split_once(' '));
++    let gone = gone.filter(|(_, name)| !local.contains_key(*name) && !on_purpose(name));
++    Ok(gone.map(|(at, name)| (name.to_string(), at.to_string())).collect())
++}
++
++/// Whether git cannot hold both branches, because the name of one goes on after the other one with a slash.
++fn exclude_each_other(one: &str, other: &str) -> bool {
++    let is_below = |below: &str, above: &str| below.strip_prefix(above).is_some_and(|rest| rest.starts_with('/'));
++    is_below(one, other) || is_below(other, one)
++}
++
++/// The first local branch that leaves no place for one of the branches `wanted`, with that one. `goes` are the local branches
++/// that go away before. This also looks at a local branch `pdd` and at a local copy of `pdd/records`.
++fn local_in_the_way<'a>(
++    repo: &Path,
++    wanted: impl Iterator<Item = &'a String>,
++    goes: &BTreeSet<&str>,
++) -> Result<Option<(String, &'a String)>, String> {
++    let out = git_bytes(repo, &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/pdd"])?;
++    let text = String::from_utf8_lossy(&out).into_owned();
++    let stay: Vec<&str> = text.lines().filter(|name| !goes.contains(name)).collect();
++    let pair = |name: &'a String| Some((stay.iter().find(|s| exclude_each_other(s, name))?.to_string(), name));
++    Ok(wanted.filter_map(pair).next())
++}
++
++/// What a restore does to the local branches, as commands for `git update-ref`. Git refuses to delete a branch and to make one below
++/// its name in the same call, so the deletions come first.
++#[derive(Default)]
++struct BranchChanges {
++    deletions: Vec<String>,
++    others: Vec<String>,
++}
++
++/// The changes that bring the local branches to those of the save. A branch that an earlier save lists and this one does not was
++/// deleted since then, so it goes away here too, if it is not checked out. Its commit stays in the history of the save. Another
++/// branch that the save does not list stays. A branch that the next session makes itself goes away in any case. A save during
++/// the start of a session can list such a branch beside the older record.
++///
++/// The commit of each local branch must be in the history of the save, and not only in that of the saved branch: the driver can
++/// delete a branch and make it again from another commit, and then the save before still holds the old one.
++fn branch_changes(repo: &Path, save: &Save, commit: &str) -> Result<BranchChanges, NotDone> {
++    let local = local_branches(repo)?;
++    let (mut changes, mut goes) = (BranchChanges::default(), BTreeSet::new());
++    for (name, at) in &local {
++        if !is_in(repo, at, commit) {
++            return Err(NotDone::OtherRecords(format!(
++                "the branch {name} on this computer has work that is not in the saved records. Nothing was changed"
++            )));
++        }
++    }
++    let in_use = checked_out(repo)?;
++    let mut made_anew = BTreeSet::new();
++    for name in local.keys().chain(save.branches.keys()) {
++        if let Some(hash) = record_of_branch(name).and_then(|path| save.records.get(&path)) {
++            if is_made_anew(&saved_bytes(repo, &[hash])?.concat(), name) {
++                made_anew.insert(name.as_str());
++            }
++        }
++    }
++    let not_listed = local.keys().map(String::as_str).filter(|name| !save.branches.contains_key(*name)).collect();
++    let deleted = listed_before(repo, commit, &not_listed)?;
++    for (name, at) in &local {
++        match in_use.get(name) {
++            // Git would not make the branch again, so the task could not start.
++            Some(folder) if made_anew.contains(name.as_str()) => {
++                return Err(NotDone::OtherRecords(format!(
++                    "the branch {name} is checked out in {folder}, and in the saved records its task starts again with a new \
++                     branch of this name. Check out another branch there first, or remove that worktree. Nothing was changed"
++                )));
++            }
++            None if made_anew.contains(name.as_str()) || deleted.contains(name) => {
++                changes.deletions.push(format!("delete refs/heads/{name} {at}"));
++                goes.insert(name.as_str());
++            }
++            _ => {}
++        }
++    }
++    let wanted = save.branches.iter().filter(|(name, _)| !made_anew.contains(name.as_str()));
++    let wanted: Vec<_> = wanted.filter(|(name, saved)| local.get(*name) != Some(*saved)).collect();
++    if let Some((name, saved)) = local_in_the_way(repo, wanted.iter().map(|(name, _)| *name), &goes)? {
++        return Err(NotDone::OtherRecords(format!(
++            "the branch {name} on this computer leaves no place for the saved branch {saved}, because git cannot hold both names at \
++             the same time. Rename or delete {name} first. Nothing was changed"
++        )));
++    }
++    for (name, saved) in wanted {
++        // The files there would stay the old ones, and the next commit there would take the saved work out again.
++        if let Some(folder) = in_use.get(name) {
++            return Err(NotDone::OtherRecords(format!(
++                "the branch {name} is checked out in {folder}, and the saved one is at another commit. Check out another \
++                 branch there first, or remove that worktree. Nothing was changed"
++            )));
++        }
++        changes.others.push(match local.get(name) {
++            Some(at) => format!("update refs/heads/{name} {saved} {at}"),
++            None => format!("create refs/heads/{name} {saved}"),
++        });
++    }
++    Ok(changes)
++}
++
++/// Put `bytes` at `path`, whole or not at all.
++fn write_record(repo: &Path, path: &str, bytes: &[u8]) -> Result<(), String> {
++    let (part, file) = (repo.join(PART), repo.join(path));
++    let write = || {
++        fs::create_dir_all(file.parent().unwrap_or(repo))?;
++        // A call that stopped can have left it. A new file, so nothing is written through a link.
++        let _ = fs::remove_file(&part);
++        fs::OpenOptions::new().write(true).create_new(true).open(&part)?.write_all(bytes)?;
++        fs::rename(&part, &file)
++    };
++    write().map_err(|e| format!("{path}: {e}"))
++}
++
++/// The hash of each of these records on this computer. One that is the saved one without its processes counts as the saved one.
++fn local_hashes(repo: &Path, paths: &[String], save: &Save) -> Result<BTreeMap<String, String>, String> {
++    let mut local = hashes(repo, paths, false)?;
++    for (path, hash) in &mut local {
++        let as_restored = save.without_processes.get(path);
++        if as_restored.is_some() && restored_op(repo, path).as_ref() == as_restored {
++            hash.clone_from(&save.records[path]);
++        }
++    }
++    Ok(local)
++}
++
++/// Why the restore of the save `half`, which stopped halfway, cannot go on now that the remote has `tip`, and how a person gives it up.
++/// What it did already would stop the restore of the other records: the files that it wrote and the branches that it moved.
++fn give_up_half(repo: &Path, half: &str, tip: &str, paths: &[String]) -> Result<NotDone, NotDone> {
++    let save = read_save(repo, half)?;
++    let on_remote = files_at(repo, tip, &["plan/"])?;
++    let written = local_hashes(repo, paths, &save)?;
++    let written = written.iter().filter(|(p, h)| save.records.get(*p) == Some(*h) && on_remote.get(*p) != Some(*h));
++    let written: Vec<&str> = written.map(|(path, _)| path.as_str()).collect();
++    let moved = local_branches(repo)?.into_iter();
++    let moved = moved.filter(|(name, at)| save.branches.get(name) == Some(at) && !is_in(repo, at, tip));
++    // Somebody else can have chosen the name, and a shell reads this.
++    let moved: String = moved.map(|(name, _)| format!(" '{}'", name.replace('\'', "'\\''"))).collect();
++    let first = match &written[..] {
++        [] => String::new(),
++        files => format!("first move these files, which it wrote, out of plan/: {}. Then ", files.join(", ")),
++    };
++    let branches = if moved.is_empty() { String::new() } else { format!("git branch -D{moved} && ") };
++    Ok(NotDone::OtherRecords(format!(
++        "getting back the save {half} stopped halfway, and the remote has other records now, which do not go on from it. Nothing was \
++         changed. To give up that save, {first}run: {branches}git update-ref -d {HALF}"
++    )))
++}
++
++/// Get the saved records and the local branches back. Not while a run goes on.
++pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
++    let tip = remote_tip(repo)?;
++    let last = last_save(repo, tip.as_deref())?;
++    let half = read_ref(repo, HALF)?;
++    if tip.is_some() && tip != last {
++        // Without a filter, so a partial clone gets the files of the save too.
++        let args = [&FETCH[..], &["--no-filter", REMOTE, BRANCH]].concat();
++        over_network(repo, &args, b"", "fetch the saved records")?;
++    }
++    let paths = local_records(repo)?;
++    let log = log_name();
++    let log = paths.contains(&log).then(|| fs::read(repo.join(&log)).map_err(|e| format!("{log}: {e}"))).transpose()?;
++    let sent = newest_sent(repo)?;
++    let lost = match sent.as_ref().or(last.as_ref()) {
++        Some(newest) => {
++            lost_since(repo, newest, &paths.iter().map(String::as_str).collect(), log.as_deref())?.is_some()
++        }
++        None => false,
++    };
++    let is_on_remote = tip.is_some();
++    // Whether the remote has nothing that this save does not go on from.
++    let goes_on = |save: &String| tip.as_ref().is_none_or(|tip| is_in(repo, tip, save));
++    // The newest records can be in a save that did not reach the remote. It goes on from the last save, also when that one is an
++    // older save that arrived late and is not in its history.
++    let from_sent = sent.clone().filter(|sent| {
++        half.as_ref().map_or(lost, |half| half == sent) && (goes_on(sent) || last.as_ref().is_some_and(goes_on))
++    });
++    // The remote can be behind this computer, for example when somebody put the branch back, or the branch can be gone. The save
++    // of a restore that stopped halfway comes first, because some of its files are here already.
++    let on_this_computer = || {
++        let of_last = last.clone().filter(|_| lost || is_on_remote);
++        half.clone().filter(goes_on).or_else(|| of_last.filter(goes_on))
++    };
++    if let (Some(half), Some(tip), None) = (&half, &tip, &from_sent) {
++        if !goes_on(half) {
++            // With only the end of the saves, the remote could look as if it did not go on from this one.
++            fetch_earlier_saves(repo, tip)?;
++            if !is_in(repo, half, tip) {
++                return Err(give_up_half(repo, half, tip, &paths)?);
++            }
++        }
++    }
++    // This computer has all records of its newest save, and maybe newer ones, but not all branches. Those come back alone, so the
++    // newer records and the newer work on the other branches stay as they are.
++    let newest = sent.as_ref().or(last.as_ref()).filter(|s| goes_on(s) || last.as_ref().is_some_and(goes_on));
++    if let Some(newest) = newest.filter(|_| half.is_none() && !lost) {
++        // One whose name a newer local branch took is not lost: somebody gave the work another name.
++        let gone = || -> Result<BTreeMap<String, String>, String> {
++            let mut gone = branches_gone(repo, newest)?;
++            while let Some((_, name)) = local_in_the_way(repo, gone.keys(), &BTreeSet::new())? {
++                let name = name.clone();
++                gone.remove(&name);
++            }
++            Ok(gone)
++        };
++        if !gone()?.is_empty() {
++            if is_on_remote {
++                fetch_earlier_saves(repo, newest)?;
++            }
++            // This checks the list before one of its names is used.
++            read_save(repo, newest)?;
++            let create = |(name, at): (String, String)| format!("create refs/heads/{name} {at}");
++            change_refs(repo, &gone()?.into_iter().map(create).collect::<Vec<_>>())?;
++            return Ok(Restored::Restored);
++        }
++    }
++    let Some(commit) = from_sent.clone().or_else(on_this_computer).or_else(|| tip.clone()) else {
++        return Ok(Restored::NoBranch);
++    };
++    if half.is_none() && last.as_ref() == Some(&commit) && !lost {
++        return Ok(Restored::NewestAlready);
++    }
++    if is_on_remote {
++        fetch_earlier_saves(repo, &commit)?;
++    }
++
++    let save = read_save(repo, &commit)?;
++    if from_sent.is_none() {
++        // After this call, no reference holds these saves any more. So each of them must be in the history of the save that comes
++        // back, or hold nothing else than that one.
++        let drops = |own: &String| -> Result<bool, String> {
++            if is_in(repo, own, &commit) {
++                return Ok(false);
++            }
++            let differs = |(path, hash): (&String, &String)| save.records.get(path) != Some(hash);
++            Ok((lost && files_at(repo, own, &["plan/"])?.iter().any(differs))
++                || branches_gone(repo, own)?.values().any(|at| !is_in(repo, at, &commit)))
++        };
++        let give_up_sent = format!("git for-each-ref --format='delete %(refname)' {SENT} | git update-ref --stdin");
++        let own_saves = [
++            (sent, "did not reach the remote", give_up_sent),
++            (last, "is not on the remote any more", format!("git update-ref -d {LAST}")),
++        ];
++        for (own, where_it_is, give_up) in own_saves {
++            let Some(own) = own.filter(|own| *own != commit) else { continue };
++            if drops(&own)? {
++                return Err(NotDone::OtherRecords(format!(
++                    "records or branches that this computer lost are only in its save {own}, which {where_it_is}, and the \
++                     remote has other records now. Nothing was changed. To give up what is only in that save, run: {give_up}"
++                )));
++            }
++        }
++    }
++    let local = local_hashes(repo, &paths, &save)?;
++    let other: Vec<&String> = local.iter().filter(|(p, h)| save.records.get(*p) != Some(*h)).map(|(p, _)| p).collect();
++    let unknown = other.iter().map(|path| (path.as_str(), local[*path].as_str())).collect();
++    if let Some(path) = in_no_save(repo, &commit, unknown)? {
++        let way_out = if lost {
++            ". Other records of this computer are gone. To get those back, move this file out of plan/ first"
++        } else {
++            ""
++        };
++        return Err(NotDone::OtherRecords(format!(
++            "{path} on this computer is not in the saved records, in no version of them. Nothing was changed{way_out}"
++        )));
++    }
++    let BranchChanges { mut deletions, others } = branch_changes(repo, &save, &commit)?;
++    let missing: Vec<_> = save.records.iter().filter(|(path, hash)| local.get(*path) != Some(*hash)).collect();
++    let gone: Vec<_> = other.iter().filter(|path| !save.records.contains_key(**path)).collect();
++    let finish = || match &from_sent {
++        // The remote does not have this save. So the next one still goes on from the last save, and this one stays until then.
++        Some(_) if read_ref(repo, HALF)?.is_some() => change_refs(repo, &[format!("delete {HALF}")]),
++        Some(_) => Ok(()),
++        None => remember(repo, &commit),
++    };
++    if deletions.is_empty() && others.is_empty() && missing.is_empty() && gone.is_empty() {
++        finish()?;
++        return Ok(Restored::NewestAlready);
++    }
++
++    // All files before the first change, because a partial clone may still have to download some.
++    let bytes = saved_bytes(repo, &missing.iter().map(|(_, hash)| hash.as_str()).collect::<Vec<_>>())?;
++
++    // The branches first, because the records name their commits. When this stops after the deletions, the next call does the rest.
++    let deletes = !deletions.is_empty();
++    deletions.push(format!("update {HALF} {commit}"));
++    change_refs(repo, &deletions)?;
++    if !others.is_empty() {
++        change_refs(repo, &others)?;
++    }
++    if deletes {
++        // Git can still know a worktree whose folder is gone, and it makes no new one in that place before it forgets the old one.
++        git_bytes(repo, &["worktree", "prune"])?;
++    }
++    for ((path, _), bytes) in missing.iter().zip(&bytes) {
++        match save.without_processes.get(*path) {
++            Some(record) => {
++                let text = serde_json::to_string_pretty(record).map_err(|e| format!("{path}: {e}"))?;
++                write_record(repo, path, (text + "\n").as_bytes())?;
++            }
++            None => write_record(repo, path, bytes)?,
++        }
++    }
++    // Each of these is in an earlier save, for example an answer that a run took since then.
++    for path in gone {
++        fs::remove_file(repo.join(path)).map_err(|e| format!("{path}: {e}"))?;
++    }
++    finish()?;
++    Ok(Restored::Restored)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::operation::start_again;
++    use crate::own_writes::OwnWrites;
++    use crate::worker::create_worktree;
++    use serde_json::json;
++
++    /// A project with one commit, a record and a remote.
++    fn project(dir: &TempDir) -> std::path::PathBuf {
++        let (repo, remote) = (dir.path().join("project"), dir.path().join("remote"));
++        fs::create_dir_all(repo.join("plan/ops")).unwrap();
++        let record =
++            json!({ "operation": "op1", "kind": "k", "state": "Planned", "retries_left": 1, "blocks": 0, "phase": 0 });
++        fs::write(repo.join("plan/ops/op1.json"), record.to_string()).unwrap();
++        git_bytes(dir.path(), &["init", "-q", "--bare", "remote"]).unwrap();
++        git_bytes(&repo, &["init", "-q"]).unwrap();
++        git_bytes(&repo, &["remote", "add", REMOTE, remote.to_str().unwrap()]).unwrap();
++        let commit = ["-c", "user.name=t", "-c", "user.email=t@invalid", "commit", "-q", "--allow-empty", "-m", "x"];
++        git_bytes(&repo, &commit).unwrap();
++        repo
++    }
++
++    fn step(state: &str, phase: u32) -> Value {
++        json!({ "type": "event", "operation": "op1", "outcome": "stepped", "state": state, "phase": phase })
++    }
++
++    /// Restore the records on another computer.
++    fn on_another_computer(dir: &TempDir) -> std::path::PathBuf {
++        let (other, remote) = (dir.path().join("other"), dir.path().join("remote"));
++        fs::create_dir(&other).unwrap();
++        git_bytes(&other, &["init", "-q"]).unwrap();
++        git_bytes(&other, &["remote", "add", REMOTE, remote.to_str().unwrap()]).unwrap();
++        assert_eq!(restore(&other), Ok(Restored::Restored));
++        other
++    }
++
++    #[test]
++    fn a_save_while_a_task_takes_two_steps_has_a_record_that_fits_the_log() {
++        let dir = TempDir::new("records-two-steps").unwrap();
++        let repo = project(&dir);
++        let mut writes = OwnWrites::open(&repo).unwrap();
++        let mut record = crate::operation::load_record(&repo, "op1").unwrap().unwrap();
++        let mut take = |state: &str, phase: u32| {
++            writes.log(&step(state, phase)).unwrap();
++            (record.state, record.phase) = (state.into(), phase);
++            writes.store(&record).unwrap();
++        };
++        take("Blocked", 4);
++        // The driver takes an answer and starts the session, after the save read the record.
++        let mut calls = 0;
++        let mut run = || {
++            calls += 1;
++            if calls == 1 {
++                take("Ready", 5);
++                take("Running", 6);
++            }
++        };
++        assert_eq!(save_while(&repo, &mut run), Ok(Saved::Pushed));
++        let other = on_another_computer(&dir);
++        let record = crate::operation::load_record(&other, "op1").unwrap().unwrap();
++        assert_eq!((record.state.as_str(), record.phase), ("Running", 6));
++        assert_eq!(check_record(&other, &record), Ok(()));
++    }
++
++    #[test]
++    fn a_save_while_a_unit_moves_on_has_no_branch_that_is_ahead_of_the_log() {
++        // The driver writes at the first or at the second of the two moments between the reads.
++        for moment in [1, 2] {
++            let dir = TempDir::new("records-unit-moves").unwrap();
++            let repo = project(&dir);
++            let first = git_line(&repo, &["rev-parse", "HEAD"]).unwrap();
++            let who = ["-c", "user.name=t", "-c", "user.email=t@invalid"];
++            let args = [&who[..], &["commit-tree", "HEAD^{tree}", "-p", &first, "-m", "x"]].concat();
++            let second = git_line(&repo, &args).unwrap();
++            let mut writes = OwnWrites::open(&repo).unwrap();
++            let mut store_unit = |commit: &str| {
++                let at = json!({
++                    "stage": "Code", "text": 1, "approved": false, "rounds_left": 1, "send_backs_left": 1
++                });
++                let state = json!({
++                    "loop": at, "start": first, "commit": commit, "step": 1, "reasons": [], "not_reviewed": []
++                });
++                writes.log(&json!({ "type": "unit", "unit": "u", "state": state })).unwrap();
++                git_bytes(&repo, &["branch", "-f", "pdd/unit/u", commit]).unwrap();
++            };
++            store_unit(&first);
++            let mut calls = 0;
++            let mut run = || {
++                calls += 1;
++                if calls == moment {
++                    store_unit(&second);
++                }
++            };
++            assert_eq!(save_while(&repo, &mut run), Ok(Saved::Pushed));
++            let other = on_another_computer(&dir);
++            let at = git_line(&other, &["rev-parse", "pdd/unit/u"]).unwrap();
++            let in_log = &unit_states(&other).unwrap()["u"].commit;
++            assert!(is_in(&other, &at, in_log), "the branch is at {at}, and the log names {in_log}");
++        }
++    }
++
++    #[test]
++    fn a_save_ends_when_the_log_never_stops() {
++        let dir = TempDir::new("records-busy").unwrap();
++        let repo = project(&dir);
++        let mut writes = OwnWrites::open(&repo).unwrap();
++        let end = save_while(&repo, &mut || writes.log(&json!({ "text": "more" })).unwrap());
++        assert!(matches!(&end, Err(NotDone::Failed(why)) if why.contains("Save again")), "{end:?}");
++        assert_eq!(remote_tip(&repo), Ok(None));
++    }
++
++    #[test]
++    fn a_task_that_starts_again_can_make_its_branch_after_a_restore() {
++        let dir = TempDir::new("records-again").unwrap();
++        let repo = project(&dir);
++        let head = git_line(&repo, &["rev-parse", "HEAD"]).unwrap();
++        let work = create_worktree(&repo, "op1", 1, &head).unwrap();
++        let mut record: OpRecord = serde_json::from_value(json!({
++            "operation": "op1", "kind": "k", "state": "Running", "retries_left": 1, "blocks": 0, "phase": 1,
++            "worktree": work, "base": head,
++        }))
++        .unwrap();
++        let mut writes = OwnWrites::open(&repo).unwrap();
++        writes.log(&step("Running", 1)).unwrap();
++        writes.store(&record).unwrap();
++        assert_eq!(save(&repo), Ok(Saved::Pushed));
++        start_again(&mut writes, &mut record).unwrap();
++        assert_eq!(restore(&repo), Ok(Restored::NewestAlready));
++        create_worktree(&repo, "op1", 1, &head).unwrap();
++    }
++
++    #[test]
++    fn a_save_changes_nothing_that_the_driver_watches() {
++        let dir = TempDir::new("records-test").unwrap();
++        let repo = project(&dir);
++        git_bytes(&repo, &["branch", "pdd/op1/1"]).unwrap();
++        let mut writes = OwnWrites::open(&repo).unwrap();
++        assert_eq!(save(&repo), Ok(Saved::Pushed));
++        assert_eq!(writes.changed_by_others(), Ok(None));
++    }
++}
+diff --git a/driver/tests/records_branch.rs b/driver/tests/records_branch.rs
+new file mode 100644
+index 0000000..dbc08ab
+--- /dev/null
++++ b/driver/tests/records_branch.rs
+@@ -0,0 +1,1646 @@
++//! The records of pdd on the branch `pdd/records` (proposal 0024, part 2). A local repository without a working tree stands in for
++//! GitHub, and each clone of it stands in for one computer.
++
++use pdd_driver::operation::{load_record, store_record, OpRecord};
++use pdd_driver::receipts::append_record;
++use pdd_driver::records_branch::{restore, save, NotDone, Restored, Saved};
++use pdd_driver::worker::{create_worktree, remove_worktree};
++use serde_json::{json, Value};
++use std::collections::BTreeMap;
++use std::fs;
++use std::io::Write;
++use std::os::unix::fs::{symlink, PermissionsExt};
++use std::path::{Path, PathBuf};
++use std::process::{Command, Stdio};
++
++fn git_reads(dir: &Path, args: &[&str], input: &[u8]) -> String {
++    let who = ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main"];
++    let mut child = Command::new("git")
++        .args(who)
++        .args(["-c", "commit.gpgSign=false"])
++        .args(args)
++        .current_dir(dir)
++        .stdin(Stdio::piped())
++        .stdout(Stdio::piped())
++        .stderr(Stdio::piped())
++        .spawn()
++        .unwrap();
++    child.stdin.take().unwrap().write_all(input).unwrap();
++    let out = child.wait_with_output().unwrap();
++    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
++    String::from_utf8_lossy(&out.stdout).trim().to_string()
++}
++
++fn git(dir: &Path, args: &[&str]) -> String {
++    git_reads(dir, args, b"")
++}
++
++fn write(repo: &Path, path: &str, bytes: impl AsRef<[u8]>) {
++    fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
++    fs::write(repo.join(path), bytes).unwrap();
++}
++
++/// A directory with the remote and the first computer, `a`. The project changes line ends, so a save must not follow it.
++fn project(test: &str) -> (PathBuf, PathBuf) {
++    let dir = std::env::temp_dir().join(format!("pdd-records-{}-{test}", std::process::id()));
++    let _ = fs::remove_dir_all(&dir);
++    let a = dir.join("a");
++    write(&a, ".gitignore", "plan/*\n!plan/operations/\n!plan/units/\n!plan/steps.toml\n");
++    write(&a, ".gitattributes", "* text=auto eol=crlf\n");
++    write(&a, "plan/operations/op1.toml", "id = \"op1\"\n");
++    git(&a, &["init", "-q"]);
++    git(&a, &["add", "-A"]);
++    git(&a, &["commit", "-qm", "fixture"]);
++    git(&dir, &["init", "-q", "--bare", "remote"]);
++    git(&a, &["remote", "add", "origin", &format!("file://{}", dir.join("remote").display())]);
++    git(&a, &["push", "-q", "origin", "main"]);
++    (dir, a)
++}
++
++fn computer(dir: &Path, name: &str) -> PathBuf {
++    git(dir, &["clone", "-q", &format!("file://{}", dir.join("remote").display()), name]);
++    dir.join(name)
++}
++
++/// The record of an operation that never ran, with bytes that a filter for text would change.
++fn op(name: &str) -> String {
++    let record =
++        json!({ "operation": name, "kind": "k", "state": "Planned", "retries_left": 1, "blocks": 0, "phase": 0 });
++    format!("{record}\r\n")
++}
++
++/// Records with bytes that a filter for text would change.
++fn write_records(repo: &Path) {
++    add_to_log(repo, "first");
++    let first = String::from_utf8(log_of(repo)).unwrap();
++    write(repo, "plan/events.jsonl", first.replace('\n', "\r\n"));
++    add_to_log(repo, "second");
++    write(repo, "plan/pending.jsonl", b"{\"n\":1}\r\n{\"n\":2}\n\xff\0");
++    write(repo, "plan/ops/op1.json", op("op1"));
++    write(repo, "plan/answers/op1.json", "{ \"operation\": \"op1\", \"block\": 1, \"text\": \"yes\" }\r\n");
++}
++
++/// One more entry at the end of the log. A run only ever adds to it.
++fn add_entry(repo: &Path, entry: Value) {
++    append_record(&repo.join("plan/events.jsonl"), &entry).unwrap();
++}
++
++fn add_to_log(repo: &Path, text: &str) {
++    add_entry(repo, json!({ "text": text }));
++}
++
++/// The step of `op1` to this state, as the log holds it.
++fn step_in_log(repo: &Path, state: &str, phase: impl Into<Value>) {
++    let step =
++        json!({ "type": "event", "operation": "op1", "outcome": "stepped", "state": state, "phase": phase.into() });
++    add_entry(repo, step);
++}
++
++fn log_of(repo: &Path) -> Vec<u8> {
++    fs::read(repo.join("plan/events.jsonl")).unwrap()
++}
++
++/// Delete what git ignores, as `git clean -fdX` does. All records are ignored.
++fn delete_ignored(repo: &Path) {
++    git(repo, &["clean", "-fdXq"]);
++    assert!(!repo.join("plan/events.jsonl").exists());
++}
++
++/// One more commit on the local branch `name`, on top of its last one or of `main`. It returns the commit.
++fn work_on(repo: &Path, name: &str, text: &str) -> String {
++    let full = format!("refs/heads/{name}");
++    let old = git(repo, &["for-each-ref", "--format=%(objectname)", &full]);
++    let parent = if old.is_empty() { "main".to_string() } else { old };
++    let commit = git(repo, &["commit-tree", "main^{tree}", "-p", &parent, "-m", text]);
++    git(repo, &["update-ref", &full, &commit]);
++    commit
++}
++
++/// Every file in `plan/` with its bytes.
++fn plan(repo: &Path) -> BTreeMap<String, Vec<u8>> {
++    let (mut dirs, mut files) = (vec![repo.join("plan")], BTreeMap::new());
++    while let Some(dir) = dirs.pop() {
++        for path in fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
++            if path.is_dir() {
++                dirs.push(path);
++            } else {
++                let bytes = fs::read(&path).unwrap();
++                files.insert(path.strip_prefix(repo).unwrap().display().to_string(), bytes);
++            }
++        }
++    }
++    files
++}
++
++fn refs(repo: &Path, which: &str) -> String {
++    git(repo, &["for-each-ref", "--format=%(refname) %(objectname)", which])
++}
++
++fn tip(dir: &Path) -> String {
++    refs(&dir.join("remote"), "refs/heads/pdd/records")
++}
++
++/// All that a restore could change.
++fn state(repo: &Path) -> (BTreeMap<String, Vec<u8>>, String, String) {
++    (plan(repo), refs(repo, "refs/heads/"), refs(repo, "refs/pdd/"))
++}
++
++#[test]
++fn another_computer_gets_the_same_bytes_and_the_same_branches_after_the_first_one_is_gone() {
++    let (dir, a) = project("lost");
++    write_records(&a);
++    work_on(&a, "pdd/op1/1", "one");
++    work_on(&a, "pdd/unit/u", "two");
++    git(&a, &["branch", "pdd/same", "pdd/unit/u"]);
++    let (files, branches) = (plan(&a), refs(&a, "refs/heads/pdd/"));
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    fs::remove_dir_all(&a).unwrap();
++    let b = computer(&dir, "b");
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    let mut restored = plan(&b);
++    // The checkout of the project gives this file the line ends of the project.
++    assert_eq!(
++        restored.insert("plan/operations/op1.toml".into(), "id = \"op1\"\n".into()).unwrap(),
++        b"id = \"op1\"\r\n"
++    );
++    assert_eq!(restored, files);
++    assert_eq!(refs(&b, "refs/heads/pdd/"), branches);
++    assert_eq!(restore(&b), Ok(Restored::NewestAlready));
++    assert_eq!(save(&b), Ok(Saved::NothingNew));
++}
++
++#[test]
++fn a_computer_with_a_part_of_the_history_saves_and_restores_too() {
++    let (dir, a) = project("shallow");
++    for n in 0..4 {
++        git(&a, &["commit", "-q", "--allow-empty", "-m", &n.to_string()]);
++    }
++    git(&a, &["push", "-q", "origin", "main"]);
++    let url = format!("file://{}", dir.join("remote").display());
++    git(&dir, &["clone", "-q", "--depth", "2", &url, "b"]);
++    let b = dir.join("b");
++    write_records(&b);
++    let work = work_on(&b, "pdd/op1/1", "one");
++    assert_eq!(save(&b), Ok(Saved::Pushed));
++    git(&dir, &["clone", "-q", "--depth", "2", &url, "c"]);
++    let c = dir.join("c");
++    assert_eq!(restore(&c), Ok(Restored::Restored));
++    assert_eq!((plan(&c), git(&c, &["rev-parse", "pdd/op1/1"])), (plan(&b), work));
++}
++
++#[test]
++fn a_save_holds_only_records_and_continues_the_save_before_it() {
++    let (dir, a) = project("parents");
++    write_records(&a);
++    for not_saved in [
++        "plan/lock",
++        "plan/handouts/x.json",
++        "plan/steps.toml",
++        "plan/units/u.toml",
++        "plan/ops/op1.json.tmp",
++        "plan/notes.md",
++    ] {
++        write(&a, not_saved, "x");
++    }
++    let one = work_on(&a, "pdd/op1/1", "one");
++    git(&a, &["branch", "pdd/same", &one]);
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    let remote = dir.join("remote");
++    let names = git(&remote, &["ls-tree", "-r", "--name-only", "pdd/records"]);
++    let records = "plan/answers/op1.json\nplan/events.jsonl\nplan/ops/op1.json\nplan/pending.jsonl";
++    assert_eq!(names, format!("branches-of-pdd\n{records}"));
++    let list = git(&remote, &["cat-file", "blob", "pdd/records:branches-of-pdd"]);
++    assert_eq!(list, format!("{one} pdd/op1/1\n{one} pdd/same"));
++    assert_eq!(git(&remote, &["rev-parse", "pdd/records^@"]), one, "a commit is a parent once");
++
++    let first = git(&remote, &["rev-parse", "pdd/records"]);
++    assert_eq!(save(&a), Ok(Saved::NothingNew));
++    assert_eq!(git(&remote, &["rev-parse", "pdd/records"]), first);
++    let two = work_on(&a, "pdd/op1/2", "two");
++    assert_eq!(save(&a), Ok(Saved::Pushed), "a new branch is a change too");
++    assert_eq!(git(&remote, &["rev-parse", "pdd/records^@"]), format!("{first}\n{one}\n{two}"));
++}
++
++#[test]
++fn a_save_changes_no_index_no_git_setting_and_no_file_in_plan() {
++    let (_, a) = project("watched");
++    write_records(&a);
++    work_on(&a, "pdd/op1/1", "one");
++    write(&a, "staged.txt", "x");
++    git(&a, &["add", "staged.txt"]);
++    let before = (fs::read(a.join(".git/index")).unwrap(), fs::read(a.join(".git/config")).unwrap(), plan(&a));
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    let after = (fs::read(a.join(".git/index")).unwrap(), fs::read(a.join(".git/config")).unwrap(), plan(&a));
++    assert_eq!(before, after);
++}
++
++#[test]
++fn a_computer_does_not_save_over_the_records_of_another_one() {
++    let (dir, a) = project("other");
++    write_records(&a);
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    let b = computer(&dir, "b");
++    // A local copy of the branch makes its commits known to git. That is not the same as having the records.
++    git(&b, &["branch", "-q", "pdd/records", "origin/pdd/records"]);
++    git(&b, &["branch", "-q", "pdd/looked", "origin/pdd/records"]);
++    add_to_log(&b, "other");
++    let before = tip(&dir);
++    let Err(NotDone::OtherRecords(why)) = save(&b) else { panic!("b saved") };
++    assert!(why.contains("another computer saved"), "{why}");
++    assert_eq!(tip(&dir), before);
++    git(&b, &["branch", "-q", "-D", "pdd/looked"]);
++    fs::remove_file(b.join("plan/events.jsonl")).unwrap();
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    add_to_log(&b, "b");
++    assert_eq!(save(&b), Ok(Saved::Pushed));
++    add_to_log(&a, "a");
++    assert!(matches!(save(&a), Err(NotDone::OtherRecords(_))));
++}
++
++#[test]
++fn an_older_computer_gets_the_newer_records_and_no_file_that_went_away() {
++    let (dir, a) = project("older");
++    write_records(&a);
++    work_on(&a, "pdd/op1/1", "one");
++    save(&a).unwrap();
++    let b = computer(&dir, "b");
++    restore(&b).unwrap();
++    add_to_log(&b, "more");
++    fs::remove_file(b.join("plan/answers/op1.json")).unwrap();
++    let two = work_on(&b, "pdd/op1/1", "two");
++    // Two saves, so the records of `a` are not those of the save just before the last one.
++    save(&b).unwrap();
++    add_to_log(&b, "even more");
++    save(&b).unwrap();
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(log_of(&a), log_of(&b));
++    assert!(!a.join("plan/answers/op1.json").exists(), "a run took this answer, so it must not come back");
++    assert_eq!(git(&a, &["rev-parse", "pdd/op1/1"]), two);
++}
++
++#[test]
++fn a_restore_never_overwrites_and_names_what_differs() {
++    let (dir, a) = project("conflict");
++    write_records(&a);
++    work_on(&a, "pdd/op1/1", "one");
++    save(&a).unwrap();
++    let refused = |b: &Path, name: &str| {
++        let before = state(b);
++        let Err(NotDone::OtherRecords(why)) = restore(b) else { panic!("{name} was overwritten") };
++        assert!(why.contains(name), "{why}");
++        assert_eq!(state(b), before);
++    };
++    let b = computer(&dir, "changed");
++    write(&b, "plan/ops/op1.json", "mine");
++    refused(&b, "plan/ops/op1.json");
++    let b = computer(&dir, "extra");
++    write(&b, "plan/ops/mine.json", op("mine"));
++    refused(&b, "plan/ops/mine.json");
++    let b = computer(&dir, "branch");
++    work_on(&b, "pdd/op1/1", "mine");
++    refused(&b, "pdd/op1/1");
++    let b = computer(&dir, "new-branch");
++    work_on(&b, "pdd/mine", "mine");
++    refused(&b, "pdd/mine");
++    let b = computer(&dir, "checked-out");
++    git(&b, &["checkout", "-q", "-b", "pdd/op1/1"]);
++    refused(&b, "pdd/op1/1");
++}
++
++#[test]
++fn a_branch_that_was_made_again_from_another_commit_moves_when_the_save_still_has_the_old_one() {
++    let (dir, a) = project("made-again");
++    write_records(&a);
++    let old = work_on(&a, "pdd/op1/1", "one");
++    save(&a).unwrap();
++    let b = computer(&dir, "b");
++    restore(&b).unwrap();
++    // As the driver does when it starts a session again in the same phase.
++    git(&b, &["branch", "-q", "-D", "pdd/op1/1"]);
++    let new = work_on(&b, "pdd/op1/1", "again");
++    add_to_log(&b, "again");
++    assert_eq!(save(&b), Ok(Saved::Pushed));
++
++    // A commit that no save has still stops the restore.
++    let mine = work_on(&a, "pdd/op1/1", "mine");
++    let before = state(&a);
++    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the work of this computer was lost") };
++    assert!(why.contains("pdd/op1/1"), "{why}");
++    assert_eq!(state(&a), before);
++    git(&a, &["update-ref", "refs/heads/pdd/op1/1", &old, &mine]);
++
++    // So does a checkout of the branch, because its files would stay the old ones.
++    git(&a, &["worktree", "add", "-q", ".pdd/work/op1-1", "pdd/op1/1"]);
++    let before = state(&a);
++    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the branch moved under its worktree") };
++    assert!(why.contains(".pdd/work/op1-1"), "{why}");
++    assert_eq!(state(&a), before);
++    git(&a, &["worktree", "remove", "--force", ".pdd/work/op1-1"]);
++
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!((git(&a, &["rev-parse", "pdd/op1/1"]), log_of(&a)), (new, log_of(&b)));
++    // The old commit is not lost: the save before this one holds it.
++    git(&a, &["merge-base", "--is-ancestor", &old, "refs/pdd/records"]);
++}
++
++#[test]
++fn a_remote_without_the_branch_is_no_error_and_a_remote_that_is_away_is_one() {
++    let (dir, a) = project("away");
++    assert_eq!(restore(&a), Ok(Restored::NoBranch));
++    assert_eq!(save(&a), Ok(Saved::NothingNew), "there is nothing to save yet");
++    write_records(&a);
++    fs::rename(dir.join("remote"), dir.join("away")).unwrap();
++    assert!(matches!(restore(&a), Err(NotDone::Failed(_))));
++    assert!(matches!(save(&a), Err(NotDone::Failed(_))));
++    fs::rename(dir.join("away"), dir.join("remote")).unwrap();
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++}
++
++#[test]
++fn a_push_that_arrived_without_an_answer_is_not_the_save_of_another_computer() {
++    let (dir, a) = project("no-answer");
++    write_records(&a);
++    save(&a).unwrap();
++    add_to_log(&a, "more");
++    // The remote takes the push and then goes away, before it answers.
++    let (remote, away) = (dir.join("remote"), dir.join("away"));
++    let hook = remote.join("hooks/post-receive");
++    write(
++        &remote,
++        "hooks/post-receive",
++        format!("#!/bin/sh\nmv '{}' '{}'\nkill -9 $PPID\n", remote.display(), away.display()),
++    );
++    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
++    assert!(matches!(save(&a), Err(NotDone::Failed(_))));
++    fs::remove_file(away.join("hooks/post-receive")).unwrap();
++    fs::rename(&away, &remote).unwrap();
++    let arrived = tip(&dir);
++    assert_eq!(save(&a), Ok(Saved::NothingNew));
++    assert_eq!(tip(&dir), arrived);
++    add_to_log(&a, "even more");
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++}
++
++#[test]
++fn a_restore_that_stopped_halfway_ends_with_the_second_call() {
++    let (dir, a) = project("halfway");
++    write_records(&a);
++    write(&a, "plan/ops/op2.json", op("op2"));
++    work_on(&a, "pdd/op1/1", "one");
++    save(&a).unwrap();
++    let b = computer(&dir, "b");
++    // An empty directory with the name of a record stops the restore there.
++    fs::create_dir_all(b.join("plan/ops/op2.json")).unwrap();
++    assert!(matches!(restore(&b), Err(NotDone::Failed(_))));
++    assert!(b.join("plan/events.jsonl").exists() && !b.join("plan/pending.jsonl").exists(), "it stopped halfway");
++    let before = tip(&dir);
++    assert!(save(&b).unwrap_err().to_string().contains("halfway"));
++    assert_eq!(tip(&dir), before);
++    fs::remove_dir(b.join("plan/ops/op2.json")).unwrap();
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    let records =
++        |repo: &Path| plan(repo).into_iter().filter(|(p, _)| p != "plan/operations/op1.toml").collect::<Vec<_>>();
++    assert_eq!(records(&b), records(&a));
++    assert_eq!(save(&b), Ok(Saved::NothingNew));
++}
++
++#[test]
++fn a_restore_that_stopped_halfway_ends_also_when_the_remote_was_put_back_to_an_older_save() {
++    let (dir, a) = project("halfway-older");
++    write_records(&a);
++    save(&a).unwrap();
++    let older = tip(&dir);
++    add_to_log(&a, "more");
++    work_on(&a, "pdd/op1/1", "one");
++    save(&a).unwrap();
++    let b = computer(&dir, "b");
++    fs::create_dir_all(b.join("plan/pending.jsonl")).unwrap();
++    assert!(matches!(restore(&b), Err(NotDone::Failed(_))));
++    assert_eq!(log_of(&b), log_of(&a), "it stopped halfway");
++    fs::remove_dir(b.join("plan/pending.jsonl")).unwrap();
++    git(&dir.join("remote"), &["update-ref", "refs/heads/pdd/records", older.rsplit(' ').next().unwrap()]);
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert_eq!(log_of(&b), log_of(&a));
++    assert_eq!(fs::read_to_string(b.join("plan/ops/op1.json")).unwrap(), op("op1"));
++    assert_eq!(refs(&b, "refs/heads/pdd/"), refs(&a, "refs/heads/pdd/"));
++    assert_eq!(restore(&b), Ok(Restored::NewestAlready));
++    add_to_log(&b, "b");
++    assert_eq!(save(&b), Ok(Saved::Pushed));
++}
++
++/// Add an entry to the log and save, while the remote takes no push. It returns the commit of that save.
++fn save_that_fails(dir: &Path, repo: &Path, text: &str) -> String {
++    add_to_log(repo, text);
++    let hook = dir.join("remote/hooks/pre-receive");
++    write(dir, "remote/hooks/pre-receive", "#!/bin/sh\nexit 1\n");
++    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
++    assert!(matches!(save(repo), Err(NotDone::Failed(_))));
++    fs::remove_file(hook).unwrap();
++    refs(repo, "refs/pdd/records-sent/").lines().last().unwrap().rsplit(' ').next().unwrap().to_string()
++}
++
++#[test]
++fn records_that_are_only_in_a_save_that_did_not_reach_the_remote_come_back() {
++    // How many saves reached the remote before that.
++    for saves in [0, 1, 2] {
++        let (dir, a) = project(&format!("only-sent-{saves}"));
++        write_records(&a);
++        for n in 0..saves {
++            add_to_log(&a, &format!("saved {n}"));
++            save(&a).unwrap();
++        }
++        // More than ten, and many in the same second: only the newest has all entries.
++        for n in 0..12 {
++            save_that_fails(&dir, &a, &format!("newest {n}"));
++        }
++        let (records, before) = (plan(&a), tip(&dir));
++        if saves == 2 {
++            // The remote is behind the last save too.
++            git(&dir.join("remote"), &["update-ref", "refs/heads/pdd/records", "pdd/records^1"]);
++        }
++        delete_ignored(&a);
++        let Err(NotDone::OtherRecords(why)) = save(&a) else { panic!("it saved the loss") };
++        assert!(why.contains("Get the saved records back first"), "{why}");
++
++        // It stops halfway first.
++        fs::create_dir_all(a.join("plan/pending.jsonl")).unwrap();
++        assert!(matches!(restore(&a), Err(NotDone::Failed(_))));
++        fs::remove_dir(a.join("plan/pending.jsonl")).unwrap();
++        assert_eq!(restore(&a), Ok(Restored::Restored), "{saves}");
++        assert_eq!(plan(&a), records);
++        // The remote still does not have them, so they can be lost and come back once more.
++        delete_ignored(&a);
++        assert_eq!(restore(&a), Ok(Restored::Restored), "{saves}");
++        assert_eq!(plan(&a), records);
++
++        assert_eq!(save(&a), Ok(Saved::Pushed));
++        assert_ne!(tip(&dir), before);
++        assert_eq!(refs(&a, "refs/pdd/records-sent/"), "");
++        let b = computer(&dir, "b");
++        restore(&b).unwrap();
++        assert_eq!(log_of(&b), records["plan/events.jsonl"]);
++    }
++}
++
++#[test]
++fn the_newest_records_come_back_also_when_an_older_save_arrived_late() {
++    let (dir, a) = project("only-sent-late");
++    write_records(&a);
++    save(&a).unwrap();
++    let older = save_that_fails(&dir, &a, "older");
++    save_that_fails(&dir, &a, "newest");
++    let records = plan(&a);
++    git(&a, &["push", "-q", "origin", &format!("{older}:refs/heads/pdd/records")]);
++    // Also when the log is the one of the older save: its last entry is missing.
++    let of_older = git_reads(&a, &["cat-file", "--batch"], format!("{older}:plan/events.jsonl\n").as_bytes());
++    assert!(of_older.contains("older") && !of_older.contains("newest"));
++    let log = String::from_utf8(log_of(&a)).unwrap();
++    let last = log.lines().last().unwrap();
++    assert!(last.contains("newest"));
++    write(&a, "plan/events.jsonl", log.strip_suffix(&format!("{last}\n")).unwrap());
++    assert!(matches!(save(&a), Err(NotDone::OtherRecords(_))));
++    delete_ignored(&a);
++    fs::create_dir_all(a.join("plan/pending.jsonl")).unwrap();
++    assert!(matches!(restore(&a), Err(NotDone::Failed(_))));
++    fs::remove_dir(a.join("plan/pending.jsonl")).unwrap();
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(plan(&a), records);
++    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    assert_eq!(git(&dir.join("remote"), &["rev-parse", "pdd/records^1"]), older);
++}
++
++#[test]
++fn a_restore_says_when_lost_records_are_only_in_a_save_that_another_computer_did_not_go_on_from() {
++    let (dir, a) = project("only-sent-other");
++    write_records(&a);
++    save(&a).unwrap();
++    let b = computer(&dir, "b");
++    restore(&b).unwrap();
++    let sent = save_that_fails(&dir, &a, "a");
++    add_to_log(&b, "b");
++    save(&b).unwrap();
++    delete_ignored(&a);
++    let before = state(&a);
++    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("nobody was told of the loss") };
++    assert!(why.contains(&sent), "{why}");
++    assert_eq!(state(&a), before);
++    // The way out that the error names.
++    let command = why.split("run: ").nth(1).unwrap();
++    assert!(Command::new("sh").args(["-c", command]).current_dir(&a).status().unwrap().success());
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(log_of(&a), log_of(&b));
++
++    // The save arrived after all, and another computer went on from it. Then nothing is lost.
++    let sent = save_that_fails(&dir, &a, "a again");
++    git(&a, &["push", "-q", "origin", &format!("{sent}:refs/heads/pdd/records")]);
++    restore(&b).unwrap();
++    add_to_log(&b, "b again");
++    save(&b).unwrap();
++    delete_ignored(&a);
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(log_of(&a), log_of(&b));
++    assert_eq!(refs(&a, "refs/pdd/records-sent/"), "");
++}
++
++#[test]
++fn a_computer_that_lost_all_its_records_gets_them_back() {
++    let (_, a) = project("deleted");
++    write_records(&a);
++    save(&a).unwrap();
++    let before = plan(&a);
++    for path in ["plan/events.jsonl", "plan/pending.jsonl", "plan/ops/op1.json", "plan/answers/op1.json"] {
++        fs::remove_file(a.join(path)).unwrap();
++    }
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(plan(&a), before);
++}
++
++#[test]
++fn a_log_that_is_gone_or_that_lost_its_start_is_not_saved_over_the_good_one() {
++    let (dir, a) = project("lost-log");
++    write_records(&a);
++    save(&a).unwrap();
++    let (records, before) = (plan(&a), tip(&dir));
++    let not_saved = |why_not: &str| {
++        let Err(NotDone::OtherRecords(why)) = save(&a) else { panic!("it saved the loss") };
++        assert!(why.contains("plan/events.jsonl") && why.contains(why_not), "{why}");
++        assert_eq!(tip(&dir), before);
++    };
++
++    // Only the log is gone. It comes back, also when the branch on the remote is gone.
++    for on_remote in [true, false] {
++        fs::remove_file(a.join("plan/events.jsonl")).unwrap();
++        not_saved("is gone");
++        if !on_remote {
++            git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records"]);
++        }
++        assert_eq!(restore(&a), Ok(Restored::Restored));
++        assert_eq!(plan(&a), records);
++        git(&dir.join("remote"), &["update-ref", "refs/heads/pdd/records", before.rsplit(' ').next().unwrap()]);
++    }
++
++    // All records are gone, and the next run began a new log.
++    delete_ignored(&a);
++    add_to_log(&a, "new");
++    not_saved("does not go on");
++    let now = state(&a);
++    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the new log was not seen") };
++    assert!(why.contains("plan/events.jsonl"), "{why}");
++    assert_eq!(state(&a), now);
++    // The way out that the error of `save` names.
++    fs::rename(a.join("plan/events.jsonl"), dir.join("new-log")).unwrap();
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(plan(&a), records);
++
++    // The last line of this log has no end, so it is no entry. A person removes it, and the log goes on from there.
++    let good = log_of(&a);
++    write(&a, "plan/events.jsonl", [&good[..], b"{\"content\":{\xff"].concat());
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    write(&a, "plan/events.jsonl", good);
++    add_to_log(&a, "third");
++    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++}
++
++#[test]
++fn a_record_that_the_driver_never_deletes_is_not_saved_as_gone_and_comes_back() {
++    let (dir, a) = project("lost-one");
++    write_records(&a);
++    save(&a).unwrap();
++    let (records, before) = (plan(&a), tip(&dir));
++    for path in ["plan/ops/op1.json", "plan/pending.jsonl"] {
++        fs::remove_file(a.join(path)).unwrap();
++        let Err(NotDone::OtherRecords(why)) = save(&a) else { panic!("it saved the loss of {path}") };
++        assert!(why.contains(path) && why.contains("is gone"), "{why}");
++        assert_eq!(tip(&dir), before);
++        assert_eq!(restore(&a), Ok(Restored::Restored), "{path}");
++        assert_eq!(plan(&a), records);
++    }
++
++    // The log went on after the loss. No call takes the new entries away, and the error names the way out.
++    fs::remove_dir_all(a.join("plan/ops")).unwrap();
++    add_to_log(&a, "more");
++    assert!(matches!(save(&a), Err(NotDone::OtherRecords(_))));
++    let now = state(&a);
++    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the new entry was not seen") };
++    assert!(why.contains("plan/events.jsonl") && why.contains("move this file out of plan/"), "{why}");
++    assert_eq!(state(&a), now);
++    fs::rename(a.join("plan/events.jsonl"), dir.join("longer-log")).unwrap();
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    fs::rename(dir.join("longer-log"), a.join("plan/events.jsonl")).unwrap();
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++
++    // The driver deletes an answer itself, so that is no loss.
++    fs::remove_file(a.join("plan/answers/op1.json")).unwrap();
++    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++}
++
++#[test]
++fn the_results_of_the_controls_of_the_gates_stay_on_their_computer() {
++    let (dir, a) = project("controls");
++    write_records(&a);
++    write(&a, "plan/controls.json", "of a");
++    save(&a).unwrap();
++    let b = computer(&dir, "b");
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert!(!b.join("plan/controls.json").exists(), "this computer did not run the controls");
++    // Other results stop no restore and no save, and nothing changes them.
++    write(&b, "plan/controls.json", "of b");
++    assert_eq!(save(&b), Ok(Saved::NothingNew));
++    add_to_log(&a, "more");
++    save(&a).unwrap();
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert_eq!(fs::read(b.join("plan/controls.json")).unwrap(), b"of b");
++    assert_eq!(fs::read(a.join("plan/controls.json")).unwrap(), b"of a");
++}
++
++/// The record of `op1` in the phase `phase`, while its session runs. `mark` is the name of the processes of that session.
++fn running(phase: usize, mark: Option<&str>) -> OpRecord {
++    let record = json!({
++        "operation": "op1", "kind": "k", "state": "Running", "retries_left": 1, "blocks": 0, "phase": phase, "running": mark,
++    });
++    serde_json::from_value(record).unwrap()
++}
++
++fn write_running(repo: &Path, phase: usize) {
++    step_in_log(repo, "Running", phase);
++    store_record(repo, &running(phase, Some(&format!("pdd-op1-{phase}-1")))).unwrap();
++}
++
++/// What a restore writes for that record.
++fn without_mark(phase: usize) -> String {
++    serde_json::to_string_pretty(&running(phase, None)).unwrap() + "\n"
++}
++
++#[test]
++fn a_restore_does_not_take_over_the_name_of_a_process_of_another_computer() {
++    let (dir, a) = project("running");
++    write_records(&a);
++    write_running(&a, 1);
++    save(&a).unwrap();
++    let of_a = plan(&a);
++    let (b, c) = (computer(&dir, "b"), computer(&dir, "c"));
++    // The first restore on `c` stops after it wrote the record.
++    fs::create_dir_all(c.join("plan/pending.jsonl")).unwrap();
++    assert!(matches!(restore(&c), Err(NotDone::Failed(_))));
++    fs::remove_dir(c.join("plan/pending.jsonl")).unwrap();
++    for other in [&b, &c] {
++        assert_eq!(restore(other), Ok(Restored::Restored));
++        assert_eq!(restore(other), Ok(Restored::NewestAlready));
++        assert_eq!(load_record(other, "op1").unwrap().unwrap(), running(1, None));
++    }
++    // The computer that saved it keeps the name, because the process can still be there.
++    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
++    assert_eq!(plan(&a), of_a);
++
++    // The record without the name is no record of `b` alone, so newer ones replace it, also when they are two saves ahead.
++    for phase in [2, 3] {
++        add_to_log(&a, "more");
++        write_running(&a, phase);
++        save(&a).unwrap();
++    }
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert_eq!(load_record(&b, "op1").unwrap().unwrap(), running(3, None));
++    // But one that says something else stays.
++    store_record(&c, &running(7, None)).unwrap();
++    let before = state(&c);
++    let Err(NotDone::OtherRecords(why)) = restore(&c) else { panic!("it was overwritten") };
++    assert!(why.contains("plan/ops/op1.json"), "{why}");
++    assert_eq!(state(&c), before);
++}
++
++#[test]
++fn a_restore_that_stopped_halfway_says_how_to_give_it_up_when_the_remote_has_other_records() {
++    let (dir, a) = project("halfway-other");
++    write_records(&a);
++    write_running(&a, 1);
++    // A shell would run a part of this name.
++    for name in ["pdd/op1/1", "pdd/x$(touch${IFS}bad)'&&true"] {
++        work_on(&a, name, name);
++    }
++    save(&a).unwrap();
++    let half = git(&a, &["rev-parse", "refs/pdd/records"]);
++    let b = computer(&dir, "b");
++    fs::create_dir_all(b.join("plan/pending.jsonl")).unwrap();
++    assert!(matches!(restore(&b), Err(NotDone::Failed(_))));
++    fs::remove_dir(b.join("plan/pending.jsonl")).unwrap();
++    git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records"]);
++    let c = computer(&dir, "c");
++    add_to_log(&c, "c");
++    write(&c, "plan/pending.jsonl", "");
++    save(&c).unwrap();
++
++    let before = state(&b);
++    assert!(save(&b).unwrap_err().to_string().contains("halfway"));
++    let Err(NotDone::OtherRecords(why)) = restore(&b) else { panic!("it mixed the records of two computers") };
++    let files = "plan/answers/op1.json, plan/events.jsonl, plan/ops/op1.json. Then";
++    assert!(why.contains(&half) && why.contains(files), "{why}");
++    assert_eq!(state(&b), before);
++    // The way out that the error names.
++    for path in ["plan/answers/op1.json", "plan/events.jsonl", "plan/ops/op1.json"] {
++        fs::rename(b.join(path), dir.join(path.replace('/', "-"))).unwrap();
++    }
++    let command = why.split("run: ").nth(1).unwrap();
++    assert!(Command::new("sh").args(["-c", command]).current_dir(&b).status().unwrap().success());
++    assert!(!b.join("bad").exists());
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert_eq!((log_of(&b), refs(&b, "refs/heads/pdd/")), (log_of(&c), String::new()));
++    add_to_log(&b, "b");
++    assert_eq!(save(&b), Ok(Saved::Pushed));
++}
++
++#[test]
++fn a_restore_that_stopped_halfway_ends_when_another_computer_went_on_from_that_save() {
++    let (dir, a) = project("halfway-newer");
++    write_records(&a);
++    save(&a).unwrap();
++    let b = computer(&dir, "b");
++    fs::create_dir_all(b.join("plan/pending.jsonl")).unwrap();
++    assert!(matches!(restore(&b), Err(NotDone::Failed(_))));
++    fs::remove_dir(b.join("plan/pending.jsonl")).unwrap();
++    for n in 0..3 {
++        add_to_log(&a, &n.to_string());
++        save(&a).unwrap();
++    }
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert_eq!(log_of(&b), log_of(&a));
++}
++
++#[test]
++fn a_file_that_is_no_record_of_an_operation_is_not_saved_as_one() {
++    let (dir, a) = project("no-record");
++    write_records(&a);
++    write(&a, "plan/ops/op2.json", op("op1"));
++    let why = save(&a).unwrap_err().to_string();
++    assert!(why.contains("plan/ops/op2.json"), "{why}");
++    assert_eq!(tip(&dir), "", "no computer could get this save back");
++}
++
++#[test]
++fn a_branch_that_is_gone_comes_back_and_newer_work_on_this_computer_stays() {
++    let (dir, a) = project("branch-gone");
++    write_records(&a);
++    let one = work_on(&a, "pdd/op1/1", "one");
++    work_on(&a, "pdd/op2/1", "two");
++    save(&a).unwrap();
++    let branches = refs(&a, "refs/heads/pdd/");
++    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(refs(&a, "refs/heads/pdd/"), branches);
++    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
++    assert_eq!(save(&a), Ok(Saved::NothingNew));
++
++    // With newer records and newer work on another branch, only the branch comes back.
++    add_to_log(&a, "newer");
++    work_on(&a, "pdd/op2/1", "newer");
++    let before = state(&a);
++    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(state(&a), before);
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    let b = computer(&dir, "b");
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert_eq!(git(&b, &["rev-parse", "pdd/op1/1"]), one);
++
++    // The driver deletes a branch itself, so a save without it is fine.
++    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
++    // On the other computer it goes away too, because an earlier save has it. One that no save ever had stays, and so does one that
++    // is checked out.
++    git(&b, &["branch", "-q", "pdd/mine", &one]);
++    git(&b, &["worktree", "add", "-q", ".pdd/work/op1-1", "pdd/op1/1"]);
++    assert_eq!(restore(&b), Ok(Restored::NewestAlready));
++    assert_eq!(git(&b, &["rev-parse", "pdd/op1/1"]), one);
++    git(&b, &["worktree", "remove", ".pdd/work/op1-1"]);
++    add_to_log(&a, "after that");
++    save(&a).unwrap();
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    let without_mine = refs(&b, "refs/heads/pdd/").replace(&format!("refs/heads/pdd/mine {one}\n"), "");
++    assert_eq!(without_mine, refs(&a, "refs/heads/pdd/"));
++    assert_eq!(git(&b, &["rev-parse", "pdd/mine"]), one);
++    git(&b, &["merge-base", "--is-ancestor", &one, "refs/pdd/records"]);
++}
++
++/// The record of `op1` in the phase `phase`. Without a base, its next session starts from the base branch.
++fn write_op1(repo: &Path, phase: u32, base: Option<&str>, unit: Option<&str>) {
++    let record = json!({
++        "operation": "op1", "kind": "k", "state": "Running", "retries_left": 1, "blocks": 0, "phase": phase, "base": base,
++        "unit": unit,
++    });
++    step_in_log(repo, "Running", phase);
++    write(repo, "plan/ops/op1.json", record.to_string());
++}
++
++#[test]
++fn a_branch_that_the_driver_deleted_to_start_again_stays_away_on_every_computer() {
++    let (dir, a) = project("start-again");
++    write_records(&a);
++    let main = git(&a, &["rev-parse", "main"]);
++    work_on(&a, "pdd/op1/1", "earlier phase");
++    create_worktree(&a, "op1", 2, "main").unwrap();
++    write_op1(&a, 2, Some(&main), None);
++    save(&a).unwrap();
++    let (b, c) = (computer(&dir, "b"), computer(&dir, "c"));
++    for other in [&b, &c] {
++        assert_eq!(restore(other), Ok(Restored::Restored));
++    }
++    let branches = refs(&a, "refs/heads/pdd/");
++
++    // What `start_again` of the driver does.
++    remove_worktree(&a, "op1", 2).unwrap();
++    add_to_log(&a, "start again");
++    write_op1(&a, 2, None, None);
++    let now = state(&a);
++    assert_eq!(restore(&a), Ok(Restored::NewestAlready), "no save came after the deletion");
++    assert_eq!(state(&a), now);
++    // The branch of the earlier phase is not deleted on purpose, so it comes back when it is lost.
++    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(state(&a), now);
++    create_worktree(&a, "op1", 2, "main").unwrap();
++    remove_worktree(&a, "op1", 2).unwrap();
++    save(&a).unwrap();
++
++    // A worktree can hold work, so it stays, and the error says what to do.
++    git(&b, &["worktree", "add", "-q", ".pdd/work/op1-2", "pdd/op1/2"]);
++    let before = state(&b);
++    let Err(NotDone::OtherRecords(why)) = restore(&b) else { panic!("the task of b cannot start") };
++    assert!(why.contains("pdd/op1/2") && why.contains(".pdd/work/op1-2"), "{why}");
++    assert_eq!(state(&b), before);
++    // Git still knows the worktree when only its folder is deleted.
++    fs::remove_dir_all(b.join(".pdd/work/op1-2")).unwrap();
++    for other in [&b, &c] {
++        assert_eq!(restore(other), Ok(Restored::Restored));
++        assert_eq!(refs(other, "refs/heads/pdd/"), refs(&a, "refs/heads/pdd/"));
++        create_worktree(other, "op1", 2, "main").unwrap();
++    }
++    assert_eq!(refs(&b, "refs/heads/pdd/"), branches);
++
++    // A save while a session starts can hold the record from before and the new branch.
++    create_worktree(&a, "op1", 2, "main").unwrap();
++    add_to_log(&a, "starts");
++    save(&a).unwrap();
++    let d = computer(&dir, "d");
++    assert_eq!(restore(&d), Ok(Restored::Restored));
++    assert_eq!(restore(&d), Ok(Restored::NewestAlready));
++    create_worktree(&d, "op1", 2, "main").unwrap();
++}
++
++#[test]
++fn a_lost_branch_of_a_step_of_a_unit_comes_back_also_when_its_record_has_no_base() {
++    let (_, a) = project("step-branch");
++    write_records(&a);
++    write_op1(&a, 1, None, Some("u"));
++    let one = work_on(&a, "pdd/op1/1", "one");
++    save(&a).unwrap();
++    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(git(&a, &["rev-parse", "pdd/op1/1"]), one);
++}
++
++#[test]
++fn an_old_name_of_a_branch_of_the_remote_in_a_clone_does_not_stop_a_restore() {
++    let (dir, a) = project("old-tracking");
++    write_records(&a);
++    for n in 0..3 {
++        git(&a, &["commit", "-q", "--allow-empty", "-m", &n.to_string()]);
++    }
++    git(&a, &["push", "-q", "origin", "main", "main:refs/heads/pdd/records/1"]);
++    let b = computer(&dir, "b");
++    let url = format!("file://{}", dir.join("remote").display());
++    git(&dir, &["clone", "-q", "--depth", "1", "--no-single-branch", &url, "shallow"]);
++    let c = dir.join("shallow");
++    assert!(matches!(save(&a), Err(NotDone::Failed(_))));
++    git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records/1"]);
++    for n in 0..3 {
++        add_to_log(&a, &n.to_string());
++        save(&a).unwrap();
++    }
++    // This clone has only the end of the saves, so a second fetch gets the others.
++    git(&c, &["fetch", "-q", "--depth", "1", "--refmap=", "origin", "pdd/records"]);
++    for clone in [&b, &c] {
++        let old = refs(clone, "refs/remotes/");
++        assert!(old.contains("refs/remotes/origin/pdd/records/1"), "{old}");
++        assert_eq!(restore(clone), Ok(Restored::Restored));
++        assert_eq!(log_of(clone), log_of(&a));
++        assert_eq!(refs(clone, "refs/remotes/"), old);
++    }
++}
++
++#[test]
++fn a_branch_that_only_a_save_of_this_computer_has_is_not_lost() {
++    // Whether an earlier save reached the remote.
++    for saved_before in [false, true] {
++        let (dir, a) = project(&format!("branch-only-sent-{saved_before}"));
++        write_records(&a);
++        if saved_before {
++            save(&a).unwrap();
++        }
++        let one = work_on(&a, "pdd/op1/1", "one");
++        save_that_fails(&dir, &a, "newest");
++        git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
++        assert_eq!(restore(&a), Ok(Restored::Restored), "{saved_before}");
++        assert_eq!(git(&a, &["rev-parse", "pdd/op1/1"]), one);
++        assert_eq!(save(&a), Ok(Saved::Pushed));
++    }
++
++    // The save reached the remote, and then somebody deleted the branch there and another computer saved the same records.
++    let (dir, a) = project("branch-other-history");
++    write_records(&a);
++    let one = work_on(&a, "pdd/op1/1", "one");
++    save(&a).unwrap();
++    git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records"]);
++    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
++    assert_eq!(restore(&a), Ok(Restored::Restored), "the remote has nothing, but this computer has its save");
++    git(&a, &["branch", "-q", "-D", "pdd/op1/1"]);
++    let b = computer(&dir, "b");
++    write_records(&b);
++    save(&b).unwrap();
++    let before = state(&a);
++    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the branch was lost without a word") };
++    let own = git(&a, &["rev-parse", "refs/pdd/records"]);
++    assert!(why.contains(&own) && why.contains("git update-ref -d refs/pdd/records"), "{why}");
++    assert_eq!(state(&a), before);
++    git(&a, &["merge-base", "--is-ancestor", &one, &own]);
++    git(&a, &["update-ref", "-d", "refs/pdd/records"]);
++    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
++}
++
++#[test]
++fn a_save_names_the_branch_on_the_remote_that_leaves_no_place_for_the_records() {
++    let (dir, a) = project("in-the-way");
++    write_records(&a);
++    let remote = dir.join("remote");
++    // Not in the way, also when the name looks like it.
++    git(&a, &["push", "-q", "origin", "main:refs/heads/pdd/records-of-mine", "main:refs/heads/x/pdd/records/1"]);
++    for name in ["pdd/records/1", "pdd/records/deep/er"] {
++        git(&a, &["push", "-q", "origin", &format!("main:refs/heads/{name}")]);
++        let Err(NotDone::Failed(why)) = save(&a) else { panic!("{name} is not in the way") };
++        assert!(why.contains(&format!("the remote has the branch {name},")), "{why}");
++        assert!(!why.contains("cannot lock ref"), "{why}");
++        git(&remote, &["update-ref", "-d", &format!("refs/heads/{name}")]);
++    }
++    // Another reason for a failed push stays as git gives it.
++    save_that_fails(&dir, &a, "more");
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++}
++
++#[test]
++fn a_restore_says_when_lost_records_are_only_in_the_last_save_and_the_remote_does_not_go_on_from_it() {
++    let (dir, a) = project("only-last");
++    write_records(&a);
++    save(&a).unwrap();
++    let last = git(&a, &["rev-parse", "refs/pdd/records"]);
++    git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records"]);
++    let b = computer(&dir, "b");
++    assert_eq!(restore(&b), Ok(Restored::NoBranch));
++    add_to_log(&b, "b");
++    assert_eq!(save(&b), Ok(Saved::Pushed));
++
++    delete_ignored(&a);
++    assert!(matches!(save(&a), Err(NotDone::OtherRecords(_))));
++    let before = state(&a);
++    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("nobody was told of the loss") };
++    assert!(why.contains(&last), "{why}");
++    assert_eq!(state(&a), before);
++    // The way out that the error names.
++    let command = why.split("run: ").nth(1).unwrap();
++    assert!(Command::new("sh").args(["-c", command]).current_dir(&a).status().unwrap().success());
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(log_of(&a), log_of(&b));
++
++    // Another computer went on from the last save. Then nothing is lost.
++    add_to_log(&b, "b again");
++    save(&b).unwrap();
++    delete_ignored(&a);
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(log_of(&a), log_of(&b));
++}
++
++#[test]
++fn a_shallow_clone_that_has_only_the_end_of_the_saves_restores_them() {
++    let (dir, a) = project("cut-off");
++    for n in 0..4 {
++        git(&a, &["commit", "-q", "--allow-empty", "-m", &n.to_string()]);
++    }
++    git(&a, &["push", "-q", "origin", "main"]);
++    write_records(&a);
++    let mut logs = vec![];
++    for n in 0..4 {
++        work_on(&a, "pdd/op1/1", &n.to_string());
++        add_to_log(&a, &n.to_string());
++        save(&a).unwrap();
++        logs.push(log_of(&a));
++    }
++    write(&a, "plan/operations/op1.toml", "id = \"op1\"\r\n");
++    let url = format!("file://{}", dir.join("remote").display());
++    let check = |b: &Path, name: &str| {
++        // The log of the first save, which the clone does not have.
++        write(b, "plan/events.jsonl", &logs[0]);
++        assert_eq!(restore(b), Ok(Restored::Restored), "{name}");
++        assert_eq!(plan(b), plan(&a), "{name}");
++        assert_eq!(refs(b, "refs/heads/pdd/"), refs(&a, "refs/heads/pdd/"), "{name}");
++        assert_eq!(restore(b), Ok(Restored::NewestAlready), "{name}");
++    };
++    for depth in ["1", "2", "3"] {
++        let name = format!("all-{depth}");
++        git(&dir, &["clone", "-q", "--depth", depth, "--no-single-branch", &url, &name]);
++        check(&dir.join(&name), &name);
++    }
++    let fetched = |name: &str| {
++        git(&dir, &["clone", "-q", "--depth", "1", &url, name]);
++        git(&dir.join(name), &["fetch", "-q", "--depth", "1", "origin", "pdd/records"]);
++        dir.join(name)
++    };
++    check(&fetched("fetched"), "fetched");
++    // The clone has the end of the saves from before the last one.
++    let b = fetched("before-the-last");
++    add_to_log(&a, "last");
++    save(&a).unwrap();
++    check(&b, "before-the-last");
++    add_to_log(&b, "b");
++    assert_eq!(save(&b), Ok(Saved::Pushed));
++}
++
++#[test]
++fn a_save_that_arrives_late_is_not_the_save_of_another_computer() {
++    let (dir, a) = project("late");
++    let remote = dir.join("remote");
++    let hook = |text: &str| {
++        write(&remote, "hooks/pre-receive", format!("#!/bin/sh\n{text}\n"));
++        fs::set_permissions(remote.join("hooks/pre-receive"), fs::Permissions::from_mode(0o755)).unwrap();
++    };
++    let sent = || -> Vec<String> {
++        refs(&a, "refs/pdd/records-sent/").lines().map(|l| l.rsplit(' ').next().unwrap().to_string()).collect()
++    };
++    let fails = |text: &str| {
++        let before = sent();
++        add_to_log(&a, text);
++        hook("exit 1");
++        assert!(matches!(save(&a), Err(NotDone::Failed(_))));
++        fs::remove_file(remote.join("hooks/pre-receive")).unwrap();
++        let new = sent().into_iter().find(|s| !before.contains(s)).unwrap();
++        // The remote has the commit now, and its branch moves later.
++        git(&a, &["push", "-q", "origin", &format!("{new}:refs/late/{new}")]);
++        new
++    };
++    let parent = || git(&remote, &["rev-parse", "pdd/records^1"]);
++    write_records(&a);
++    save(&a).unwrap();
++
++    // The first one arrives while the next save goes out.
++    let first = fails("one");
++    add_to_log(&a, "two");
++    hook(&format!("env -u GIT_QUARANTINE_PATH git update-ref refs/heads/pdd/records {first}"));
++    // Only once: the hook takes itself away.
++    let text = fs::read_to_string(remote.join("hooks/pre-receive")).unwrap();
++    hook(&format!("rm '{}'\n{}", remote.join("hooks/pre-receive").display(), text.lines().last().unwrap()));
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    assert_eq!((parent(), sent()), (first, vec![]));
++
++    // Two were sent, and the older one arrives. That is no reason to restore something, and the next save goes on from it.
++    for restore_first in [true, false] {
++        let (older, newer) = (fails("three"), fails("four"));
++        assert_eq!(sent().len(), 2);
++        assert!(older != newer);
++        git(&remote, &["update-ref", "refs/heads/pdd/records", &older]);
++        if restore_first {
++            assert_eq!(restore(&a), Ok(Restored::NewestAlready));
++        }
++        assert_eq!(save(&a), Ok(Saved::Pushed));
++        assert_eq!((parent(), sent()), (older, vec![]));
++    }
++    let b = computer(&dir, "b");
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert_eq!(log_of(&b), log_of(&a));
++}
++
++/// Whether the test `name` goes on here. Its stand-in for ssh is in the settings of the repository. These variables of the
++/// developer would come first, and settings such as `ssh.variant` would change what git does with it. So the test runs once more in
++/// a process without them, and only that one goes on.
++fn runs_without_ssh_settings(name: &str) -> bool {
++    const CHILD: &str = "PDD_TEST_WITHOUT_SSH_SETTINGS";
++    if std::env::var_os(CHILD).is_some() {
++        return true;
++    }
++    let mut child = Command::new(std::env::current_exe().unwrap());
++    for variable in ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT"] {
++        child.env_remove(variable);
++    }
++    child.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
++    let out = child.args(["--exact", name, "--nocapture"]).env(CHILD, "1").output().unwrap();
++    let text = String::from_utf8_lossy(&out.stdout);
++    // A wrong name would run no test, and that is no error for the test program.
++    assert!(out.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&out.stderr));
++    false
++}
++
++/// A program in the place of ssh. It writes down its arguments and runs the command for the other computer on this one.
++/// `first` runs before that.
++fn stand_in_for_ssh(dir: &Path, name: &str, first: &str) -> (PathBuf, PathBuf) {
++    let (program, log) = (dir.join("bin").join(name), dir.join(format!("{name}.log")));
++    let text = format!(
++        "#!/bin/sh\n{first}\necho \"$*\" >> '{}'\nfor last; do :; done\ncase \" $* \" in *' -G '*) exit 0;; esac\neval \"$last\"\n",
++        log.display()
++    );
++    write(dir, &format!("bin/{name}"), text);
++    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
++    (program, log)
++}
++
++#[test]
++fn over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end() {
++    if !runs_without_ssh_settings("over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end") {
++        return;
++    }
++    let (dir, a) = project("ssh");
++    git(&a, &["remote", "set-url", "origin", &format!("ssh://host{}", dir.join("remote").display())]);
++    write_records(&a);
++    // A script of the user can have any name. One of them takes only a host and a command, so an option would break it.
++    let only_host = "case $1 in -*) exit 1;; esac";
++    // A command can start with `exec`, because git hands it to a shell.
++    for (name, start, first, gets_options) in [
++        ("ssh", "", "", true),
++        ("my-script", "", "", true),
++        ("with-exec", "exec ", "", true),
++        ("only-host", "", only_host, false),
++        ("only-host-with-exec", "exec ", only_host, false),
++    ] {
++        let (program, log) = stand_in_for_ssh(&dir, name, first);
++        let mine = if gets_options { " -i my-key" } else { "" };
++        git(&a, &["config", "core.sshCommand", &format!("{start}'{}'{mine}", program.display())]);
++        add_to_log(&a, name);
++        assert_eq!(save(&a), Ok(Saved::Pushed), "{name}");
++        let calls = fs::read_to_string(log).unwrap();
++        assert!(calls.contains("git-receive-pack"), "{calls}");
++        for call in calls.lines() {
++            assert_eq!(call.starts_with("-i my-key "), gets_options, "{call}");
++            for option in ["BatchMode=yes", "ConnectTimeout=", "ServerAliveInterval="] {
++                assert_eq!(call.contains(option), gets_options, "{call}");
++            }
++        }
++    }
++}
++
++#[test]
++fn a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_it_changes_anything() {
++    if !runs_without_ssh_settings(
++        "a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_it_changes_anything",
++    ) {
++        return;
++    }
++    let (dir, a) = project("partial");
++    write_records(&a);
++    work_on(&a, "pdd/op1/1", "one");
++    save(&a).unwrap();
++    let old = log_of(&a);
++    add_to_log(&a, "more");
++    save(&a).unwrap();
++    let remote = dir.join("remote");
++    git(&remote, &["config", "uploadpack.allowFilter", "true"]);
++    git(&remote, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
++    let (program, log) = stand_in_for_ssh(&dir, "ssh", "");
++    let (setting, url) = (format!("core.sshCommand={}", program.display()), format!("ssh://host{}", remote.display()));
++    // The plain `git fetch` of a person leaves the commits of the save here, without their files.
++    for (name, refs) in
++        [("new", "+refs/heads/main:refs/remotes/origin/main"), ("fetched", "+refs/heads/*:refs/remotes/origin/*")]
++    {
++        let clone =
++            ["clone", "-q", "--filter=blob:none", "--single-branch", "--branch", "main", "-c", &setting, &url, name];
++        git(&dir, &clone);
++        let b = dir.join(name);
++        git(&b, &["fetch", "-q", "origin", refs]);
++        // An older version of a record. Git compares it with the earlier saves.
++        write(&b, "plan/events.jsonl", &old);
++        fs::remove_file(&log).unwrap();
++        assert_eq!(restore(&b), Ok(Restored::Restored), "{name}");
++        let calls = fs::read_to_string(&log).unwrap();
++        assert!(calls.contains("git-upload-pack"), "{calls}");
++        for call in calls.lines() {
++            assert!(call.contains("BatchMode=yes") && call.contains("ServerAliveInterval="), "{name}: {call}");
++        }
++        assert_eq!(log_of(&b), log_of(&a));
++        assert_eq!(plan(&b)["plan/ops/op1.json"], op("op1").as_bytes());
++
++        // Another computer saves. This one only asks the remote, in the same quiet way.
++        add_to_log(&a, &format!("after {name}"));
++        save(&a).unwrap();
++        add_to_log(&b, "mine");
++        fs::remove_file(&log).unwrap();
++        assert!(matches!(save(&b), Err(NotDone::OtherRecords(_))));
++        for call in fs::read_to_string(&log).unwrap().lines() {
++            assert!(call.contains("BatchMode=yes"), "{name}: {call}");
++        }
++    }
++}
++
++#[test]
++fn a_partial_clone_needs_no_connection_for_each_earlier_save_or_record() {
++    if !runs_without_ssh_settings("a_partial_clone_needs_no_connection_for_each_earlier_save_or_record") {
++        return;
++    }
++    let (dir, a) = project("connections");
++    let remote = dir.join("remote");
++    git(&remote, &["config", "uploadpack.allowFilter", "true"]);
++    git(&remote, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
++    write_records(&a);
++    let old = log_of(&a);
++    save(&a).unwrap();
++    let (program, log) = stand_in_for_ssh(&dir, "ssh", "");
++    let (setting, url) = (format!("core.sshCommand={}", program.display()), format!("ssh://host{}", remote.display()));
++    let mut calls = vec![];
++    for saves in [2, 12] {
++        for n in 0..saves {
++            add_to_log(&a, &format!("{saves} {n}"));
++            write(&a, &format!("plan/ops/of-{saves}-{n}.json"), op(&format!("of-{saves}-{n}")));
++            write_running(&a, n);
++            work_on(&a, "pdd/op1/1", &format!("{saves} {n}"));
++            save(&a).unwrap();
++        }
++        // One clone has the commits of the saves already, and the other one does not.
++        for (name, single) in [("fetched", "--no-single-branch"), ("new", "--single-branch")] {
++            let name = format!("{name}-{saves}");
++            git(&dir, &["clone", "-q", "--filter=blob:none", single, "-c", &setting, &url, &name]);
++            let b = dir.join(&name);
++            write(&b, "plan/events.jsonl", &old);
++            // The record of an earlier save as a restore writes it. So this one reads that record in every save.
++            write(&b, "plan/ops/op1.json", without_mark(0));
++            // No save lists this branch, so the restore reads the lists of all of them.
++            git(&b, &["branch", "-q", "pdd/mine", "main"]);
++            fs::remove_file(&log).unwrap();
++            assert_eq!(restore(&b), Ok(Restored::Restored), "{name}");
++            assert_eq!(git(&b, &["rev-parse", "pdd/mine"]), git(&b, &["rev-parse", "main"]));
++            assert_eq!(plan(&b).len(), plan(&a).len());
++            assert_eq!(fs::read_to_string(b.join("plan/ops/op1.json")).unwrap(), without_mark(saves - 1));
++            calls.push(fs::read_to_string(&log).unwrap().lines().count());
++        }
++    }
++    assert_eq!(calls[..2], calls[2..], "the number of connections grows with the saves: {calls:?}");
++}
++
++#[test]
++fn a_file_of_the_project_in_plan_is_no_record_and_stops_no_restore() {
++    let (dir, a) = project("own-files");
++    for path in ["plan/notes.md", "plan/ops/readme.md", "plan/drawings/one.json"] {
++        write(&a, path, "old\n");
++        git(&a, &["add", "-f", path]);
++    }
++    git(&a, &["commit", "-qm", "notes"]);
++    write_records(&a);
++    save(&a).unwrap();
++    write(&a, "plan/notes.md", "new\n");
++    git(&a, &["commit", "-qam", "newer notes"]);
++    git(&a, &["push", "-q", "origin", "main"]);
++    let b = computer(&dir, "b");
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert_eq!(fs::read(b.join("plan/notes.md")).unwrap(), b"new\r\n");
++    assert_eq!(fs::read(b.join("plan/events.jsonl")).unwrap(), fs::read(a.join("plan/events.jsonl")).unwrap());
++}
++
++#[test]
++fn a_restore_does_not_move_a_branch_under_the_worktree_of_a_session() {
++    let (dir, a) = project("worktree");
++    write_records(&a);
++    work_on(&a, "pdd/op1/1", "one");
++    git(&a, &["worktree", "add", "-q", ".pdd/work/op1-1", "pdd/op1/1"]);
++    save(&a).unwrap();
++    let b = computer(&dir, "b");
++    restore(&b).unwrap();
++    let two = work_on(&b, "pdd/op1/1", "two");
++    save(&b).unwrap();
++    let before = state(&a);
++    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the branch moved") };
++    assert!(why.contains("pdd/op1/1") && why.contains(".pdd/work/op1-1"), "{why}");
++    assert_eq!(state(&a), before);
++    // Without the folder, no work can get lost there.
++    fs::remove_dir_all(a.join(".pdd/work/op1-1")).unwrap();
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(git(&a, &["rev-parse", "pdd/op1/1"]), two);
++
++    // A branch without a commit can be checked out too.
++    let c = computer(&dir, "c");
++    git(&c, &["symbolic-ref", "HEAD", "refs/heads/pdd/op1/1"]);
++    assert!(matches!(restore(&c), Err(NotDone::OtherRecords(_))));
++}
++
++/// The state of a unit in an entry of the log.
++fn unit_state(start: &str, commit: &str) -> Value {
++    let at = json!({ "stage": "Code", "text": 1, "approved": false, "rounds_left": 1, "send_backs_left": 1 });
++    json!({ "loop": at, "start": start, "commit": commit, "step": 1, "reasons": [], "not_reviewed": [] })
++}
++
++#[test]
++fn a_save_carries_the_commits_that_the_log_names_for_a_unit_before_its_branches_move() {
++    let (dir, a) = project("unit-log");
++    let old = work_on(&a, "pdd/unit/u", "old");
++    let commit = |parent: &str, text: &str| git(&a, &["commit-tree", "main^{tree}", "-p", parent, "-m", text]);
++    let (replaced, new, statements) = (commit(&old, "replaced"), commit(&old, "new"), commit(&old, "statements"));
++    let gone = "1".repeat(40);
++    let log = |commit: &str| {
++        let mut state = unit_state(&old, commit);
++        (state["statements"], state["base"]) = (json!(statements), json!(gone));
++        add_entry(&a, json!({ "type": "unit", "unit": "u", "state": state }));
++    };
++    log(&replaced);
++    log(&new);
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    let parents = git(&dir.join("remote"), &["rev-parse", "pdd/records^@"]);
++    let mut extra = [new.as_str(), &statements];
++    extra.sort();
++    assert_eq!(parents.lines().collect::<Vec<_>>(), [&old, extra[0], extra[1]], "only the newest entry counts");
++    // The next save has them in its history already.
++    write(&a, "plan/pending.jsonl", "{}\n");
++    let first = git(&dir.join("remote"), &["rev-parse", "pdd/records"]);
++    save(&a).unwrap();
++    assert_eq!(git(&dir.join("remote"), &["rev-parse", "pdd/records^@"]), format!("{first}\n{old}"));
++    fs::remove_dir_all(&a).unwrap();
++
++    let b = computer(&dir, "b");
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert_eq!(git(&b, &["rev-parse", "pdd/unit/u"]), old);
++    for commit in [&new, &statements] {
++        git(&b, &["branch", "-f", "--no-track", "pdd/unit/v", commit]);
++    }
++}
++
++#[test]
++fn a_computer_that_lost_all_its_records_does_not_save_that() {
++    let (dir, a) = project("empty");
++    write_records(&a);
++    save(&a).unwrap();
++    let (records, before) = (plan(&a), tip(&dir));
++    let lose = || {
++        for path in ["plan/events.jsonl", "plan/pending.jsonl", "plan/ops/op1.json", "plan/answers/op1.json"] {
++            fs::remove_file(a.join(path)).unwrap();
++        }
++    };
++    lose();
++    let Err(NotDone::OtherRecords(why)) = save(&a) else { panic!("it saved the loss") };
++    assert!(why.contains("Get the saved records back first"), "{why}");
++    assert_eq!(tip(&dir), before);
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(plan(&a), records);
++    // The way out also works when somebody deleted the branch on the remote.
++    lose();
++    git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records"]);
++    assert!(matches!(save(&a), Err(NotDone::OtherRecords(_))));
++    assert_eq!(restore(&a), Ok(Restored::Restored));
++    assert_eq!(plan(&a), records);
++}
++
++/// Put one entry into nested trees, as somebody who wants to do harm can: git itself would refuse some of these names.
++fn tree_with(repo: &Path, mode: &str, path: &str, blob: &str) -> String {
++    let mut parts = path.rsplit('/');
++    let mut tree = git_reads(repo, &["mktree"], format!("{mode} blob {blob}\t{}\n", parts.next().unwrap()).as_bytes());
++    for part in parts {
++        tree = git_reads(repo, &["mktree"], format!("040000 tree {tree}\t{part}\n").as_bytes());
++    }
++    tree
++}
++
++#[test]
++fn a_branch_that_somebody_else_wrote_is_refused_before_anything_is_written() {
++    let (dir, a) = project("hostile");
++    let blob = |text: &str| git_reads(&a, &["hash-object", "-w", "--stdin"], text.as_bytes());
++    let main = git(&a, &["rev-parse", "main"]);
++    let push = |mode: &str, path: &str, list: &str, content: &str| {
++        let nested = tree_with(&a, mode, path, &blob(content));
++        let entries = git(&a, &["ls-tree", &nested]);
++        let entries = format!("{entries}\n100644 blob {}\tbranches-of-pdd\n", blob(list));
++        let tree = git_reads(&a, &["mktree"], entries.as_bytes());
++        let commit = git(&a, &["commit-tree", &tree, "-p", &main, "-m", "x"]);
++        git(&a, &["push", "-q", "--force", "origin", &format!("{commit}:refs/heads/pdd/records")]);
++    };
++    let (good, good_record) = ("plan/ops/a.json", op("a"));
++    let pair = format!("{main} pdd/x\n{main} pdd/x-y\n{main} pdd/x/1/2\n");
++    let cases = [
++        ("100644", "plan/../../outside", String::new(), "outside"),
++        ("100644", "plan/ops/../../.git/config", String::new(), "config"),
++        ("100644", "outside", String::new(), "outside"),
++        ("100644", "plan/.git/config", String::new(), "config"),
++        ("100644", "plan/operations/op2.toml", String::new(), "op2"),
++        ("100644", "plan/notes.md", String::new(), "notes"),
++        ("100644", "plan/Lock", String::new(), "Lock"),
++        ("100644", "plan/controls.json", String::new(), "controls"),
++        ("120000", good, String::new(), "a link"),
++        ("100644", good, format!("{main} main\n"), "\"main\""),
++        ("100644", good, format!("{main} pdd/../main\n"), "pdd/../main"),
++        ("100644", good, format!("{main} pdd/records\n"), "pdd/records"),
++        ("100644", good, format!("{} pdd/x\n", "1".repeat(40)), "pdd/x"),
++        ("100644", good, pair, "pdd/x and another one"),
++    ];
++    let b = computer(&dir, "b");
++    let before = state(&b);
++    for (mode, path, list, named) in &cases {
++        push(mode, path, list, if *path == good { &good_record } else { "../../outside" });
++        let end = restore(&b);
++        let Err(NotDone::Refused(why)) = end else { panic!("{path} {list}: {end:?}") };
++        assert!(why.contains(named), "{why}");
++        assert_eq!(state(&b), before, "{path} {list}");
++    }
++    // The path is fine, but the driver would use a part of the record for a path, as an option of git or to stop a process.
++    let option = format!("--output={}", dir.join("outside").display());
++    let repair = |base: &str, id: &str, wait: &str, unit: &str| {
++        let tasks = json!([{ "id": id, "text": "" }]);
++        json!([{ "repair": "split", "why": "", "cause": "", "base": base, "tasks": tasks, "waits": [wait], "units": [unit] }])
++    };
++    let postponed =
++        |id: &str, after: &str| json!([{ "id": id, "finding": "", "reason": "", "due": "", "after": [after] }]);
++    for (field, value, named) in [
++        ("operation", json!("../../../outside"), "outside"),
++        ("operation", json!("b"), "another operation"),
++        ("state", json!(1), "not the record"),
++        ("base", json!(option), "--output"),
++        ("last_commit", json!(option), "--output"),
++        ("repairs", repair(&option, "x", "y", "z"), "--output"),
++        ("repairs", repair(&main, "../../outside", "y", "z"), "outside"),
++        ("repairs", repair(&main, "x", "../../outside", "z"), "outside"),
++        ("repairs", repair(&main, "x", "y", "../../outside"), "outside"),
++        ("postponed", postponed("../../outside", "x"), "outside"),
++        ("postponed", postponed("x", "../../outside"), "outside"),
++        ("unit", json!("../../outside"), "outside"),
++        ("phase", json!(3), "does not fit the log"),
++        ("worktree", json!(b.join(".pdd/work/..")), "no folder of its sessions"),
++        ("worktree", json!(b.join(".pdd/work/b-1")), "no folder of its sessions"),
++        ("worktree", json!(dir.join("a-1")), "no folder of its sessions"),
++    ] {
++        let mut record: serde_json::Value = serde_json::from_str(&good_record).unwrap();
++        record[field] = value;
++        push("100644", good, "", &record.to_string());
++        let end = restore(&b);
++        let Err(NotDone::Refused(why)) = end else { panic!("{record}: {end:?}") };
++        assert!(why.contains(good) && why.contains(named), "{why}");
++        assert_eq!(state(&b), before, "{record}");
++    }
++    // The driver reads the log in several ways: each entry or only the newest, of each type or only of one, with both line ends.
++    let log_with = |entries: &[Value]| {
++        let log = dir.join("log");
++        let _ = fs::remove_file(&log);
++        for entry in entries {
++            append_record(&log, entry).unwrap();
++        }
++        fs::read_to_string(log).unwrap()
++    };
++    let unit = |field: &str, value: &Value| {
++        let mut state = unit_state(&main, &main);
++        state[field] = value.clone();
++        json!({ "type": "unit", "unit": "u", "state": state })
++    };
++    let good_unit = unit("yes_at", &json!(main));
++    let bad = unit("yes_at", &json!(option));
++    let other = json!({ "type": "other", "unit": "u", "state": { "yes_at": option } });
++    let mut logs: Vec<(String, &str)> = ["start", "commit", "statements", "yes_at", "base"]
++        .map(|field| (log_with(&[unit(field, &json!(option))]), "--output"))
++        .into();
++    logs.extend([
++        (log_with(std::slice::from_ref(&bad)).replace('\n', "\r\n"), "--output"),
++        (log_with(&[bad.clone(), good_unit.clone()]), "--output"),
++        (log_with(&[other]), "--output"),
++        // A person adds the end that is missing.
++        (log_with(&[good_unit.clone(), bad]).trim_end().to_string(), "--output"),
++        (log_with(&[json!({ "type": "unit", "unit": "../../outside", "state": unit_state(&main, &main) })]), "outside"),
++        (log_with(&[json!({ "type": "unit", "unit": "u", "state": { "start": main, "commit": main } })]), "unit 'u'"),
++        (log_with(&[unit("commit", &json!(1))]), "unit 'u'"),
++        ("no entry\n".to_string(), "line 1"),
++        (log_with(&[good_unit.clone(), good_unit.clone()]).lines().last().unwrap().to_string() + "\n", "hash chain"),
++    ]);
++    for (log, named) in &logs {
++        push("100644", "plan/events.jsonl", "", log);
++        let end = restore(&b);
++        let Err(NotDone::Refused(why)) = end else { panic!("{log}: {end:?}") };
++        assert!(why.contains("plan/events.jsonl") || why.contains("the log"), "{why}");
++        assert!(why.contains(named) && !why.contains("/plan/events.jsonl"), "{why}");
++        assert_eq!(state(&b), before, "{log}");
++    }
++    for (path, content) in [
++        ("plan/answers/op1.json", "no answer".to_string()),
++        ("plan/answers/op1.json", json!({ "operation": "op2", "block": 1, "text": "" }).to_string()),
++        ("plan/answers/u.decision", json!({ "unit": "u", "text": 1, "decision": "burn" }).to_string()),
++        ("plan/answers/u.decision", json!({ "unit": "v", "text": 1, "decision": "approve" }).to_string()),
++    ] {
++        push("100644", path, "", &content);
++        let end = restore(&b);
++        let Err(NotDone::Refused(why)) = end else { panic!("{content}: {end:?}") };
++        assert!(why.contains(path), "{why}");
++        assert_eq!(state(&b), before, "{content}");
++    }
++
++    assert!(!dir.join("outside").exists());
++    // Any word of a command line can be in this field. The next run would stop each process with it.
++    let mut record = running(0, Some("sleep"));
++    record.state = "Planned".into();
++    (record.operation, record.base, record.last_commit) = ("a".into(), Some(main.clone()), Some(main.clone()));
++    record.worktree = Some("/another/computer/.pdd/work/a-1".into());
++    push("100644", good, &format!("{main} pdd/x\n"), &serde_json::to_string(&record).unwrap());
++    assert_eq!(restore(&b), Ok(Restored::Restored), "the same branch without the harm is fine");
++    record.running = None;
++    assert_eq!(load_record(&b, "a").unwrap(), Some(record));
++}
++
++#[test]
++fn a_log_with_both_line_ends_and_a_decision_about_a_unit_come_back() {
++    let (dir, a) = project("good-log");
++    write_records(&a);
++    let main = git(&a, &["rev-parse", "main"]);
++    let mut state = unit_state(&main, &main);
++    state["yes_at"] = json!(main);
++    add_entry(&a, json!({ "type": "unit", "unit": "u", "state": state }));
++    write(&a, "plan/answers/u.decision", json!({ "unit": "u", "text": 1, "decision": "approve" }).to_string());
++    assert!(log_of(&a).windows(2).any(|w| w == b"\r\n"));
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++    let b = computer(&dir, "b");
++    assert_eq!(restore(&b), Ok(Restored::Restored));
++    assert_eq!(log_of(&b), log_of(&a));
++    assert_eq!(plan(&b)["plan/answers/u.decision"], plan(&a)["plan/answers/u.decision"]);
++}
++
++#[test]
++fn a_save_refuses_what_no_computer_could_get_back() {
++    let (dir, a) = project("no-way-back");
++    write_records(&a);
++    let refused = |named: &str| {
++        let Err(NotDone::Failed(why)) = save(&a) else { panic!("it saved {named}") };
++        assert!(why.contains(named), "{why}");
++        assert_eq!(tip(&dir), "");
++    };
++    let good = log_of(&a);
++    write(&a, "plan/events.jsonl", [&good[..], b"no entry\n"].concat());
++    refused("plan/events.jsonl: line 3");
++    write(&a, "plan/events.jsonl", good);
++    write(&a, "plan/ops/op1.json", without_mark(1));
++    refused("the log does not");
++    step_in_log(&a, "Running", 1);
++    assert_eq!(save(&a), Ok(Saved::Pushed));
++}
++
++#[test]
++fn a_branch_with_a_name_below_that_of_a_deleted_one_comes_to_the_other_computer() {
++    // The names before and after. Git cannot hold both at the same time.
++    for (n, (old, new)) in [("pdd/x", "pdd/x/1"), ("pdd/x/1", "pdd/x")].into_iter().enumerate() {
++        let (dir, a) = project(&format!("below-{n}"));
++        write_records(&a);
++        work_on(&a, old, "old");
++        save(&a).unwrap();
++        let (b, c) = (computer(&dir, "b"), computer(&dir, "c"));
++        for other in [&b, &c] {
++            restore(other).unwrap();
++        }
++        git(&a, &["branch", "-q", "-D", old]);
++        work_on(&a, new, "new");
++        let now = state(&a);
++        assert_eq!(restore(&a), Ok(Restored::NewestAlready), "the old name is not lost");
++        assert_eq!(state(&a), now);
++        assert_eq!(save(&a), Ok(Saved::Pushed));
++
++        if new == "pdd/x" {
++            // It stops after the deletion of the old name, and the next call goes on.
++            let lock = b.join(".git/refs/heads/pdd/x.lock");
++            fs::write(&lock, "").unwrap();
++            assert!(matches!(restore(&b), Err(NotDone::Failed(_))));
++            assert_eq!(refs(&b, "refs/heads/pdd/"), "");
++            fs::remove_file(&lock).unwrap();
++        }
++        assert_eq!(restore(&b), Ok(Restored::Restored));
++        assert_eq!(refs(&b, "refs/heads/pdd/"), refs(&a, "refs/heads/pdd/"));
++        assert_eq!(restore(&b), Ok(Restored::NewestAlready));
++
++        // A branch that stays, because it is checked out. The error names it, and nothing changes.
++        git(&c, &["worktree", "add", "-q", ".pdd/work/mine", old]);
++        let before = state(&c);
++        let Err(NotDone::OtherRecords(why)) = restore(&c) else { panic!("git held both names") };
++        assert!(why.contains(&format!("the branch {old} on this computer")) && why.contains(new), "{why}");
++        assert_eq!(state(&c), before);
++    }
++
++    // A local branch that no save knows, and one that is not below `pdd/`.
++    for (n, mine) in ["pdd/op1", "pdd"].into_iter().enumerate() {
++        let (dir, a) = project(&format!("above-{n}"));
++        write_records(&a);
++        work_on(&a, "pdd/op1/1", "one");
++        save(&a).unwrap();
++        let b = computer(&dir, "b");
++        git(&b, &["branch", "-q", mine, "main"]);
++        let before = state(&b);
++        let Err(NotDone::OtherRecords(why)) = restore(&b) else { panic!("git held both names") };
++        assert!(why.contains(&format!("the branch {mine} on this computer")), "{why}");
++        assert_eq!(state(&b), before);
++        git(&b, &["branch", "-q", "-D", mine]);
++        assert_eq!(restore(&b), Ok(Restored::Restored));
++    }
++}
++
++#[test]
++fn a_link_among_the_records_of_this_computer_is_an_error() {
++    let (dir, a) = project("local-link");
++    write_records(&a);
++    save(&a).unwrap();
++    let b = computer(&dir, "b");
++    fs::create_dir(dir.join("elsewhere")).unwrap();
++    symlink(dir.join("elsewhere"), b.join("plan/ops")).unwrap();
++    assert!(restore(&b).unwrap_err().to_string().contains("plan/ops"));
++    assert!(save(&b).unwrap_err().to_string().contains("plan/ops"));
++    assert_eq!(fs::read_dir(dir.join("elsewhere")).unwrap().count(), 0);
++}

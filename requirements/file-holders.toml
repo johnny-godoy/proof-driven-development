@@ -1,0 +1,94 @@
+unit = "file-holders"
+goal = "Decide whose files block a task or a unit that wants to start. Two pieces of work must never change the same file at the same time, and two pieces of work must never wait for each other for ever because of a reservation."
+confirmed = "2026-12-27"
+out_of_scope = [
+    "Whether two lists of files overlap. That is proved already.",
+    "How many sessions run at once. That is proved already.",
+    "The order of the tasks.",
+    "A circle of waits that starts when you edit the files of a running task. pdd finds it and names the tasks, as today.",
+    "A command that cancels a whole unit. It does not exist yet.",
+]
+
+[[requirement]]
+id = "R1"
+text = "A task holds the files that it changes and the files that it reads, from its first session."
+example = "\"add-search\" started, so nobody else may change its files."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R2"
+text = "A finished task holds its files until you merge it."
+example = "\"add-search\" is done and waits for your merge. A task that needs the same file still waits."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R3"
+text = "A blocked task holds its files too."
+example = "\"add-search\" asked you a question. Its files stay held until you answer and it is merged."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R4"
+text = "A merged task holds nothing."
+example = "You merged \"add-search\", so the next task may change its files."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R5"
+text = "A cancelled task holds nothing, from that moment."
+example = "You cancel \"add-search\", and the next task starts at once."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R6"
+text = "A task never waits for its own files, and the steps of one unit never wait for each other."
+example = "A second attempt of \"add-search\" starts although the first one took the files."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R7"
+text = "A task that you open again reserves its files at once, if everything before it is finished."
+example = "You open \"add-search\" again, and a new task may not take its files first."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R8"
+text = "If something before it is not finished, it reserves nothing."
+example = "\"add-search\" builds on \"add-index\", which is open again too. \"add-search\" reserves nothing until \"add-index\" is merged."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R9"
+text = "A reservation does not stop work that took or reserved its files earlier."
+example = "\"fix-typo\" already works on the file when you open \"add-search\" again. \"fix-typo\" goes on, and \"add-search\" waits for it."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R10"
+text = "So two pieces of work never both wait for a reservation of the other."
+example = "Of \"fix-typo\" and \"add-search\", the one that was first can always go on."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R11"
+text = "Deleting the file of a started task does not free its files."
+example = "You remove \"add-search\" from the plan while it works. Its files stay held until you cancel or merge it."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R12"
+text = "When you change the file list of a started task, it keeps the old files and gets the new ones at its next start."
+example = "You replace \"a.rs\" with \"b.rs\" in the list. \"a.rs\" stays held until the merge."
+from = "Round 1, The rules, all together"
+
+[[requirement]]
+id = "R13"
+text = "A unit holds its files without a break, from its first step until you merge its code. Only the merge of its code frees them."
+example = "You merged the statements of \"bookings\", and the first session for its code did not start yet. A new task that wants to change the spec of \"bookings\" waits."
+from = "Round 1, A unit between its two merges"
+
+[[requirement]]
+id = "R14"
+text = "A finished and merged unit that you open again reserves nothing. It takes its files only when its next session starts."
+example = "You open \"bookings\" again while all sessions are busy. A new task that changes a file of \"bookings\" gets the next free session. \"bookings\" waits until you merge that task."
+from = "Round 1, A finished unit that you open again"

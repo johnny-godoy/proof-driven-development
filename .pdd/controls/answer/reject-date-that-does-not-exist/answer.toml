@@ -1,0 +1,9 @@
+operation = "op-7"
+block = 6
+text = "Use ISO 8601."
+
+[[findings]]
+number = 1
+decision = "deferred"
+reason = "later"
+due = "2027-02-30"
