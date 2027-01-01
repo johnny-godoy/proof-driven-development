@@ -1,0 +1,7 @@
+unit = "library"
+expect = "one_book_more_than_the_limit.rs: survivor"
+
+[[edit]]
+file = "statements/library/at_the_limit_refuses.rs"
+old = "member.books >= limit ==>"
+new = "member.books > limit ==>"

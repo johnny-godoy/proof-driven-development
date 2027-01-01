@@ -1,0 +1,13 @@
+# The pinned tools of the proofs. CI installs exactly these and checks the hashes.
+# A change here changes what counts as proved, so the owner approves it.
+
+[verus]
+version = "0.2026.12.13.c2ee748"
+url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.13.c2ee748/verus-0.2026.12.13.c2ee748-x86-linux.zip"
+sha256 = "89abcab3d7c28414c3f6b8a438e67a5d1f45d4432e67a6f565130be60d76e865"
+rust_toolchain = "1.100.1-x86_64-unknown-linux-gnu"
+z3 = "4.16.0"            # shipped inside the Verus zip
+timeout_seconds = 600
+
+[python]
+version = ">=3.11"       # the scripts use the standard library only (tomllib)

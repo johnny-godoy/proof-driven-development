@@ -1,0 +1,6 @@
+[budgets.retries]
+code = 2
+
+[plan]
+planner = false
+max_new_tasks = 2

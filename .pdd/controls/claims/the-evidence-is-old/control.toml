@@ -1,0 +1,12 @@
+# The record is about other code, so the proof in it counts no more.
+expect = 'the evidence is old'
+record = { verified = "the hash of older code", tested = "", verifier = "pass", tests = {} }
+[files]
+"claims/control.toml" = '''
+claim = "A claim."
+source = "requirements/library.toml"
+[[part]]
+name = "rule"
+says = "Something."
+proof = "statements/library/debt_refuses_every_book.rs"
+'''
