@@ -1,0 +1,18 @@
+{
+  "status": "need-info",
+  "outputs": [],
+  "events": [
+    "need-info"
+  ],
+  "notes": [
+    "No repair fits. The session reports the work as done and lists one deviation from the task text. New tasks or a wait would not change that, and no text in decisions/ or requirements/ is about SSH, `remote_git` or the saved records."
+  ],
+  "concerns": [
+    "The session also names limits that stay: a computer that lost only a part of its records still saves, and a commit that the log names but that this computer does not have is left out of the save without a message."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [
+    "May the task save-records-on-a-branch keep its wider change of driver/src/cloud.rs? The task allows only one change there: make `remote_git` visible to other modules. The session reports that it also added SSH options to that function, so that SSH asks nothing and ends when the other side is silent. This goes beyond the saved records: for example, the network commands that hand out tasks to cloud sessions now get these options too. The session says that the SSH command of the user stays, also one that starts with `exec`, which was the case that the review found broken. It also says that the silence of a connection was not tested, only that each SSH call gets the options. The session writes that you allowed this before and confirmed it, but I find no such words in decisions/ or requirements/, so I cannot quote them. I recommend yes: accept this one deviation as it is. Without the options, a silent SSH connection can block a save or a restore without end, and the task itself asks that this never happens. If you say no, the SSH options come out of this task and get a task of their own."
+  ]
+}
