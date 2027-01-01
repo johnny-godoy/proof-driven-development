@@ -336,6 +336,43 @@ fn a_computer_that_lost_all_its_records_gets_them_back() {
     assert_eq!(plan(&a), before);
 }
 
+/// A program in the place of ssh. It writes down its arguments and runs the command for the other computer on this one.
+/// `first` runs before that.
+fn stand_in_for_ssh(dir: &Path, name: &str, first: &str) -> (PathBuf, PathBuf) {
+    let (program, log) = (dir.join("bin").join(name), dir.join(format!("{name}.log")));
+    let text = format!(
+        "#!/bin/sh\n{first}\necho \"$*\" >> '{}'\nfor last; do :; done\ncase \" $* \" in *' -G '*) exit 0;; esac\neval \"$last\"\n",
+        log.display()
+    );
+    write(dir, &format!("bin/{name}"), text);
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    (program, log)
+}
+
+#[test]
+fn over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end() {
+    let (dir, a) = project("ssh");
+    git(&a, &["remote", "set-url", "origin", &format!("ssh://host{}", dir.join("remote").display())]);
+    write_records(&a);
+    // A script of the user can have any name. One of them takes only a host and a command, so an option would break it.
+    let only_host = "case $1 in -*) exit 1;; esac";
+    for (name, first, gets_options) in [("ssh", "", true), ("my-script", "", true), ("only-host", only_host, false)] {
+        let (program, log) = stand_in_for_ssh(&dir, name, first);
+        let mine = if gets_options { " -i my-key" } else { "" };
+        git(&a, &["config", "core.sshCommand", &format!("'{}'{mine}", program.display())]);
+        write(&a, "plan/events.jsonl", name);
+        assert_eq!(save(&a), Ok(Saved::Pushed), "{name}");
+        let calls = fs::read_to_string(log).unwrap();
+        assert!(calls.contains("git-receive-pack"), "{calls}");
+        for call in calls.lines() {
+            assert_eq!(call.starts_with("-i my-key "), gets_options, "{call}");
+            for option in ["BatchMode=yes", "ConnectTimeout=", "ServerAliveInterval="] {
+                assert_eq!(call.contains(option), gets_options, "{call}");
+            }
+        }
+    }
+}
+
 /// Put one entry into nested trees, as somebody who wants to do harm can: git itself would refuse some of these names.
 fn tree_with(repo: &Path, mode: &str, path: &str, blob: &str) -> String {
     let mut parts = path.rsplit('/');
