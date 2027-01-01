@@ -1,6 +1,7 @@
 //! The records of pdd on the branch `pdd/records` (proposal 0024, part 2). A local repository without a working tree stands in for
 //! GitHub, and each clone of it stands in for one computer.
 
+use pdd_driver::operation::{load_record, store_record, OpRecord};
 use pdd_driver::receipts::append_record;
 use pdd_driver::records_branch::{restore, save, NotDone, Restored, Saved};
 use pdd_driver::worker::{create_worktree, remove_worktree};
@@ -61,11 +62,18 @@ fn computer(dir: &Path, name: &str) -> PathBuf {
     dir.join(name)
 }
 
+/// The record of an operation that never ran, with bytes that a filter for text would change.
+fn op(name: &str) -> String {
+    let record =
+        json!({ "operation": name, "kind": "k", "state": "Planned", "retries_left": 1, "blocks": 0, "phase": 0 });
+    format!("{record}\r\n")
+}
+
 /// Records with bytes that a filter for text would change.
 fn write_records(repo: &Path) {
     write(repo, "plan/events.jsonl", b"{\"n\":1}\r\n{\"n\":2}\n\xff\0");
     write(repo, "plan/pending.jsonl", "");
-    write(repo, "plan/ops/op1.json", "{}\r\n");
+    write(repo, "plan/ops/op1.json", op("op1"));
     write(repo, "plan/answers/op1.json", "yes\n");
 }
 
@@ -273,7 +281,7 @@ fn a_restore_never_overwrites_and_names_what_differs() {
     write(&b, "plan/ops/op1.json", "mine");
     refused(&b, "plan/ops/op1.json");
     let b = computer(&dir, "extra");
-    write(&b, "plan/ops/mine.json", "{}\r\n");
+    write(&b, "plan/ops/mine.json", op("mine"));
     refused(&b, "plan/ops/mine.json");
     let b = computer(&dir, "branch");
     work_on(&b, "pdd/op1/1", "mine");
@@ -364,7 +372,7 @@ fn a_push_that_arrived_without_an_answer_is_not_the_save_of_another_computer() {
 fn a_restore_that_stopped_halfway_ends_with_the_second_call() {
     let (dir, a) = project("halfway");
     write_records(&a);
-    write(&a, "plan/ops/op2.json", "{}");
+    write(&a, "plan/ops/op2.json", op("op2"));
     work_on(&a, "pdd/op1/1", "one");
     save(&a).unwrap();
     let b = computer(&dir, "b");
@@ -400,7 +408,7 @@ fn a_restore_that_stopped_halfway_ends_also_when_the_remote_was_put_back_to_an_o
     git(&dir.join("remote"), &["update-ref", "refs/heads/pdd/records", older.rsplit(' ').next().unwrap()]);
     assert_eq!(restore(&b), Ok(Restored::Restored));
     assert_eq!(log_of(&b), log_of(&a));
-    assert_eq!(fs::read(b.join("plan/ops/op1.json")).unwrap(), b"{}\r\n");
+    assert_eq!(fs::read_to_string(b.join("plan/ops/op1.json")).unwrap(), op("op1"));
     assert_eq!(refs(&b, "refs/heads/pdd/"), refs(&a, "refs/heads/pdd/"));
     assert_eq!(restore(&b), Ok(Restored::NewestAlready));
     add_to_log(&b, "b");
@@ -581,7 +589,6 @@ fn a_log_that_is_gone_or_that_lost_its_start_is_not_saved_over_the_good_one() {
 fn a_record_that_the_driver_never_deletes_is_not_saved_as_gone_and_comes_back() {
     let (dir, a) = project("lost-one");
     write_records(&a);
-    write(&a, "plan/controls.json", "{}");
     save(&a).unwrap();
     let (records, before) = (plan(&a), tip(&dir));
     for path in ["plan/ops/op1.json", "plan/pending.jsonl"] {
@@ -606,12 +613,150 @@ fn a_record_that_the_driver_never_deletes_is_not_saved_as_gone_and_comes_back() 
     fs::rename(dir.join("longer-log"), a.join("plan/events.jsonl")).unwrap();
     assert_eq!(save(&a), Ok(Saved::Pushed));
 
-    // The driver deletes these itself, so they are no loss.
-    for path in ["plan/answers/op1.json", "plan/controls.json"] {
-        fs::remove_file(a.join(path)).unwrap();
-        assert_eq!(restore(&a), Ok(Restored::NewestAlready), "{path}");
-        assert_eq!(save(&a), Ok(Saved::Pushed), "{path}");
+    // The driver deletes an answer itself, so that is no loss.
+    fs::remove_file(a.join("plan/answers/op1.json")).unwrap();
+    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
+    assert_eq!(save(&a), Ok(Saved::Pushed));
+}
+
+#[test]
+fn the_results_of_the_controls_of_the_gates_stay_on_their_computer() {
+    let (dir, a) = project("controls");
+    write_records(&a);
+    write(&a, "plan/controls.json", "of a");
+    save(&a).unwrap();
+    let b = computer(&dir, "b");
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    assert!(!b.join("plan/controls.json").exists(), "this computer did not run the controls");
+    // Other results stop no restore and no save, and nothing changes them.
+    write(&b, "plan/controls.json", "of b");
+    assert_eq!(save(&b), Ok(Saved::NothingNew));
+    add_to_log(&a, "more");
+    save(&a).unwrap();
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    assert_eq!(fs::read(b.join("plan/controls.json")).unwrap(), b"of b");
+    assert_eq!(fs::read(a.join("plan/controls.json")).unwrap(), b"of a");
+}
+
+/// The record of `op1` in the phase `phase`, while its session runs. `mark` is the name of the processes of that session.
+fn running(phase: usize, mark: Option<&str>) -> OpRecord {
+    let record = json!({
+        "operation": "op1", "kind": "k", "state": "Running", "retries_left": 1, "blocks": 0, "phase": phase, "running": mark,
+    });
+    serde_json::from_value(record).unwrap()
+}
+
+fn write_running(repo: &Path, phase: usize) {
+    store_record(repo, &running(phase, Some(&format!("pdd-op1-{phase}-1")))).unwrap();
+}
+
+/// What a restore writes for that record.
+fn without_mark(phase: usize) -> String {
+    serde_json::to_string_pretty(&running(phase, None)).unwrap() + "\n"
+}
+
+#[test]
+fn a_restore_does_not_take_over_the_name_of_a_process_of_another_computer() {
+    let (dir, a) = project("running");
+    write_records(&a);
+    write_running(&a, 1);
+    save(&a).unwrap();
+    let of_a = plan(&a);
+    let (b, c) = (computer(&dir, "b"), computer(&dir, "c"));
+    // The first restore on `c` stops after it wrote the record.
+    fs::create_dir_all(c.join("plan/pending.jsonl")).unwrap();
+    assert!(matches!(restore(&c), Err(NotDone::Failed(_))));
+    fs::remove_dir(c.join("plan/pending.jsonl")).unwrap();
+    for other in [&b, &c] {
+        assert_eq!(restore(other), Ok(Restored::Restored));
+        assert_eq!(restore(other), Ok(Restored::NewestAlready));
+        assert_eq!(load_record(other, "op1").unwrap().unwrap(), running(1, None));
     }
+    // The computer that saved it keeps the name, because the process can still be there.
+    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
+    assert_eq!(plan(&a), of_a);
+
+    // The record without the name is no record of `b` alone, so newer ones replace it, also when they are two saves ahead.
+    for phase in [2, 3] {
+        add_to_log(&a, "more");
+        write_running(&a, phase);
+        save(&a).unwrap();
+    }
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    assert_eq!(load_record(&b, "op1").unwrap().unwrap(), running(3, None));
+    // But one that says something else stays.
+    store_record(&c, &running(7, None)).unwrap();
+    let before = state(&c);
+    let Err(NotDone::OtherRecords(why)) = restore(&c) else { panic!("it was overwritten") };
+    assert!(why.contains("plan/ops/op1.json"), "{why}");
+    assert_eq!(state(&c), before);
+}
+
+#[test]
+fn a_restore_that_stopped_halfway_says_how_to_give_it_up_when_the_remote_has_other_records() {
+    let (dir, a) = project("halfway-other");
+    write_records(&a);
+    write_running(&a, 1);
+    // A shell would run a part of this name.
+    for name in ["pdd/op1/1", "pdd/x$(touch${IFS}bad)'&&true"] {
+        work_on(&a, name, name);
+    }
+    save(&a).unwrap();
+    let half = git(&a, &["rev-parse", "refs/pdd/records"]);
+    let b = computer(&dir, "b");
+    fs::create_dir_all(b.join("plan/pending.jsonl")).unwrap();
+    assert!(matches!(restore(&b), Err(NotDone::Failed(_))));
+    fs::remove_dir(b.join("plan/pending.jsonl")).unwrap();
+    git(&dir.join("remote"), &["update-ref", "-d", "refs/heads/pdd/records"]);
+    let c = computer(&dir, "c");
+    write(&c, "plan/events.jsonl", "c\n");
+    write(&c, "plan/pending.jsonl", "");
+    save(&c).unwrap();
+
+    let before = state(&b);
+    assert!(save(&b).unwrap_err().to_string().contains("halfway"));
+    let Err(NotDone::OtherRecords(why)) = restore(&b) else { panic!("it mixed the records of two computers") };
+    let files = "plan/answers/op1.json, plan/events.jsonl, plan/ops/op1.json. Then";
+    assert!(why.contains(&half) && why.contains(files), "{why}");
+    assert_eq!(state(&b), before);
+    // The way out that the error names.
+    for path in ["plan/answers/op1.json", "plan/events.jsonl", "plan/ops/op1.json"] {
+        fs::rename(b.join(path), dir.join(path.replace('/', "-"))).unwrap();
+    }
+    let command = why.split("run: ").nth(1).unwrap();
+    assert!(Command::new("sh").args(["-c", command]).current_dir(&b).status().unwrap().success());
+    assert!(!b.join("bad").exists());
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    assert_eq!((log_of(&b), refs(&b, "refs/heads/pdd/")), (log_of(&c), String::new()));
+    add_to_log(&b, "b");
+    assert_eq!(save(&b), Ok(Saved::Pushed));
+}
+
+#[test]
+fn a_restore_that_stopped_halfway_ends_when_another_computer_went_on_from_that_save() {
+    let (dir, a) = project("halfway-newer");
+    write_records(&a);
+    save(&a).unwrap();
+    let b = computer(&dir, "b");
+    fs::create_dir_all(b.join("plan/pending.jsonl")).unwrap();
+    assert!(matches!(restore(&b), Err(NotDone::Failed(_))));
+    fs::remove_dir(b.join("plan/pending.jsonl")).unwrap();
+    for n in 0..3 {
+        add_to_log(&a, &n.to_string());
+        save(&a).unwrap();
+    }
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    assert_eq!(log_of(&b), log_of(&a));
+}
+
+#[test]
+fn a_file_that_is_no_record_of_an_operation_is_not_saved_as_one() {
+    let (dir, a) = project("no-record");
+    write_records(&a);
+    write(&a, "plan/ops/op2.json", op("op1"));
+    let why = save(&a).unwrap_err().to_string();
+    assert!(why.contains("plan/ops/op2.json"), "{why}");
+    assert_eq!(tip(&dir), "", "no computer could get this save back");
 }
 
 #[test]
@@ -1058,7 +1203,7 @@ fn a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_i
             assert!(call.contains("BatchMode=yes") && call.contains("ServerAliveInterval="), "{name}: {call}");
         }
         assert_eq!(log_of(&b), log_of(&a));
-        assert_eq!(plan(&b)["plan/ops/op1.json"], b"{}\r\n");
+        assert_eq!(plan(&b)["plan/ops/op1.json"], op("op1").as_bytes());
 
         // Another computer saves. This one only asks the remote, in the same quiet way.
         add_to_log(&a, &format!("after {name}"));
@@ -1090,7 +1235,8 @@ fn a_partial_clone_needs_no_connection_for_each_earlier_save_or_record() {
     for saves in [2, 12] {
         for n in 0..saves {
             add_to_log(&a, &format!("{saves} {n}"));
-            write(&a, &format!("plan/ops/of-{saves}-{n}.json"), format!("{saves} {n}"));
+            write(&a, &format!("plan/ops/of-{saves}-{n}.json"), op(&format!("of-{saves}-{n}")));
+            write_running(&a, n);
             work_on(&a, "pdd/op1/1", &format!("{saves} {n}"));
             save(&a).unwrap();
         }
@@ -1100,12 +1246,15 @@ fn a_partial_clone_needs_no_connection_for_each_earlier_save_or_record() {
             git(&dir, &["clone", "-q", "--filter=blob:none", single, "-c", &setting, &url, &name]);
             let b = dir.join(&name);
             write(&b, "plan/events.jsonl", &old);
+            // The record of an earlier save as a restore writes it. So this one reads that record in every save.
+            write(&b, "plan/ops/op1.json", without_mark(0));
             // No save lists this branch, so the restore reads the lists of all of them.
             git(&b, &["branch", "-q", "pdd/mine", "main"]);
             fs::remove_file(&log).unwrap();
             assert_eq!(restore(&b), Ok(Restored::Restored), "{name}");
             assert_eq!(git(&b, &["rev-parse", "pdd/mine"]), git(&b, &["rev-parse", "main"]));
             assert_eq!(plan(&b).len(), plan(&a).len());
+            assert_eq!(fs::read_to_string(b.join("plan/ops/op1.json")).unwrap(), without_mark(saves - 1));
             calls.push(fs::read_to_string(&log).unwrap().lines().count());
         }
     }
@@ -1230,15 +1379,15 @@ fn a_branch_that_somebody_else_wrote_is_refused_before_anything_is_written() {
     let (dir, a) = project("hostile");
     let blob = |text: &str| git_reads(&a, &["hash-object", "-w", "--stdin"], text.as_bytes());
     let main = git(&a, &["rev-parse", "main"]);
-    let push = |mode: &str, path: &str, list: &str| {
-        let nested = tree_with(&a, mode, path, &blob("../../outside"));
+    let push = |mode: &str, path: &str, list: &str, content: &str| {
+        let nested = tree_with(&a, mode, path, &blob(content));
         let entries = git(&a, &["ls-tree", &nested]);
         let entries = format!("{entries}\n100644 blob {}\tbranches-of-pdd\n", blob(list));
         let tree = git_reads(&a, &["mktree"], entries.as_bytes());
         let commit = git(&a, &["commit-tree", &tree, "-p", &main, "-m", "x"]);
         git(&a, &["push", "-q", "--force", "origin", &format!("{commit}:refs/heads/pdd/records")]);
     };
-    let good = "plan/ops/a.json";
+    let (good, good_record) = ("plan/ops/a.json", op("a"));
     let cases = [
         ("100644", "plan/../../outside", String::new(), "outside"),
         ("100644", "plan/ops/../../.git/config", String::new(), "config"),
@@ -1247,6 +1396,7 @@ fn a_branch_that_somebody_else_wrote_is_refused_before_anything_is_written() {
         ("100644", "plan/operations/op2.toml", String::new(), "op2"),
         ("100644", "plan/notes.md", String::new(), "notes"),
         ("100644", "plan/Lock", String::new(), "Lock"),
+        ("100644", "plan/controls.json", String::new(), "controls"),
         ("120000", good, String::new(), "a link"),
         ("100644", good, format!("{main} main\n"), "\"main\""),
         ("100644", good, format!("{main} pdd/../main\n"), "pdd/../main"),
@@ -1256,15 +1406,55 @@ fn a_branch_that_somebody_else_wrote_is_refused_before_anything_is_written() {
     let b = computer(&dir, "b");
     let before = state(&b);
     for (mode, path, list, named) in &cases {
-        push(mode, path, list);
+        push(mode, path, list, if *path == good { &good_record } else { "../../outside" });
         let end = restore(&b);
         let Err(NotDone::Refused(why)) = end else { panic!("{path} {list}: {end:?}") };
         assert!(why.contains(named), "{why}");
         assert_eq!(state(&b), before, "{path} {list}");
     }
+    // The path is fine, but the driver would use a part of the record for a path, as an option of git or to stop a process.
+    let option = format!("--output={}", dir.join("outside").display());
+    let repair = |base: &str, id: &str, wait: &str| json!([{ "repair": "split", "why": "", "cause": "", "base": base, "tasks": [{ "id": id, "text": "" }], "waits": [wait] }]);
+    let postponed = json!([{ "id": "../../outside", "finding": "", "reason": "", "due": "" }]);
+    for (field, value, named) in [
+        ("operation", json!("../../../outside"), "outside"),
+        ("operation", json!("b"), "another operation"),
+        ("state", json!(1), "not the record"),
+        ("base", json!(option), "--output"),
+        ("last_commit", json!(option), "--output"),
+        ("repairs", repair(&option, "x", "y"), "--output"),
+        ("repairs", repair(&main, "../../outside", "y"), "outside"),
+        ("repairs", repair(&main, "x", "../../outside"), "outside"),
+        ("postponed", postponed, "outside"),
+        ("worktree", json!(b.join(".pdd/work/..")), "no folder of its sessions"),
+        ("worktree", json!(b.join(".pdd/work/b-1")), "no folder of its sessions"),
+        ("worktree", json!(dir.join("a-1")), "no folder of its sessions"),
+    ] {
+        let mut record: serde_json::Value = serde_json::from_str(&good_record).unwrap();
+        record[field] = value;
+        push("100644", good, "", &record.to_string());
+        let end = restore(&b);
+        let Err(NotDone::Refused(why)) = end else { panic!("{record}: {end:?}") };
+        assert!(why.contains(good) && why.contains(named), "{why}");
+        assert_eq!(state(&b), before, "{record}");
+    }
+    let log = dir.join("log");
+    let entry = json!({ "type": "unit", "unit": "u", "state": { "start": main, "commit": option } });
+    append_record(&log, &entry).unwrap();
+    push("100644", "plan/events.jsonl", "", &fs::read_to_string(log).unwrap());
+    let Err(NotDone::Refused(why)) = restore(&b) else { panic!("the log names an option of git") };
+    assert!(why.contains("--output"), "{why}");
+    assert_eq!(state(&b), before);
+
     assert!(!dir.join("outside").exists());
-    push("100644", good, &format!("{main} pdd/x\n"));
+    // Any word of a command line can be in this field. The next run would stop each process with it.
+    let mut record = running(1, Some("sleep"));
+    (record.operation, record.base, record.last_commit) = ("a".into(), Some(main.clone()), Some(main.clone()));
+    record.worktree = Some("/another/computer/.pdd/work/a-1".into());
+    push("100644", good, &format!("{main} pdd/x\n"), &serde_json::to_string(&record).unwrap());
     assert_eq!(restore(&b), Ok(Restored::Restored), "the same branch without the harm is fine");
+    record.running = None;
+    assert_eq!(load_record(&b, "a").unwrap(), Some(record));
 }
 
 #[test]

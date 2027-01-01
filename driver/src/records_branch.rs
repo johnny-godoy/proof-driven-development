@@ -6,7 +6,8 @@
 //! of those branches, and the commits that the log names for the units when no branch has them yet. So one push of one branch
 //! carries all that the records name.
 //!
-//! Everybody who can push to the repository can write this branch. So `restore` checks all of it before it writes anything.
+//! Everybody who can push to the repository can write this branch. So `restore` checks all of it before it writes anything, also
+//! each field of a record that the driver uses in a path or hands to git.
 //!
 //! `save` changes nothing that the driver watches during a run (`own_writes.rs`). `restore` writes to `plan/`, so it is only for a
 //! time when no run goes on.
@@ -15,8 +16,8 @@ use crate::cloud::remote_git;
 use crate::gates::TempDir;
 use crate::git::{git, git_bytes, git_line};
 use crate::operation::{log_path, valid_operation, OpRecord, LEFT_ANSWERS};
-use crate::own_writes::CONTROLS;
 use crate::receipts::decode_line;
+use crate::repair::new_tasks;
 use crate::waits::is_in;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,9 +98,11 @@ const OPS: &str = "plan/ops";
 const PENDING: &str = "plan/pending.jsonl";
 
 /// Whether the driver writes a record at `path`. `plan/` can hold files of the project too, and those are in the history of the
-/// project. The lock and the requests for cloud sessions are only about the run that goes on now.
+/// project. The lock and the requests for cloud sessions are only about the run that goes on now. `plan/controls.json` says which gates
+/// rejected their controls on this computer. Another computer has other programs, and somebody could forge the file, so each
+/// computer runs the controls itself.
 fn is_record(path: &str) -> bool {
-    if ["plan/events.jsonl", PENDING, CONTROLS].contains(&path) {
+    if ["plan/events.jsonl", PENDING].contains(&path) {
         return true;
     }
     match path.rsplit_once('/') {
@@ -332,6 +335,11 @@ fn tree(
     Ok(String::from_utf8_lossy(&with_index(&["write-tree"], b"")?).trim().to_string())
 }
 
+/// Whether `text` is the full hash of a commit. Git would take another text for an option or for a name.
+fn is_hash(text: &str) -> bool {
+    text.len() >= 40 && text.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 /// The commits that the newest entry of each unit in the log names. A line that is no entry names none: the check of the log is not
 /// the work of a save.
 fn commits_of_units(log: &[u8]) -> BTreeSet<String> {
@@ -348,8 +356,51 @@ fn commits_of_units(log: &[u8]) -> BTreeSet<String> {
             ["start", "commit", "statements", "yes_at", "base"].map(|field| state[field].as_str().map(str::to_string));
         named.into_iter().flatten()
     };
-    let is_hash = |text: &String| text.len() >= 40 && text.chars().all(|c| c.is_ascii_hexdigit());
-    newest.values().flat_map(commits).filter(is_hash).collect()
+    newest.values().flat_map(commits).collect()
+}
+
+/// Read the record of an operation from its file `path`, or say why it is not one that the driver wrote. The driver makes paths and
+/// arguments of git from some of its fields, so one that somebody else wrote could do harm.
+fn read_op(path: &str, bytes: &[u8]) -> Result<OpRecord, String> {
+    let record: OpRecord =
+        serde_json::from_slice(bytes).map_err(|e| format!("{path} is not the record of an operation: {e}"))?;
+    match what_is_wrong(path, &record) {
+        Some(why) => Err(why),
+        None => Ok(record),
+    }
+}
+
+fn what_is_wrong(path: &str, record: &OpRecord) -> Option<String> {
+    let name = &record.operation;
+    if !valid_operation(name) || path != format!("{OPS}/{name}.json") {
+        return Some(format!("{path} is the record of another operation, {name:?}"));
+    }
+    let mut commits =
+        [&record.base, &record.last_commit].into_iter().flatten().chain(record.repairs.iter().map(|r| &r.base));
+    if let Some(commit) = commits.find(|commit| !is_hash(commit)) {
+        return Some(format!("{path} names the commit {commit:?}, which is no hash"));
+    }
+    let tasks = record.postponed.iter().map(|p| &p.id).chain(new_tasks(record).map(|t| &t.id));
+    let waits = record.repairs.iter().flat_map(|r| &r.waits);
+    if let Some(id) = tasks.chain(waits).find(|id| !valid_operation(id)) {
+        return Some(format!("{path} names the task {id:?}, which is no name of a task"));
+    }
+    let is_own = |folder: &str| {
+        let folder = Path::new(folder);
+        let phase = folder.file_name().and_then(|f| f.to_str()?.strip_prefix(name.as_str())?.strip_prefix('-'));
+        phase.is_some_and(|phase| phase.parse::<u32>().is_ok())
+            && folder.parent().is_some_and(|p| p.ends_with(".pdd/work"))
+    };
+    if let Some(folder) = record.worktree.as_ref().filter(|folder| !is_own(folder)) {
+        return Some(format!("{path} names the folder {folder:?}, which is no folder of its sessions"));
+    }
+    None
+}
+
+/// This record as another computer gets it, or `None` when that is the same. `running` names the processes of a session or a gate on
+/// the computer that saved, and the next run stops each process with that name. On another computer those are never its own.
+fn without_processes(mut record: OpRecord) -> Option<OpRecord> {
+    record.running.take().map(|_| record)
 }
 
 /// Those of the commits `named` that no commit of `carried` has in its history. A commit that is not on this computer is left
@@ -387,9 +438,8 @@ fn files_at(repo: &Path, commit: &str, paths: &[&str]) -> Result<BTreeMap<String
 }
 
 /// What this computer lost of the save `last`, and what a person can do about it. `here` has the path of each record on this
-/// computer, and `log` is its log. The driver deletes only answers and the list of the controls, so each other record of the save
-/// must be here. The log only grows, so it must start with the one of the save. A last line without an end is no entry, and a
-/// person may have removed it.
+/// computer, and `log` is its log. The driver deletes only answers, so each other record of the save must be here. The log only
+/// grows, so it must start with the one of the save. A last line without an end is no entry, and a person may have removed it.
 fn lost_since(repo: &Path, last: &str, here: &BTreeSet<&str>, log: Option<&[u8]>) -> Result<Option<String>, String> {
     let saved = files_at(repo, last, &["plan/"])?;
     if here.is_empty() && !saved.is_empty() {
@@ -407,7 +457,7 @@ fn lost_since(repo: &Path, last: &str, here: &BTreeSet<&str>, log: Option<&[u8]>
             )));
         }
     }
-    let stays = |path: &str| path == PENDING || path.rsplit_once('/').is_some_and(|(dir, _)| dir == OPS);
+    let stays = |path: &str| path == PENDING || is_op(path);
     saved.keys().find(|path| stays(path) && !here.contains(path.as_str())).map_or(Ok(None), |path| gone(path))
 }
 
@@ -427,10 +477,17 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
     paths.sort_by_key(|p| *p == log);
     let (before_log, log) = paths.split_at(paths.iter().position(|p| *p == log).unwrap_or(paths.len()));
     let mut records = hashes(repo, before_log, true)?;
+    // No computer could get a save with another file in this directory back.
+    let ops: Vec<_> = records.iter().filter(|(path, _)| is_op(path)).collect();
+    let bytes = saved_bytes(repo, &ops.iter().map(|(_, hash)| hash.as_str()).collect::<Vec<_>>())?;
+    for ((path, _), bytes) in ops.iter().zip(&bytes) {
+        read_op(path, bytes)?;
+    }
     let log = hashes(repo, log, true)?;
     // From the bytes that this save holds, because a run can write to the log now.
     let log_bytes = log.values().next().map(|hash| git_bytes(repo, &["cat-file", "blob", hash])).transpose()?;
-    let of_units = commits_of_units(log_bytes.as_deref().unwrap_or_default());
+    let mut of_units = commits_of_units(log_bytes.as_deref().unwrap_or_default());
+    of_units.retain(|commit| is_hash(commit));
     records.extend(log);
     let branches = local_branches(repo)?;
     let tree = tree(repo, &records, &branches)?;
@@ -513,6 +570,13 @@ struct Save {
     /// For the path of each record, the hash of its bytes.
     records: BTreeMap<String, String>,
     branches: BTreeMap<String, String>,
+    /// Each record of an operation that `restore` does not write byte for byte, because it named a process.
+    without_processes: BTreeMap<String, OpRecord>,
+}
+
+/// Whether the record of an operation is at `path`.
+fn is_op(path: &str) -> bool {
+    path.rsplit_once('/').is_some_and(|(dir, _)| dir == OPS)
 }
 
 /// Read a save, and refuse all of it when a part of it is nothing that `save` writes.
@@ -553,14 +617,35 @@ fn read_save(repo: &Path, commit: &str) -> Result<Save, NotDone> {
         }
         branches.insert(name.to_string(), at.to_string());
     }
-    Ok(Save { records, branches })
+    let (log, mut without) = (log_name(), BTreeMap::new());
+    let read: Vec<_> = records.iter().filter(|(path, _)| **path == log || is_op(path)).collect();
+    let bytes = saved_bytes(repo, &read.iter().map(|(_, hash)| hash.as_str()).collect::<Vec<_>>())?;
+    for ((path, _), bytes) in read.into_iter().zip(&bytes) {
+        if *path == log {
+            if let Some(commit) = commits_of_units(bytes).iter().find(|commit| !is_hash(commit)) {
+                return Err(refused(format!("{path} in it names the commit {commit:?} of a unit, which is no hash")));
+            }
+        } else if let Some(record) = without_processes(read_op(path, bytes).map_err(refused)?) {
+            without.insert(path.to_string(), record);
+        }
+    }
+    Ok(Save { records, branches, without_processes: without })
+}
+
+/// The record of an operation on this computer, when it names no process, so that an earlier `restore` can have written it.
+fn restored_op(repo: &Path, path: &str) -> Option<OpRecord> {
+    let record: OpRecord = serde_json::from_slice(&fs::read(repo.join(path)).ok()?).ok()?;
+    record.running.is_none().then_some(record)
 }
 
 /// The first of these files that no save up to `commit` has with the same bytes. For each path, `local` has the hash of its bytes.
-/// This reads only the lists of the files, because in a partial clone each file would be a download of its own.
+/// This reads only the lists of the files, because in a partial clone each file would be a download of its own. Only a record of an
+/// operation that is in none of them is compared with the files too: `restore` writes it without its processes.
 fn in_no_save(repo: &Path, commit: &str, mut local: BTreeMap<&str, &str>) -> Result<Option<String>, String> {
     let history = git_bytes(repo, &["rev-list", "--first-parent", commit])?;
-    for save in String::from_utf8_lossy(&history).lines() {
+    let history = String::from_utf8_lossy(&history).into_owned();
+    let (mut saves, mut versions) = (vec![], BTreeSet::new());
+    for save in history.lines() {
         if local.is_empty() {
             break;
         }
@@ -570,6 +655,20 @@ fn in_no_save(repo: &Path, commit: &str, mut local: BTreeMap<&str, &str>) -> Res
             break;
         }
         local.retain(|path, hash| saved.get(*path).map(String::as_str) != Some(*hash));
+        saves.push(save);
+        versions.extend(saved.into_iter().filter(|(path, _)| is_op(path)));
+    }
+    versions.retain(|(path, _)| local.contains_key(path.as_str()));
+    let wanted: BTreeSet<&str> = versions.iter().map(|(_, hash)| hash.as_str()).collect();
+    if !wanted.is_empty() {
+        download_files(repo, &saves, |hash| wanted.contains(hash))?;
+        let bytes = saved_bytes(repo, &versions.iter().map(|(_, hash)| hash.as_str()).collect::<Vec<_>>())?;
+        for ((path, _), bytes) in versions.iter().zip(&bytes) {
+            let saved = serde_json::from_slice(bytes).ok().and_then(without_processes);
+            if saved.is_some() && saved == restored_op(repo, path) {
+                local.remove(path.as_str());
+            }
+        }
     }
     Ok(local.keys().next().map(|path| path.to_string()))
 }
@@ -737,6 +836,41 @@ fn write_record(repo: &Path, path: &str, bytes: &[u8]) -> Result<(), String> {
     write().map_err(|e| format!("{path}: {e}"))
 }
 
+/// The hash of each of these records on this computer. One that is the saved one without its processes counts as the saved one.
+fn local_hashes(repo: &Path, paths: &[String], save: &Save) -> Result<BTreeMap<String, String>, String> {
+    let mut local = hashes(repo, paths, false)?;
+    for (path, hash) in &mut local {
+        let as_restored = save.without_processes.get(path);
+        if as_restored.is_some() && restored_op(repo, path).as_ref() == as_restored {
+            hash.clone_from(&save.records[path]);
+        }
+    }
+    Ok(local)
+}
+
+/// Why the restore of the save `half`, which stopped halfway, cannot go on now that the remote has `tip`, and how a person gives it up.
+/// What it did already would stop the restore of the other records: the files that it wrote and the branches that it moved.
+fn give_up_half(repo: &Path, half: &str, tip: &str, paths: &[String]) -> Result<NotDone, NotDone> {
+    let save = read_save(repo, half)?;
+    let on_remote = files_at(repo, tip, &["plan/"])?;
+    let written = local_hashes(repo, paths, &save)?;
+    let written = written.iter().filter(|(p, h)| save.records.get(*p) == Some(*h) && on_remote.get(*p) != Some(*h));
+    let written: Vec<&str> = written.map(|(path, _)| path.as_str()).collect();
+    let moved = local_branches(repo)?.into_iter();
+    let moved = moved.filter(|(name, at)| save.branches.get(name) == Some(at) && !is_in(repo, at, tip));
+    // Somebody else can have chosen the name, and a shell reads this.
+    let moved: String = moved.map(|(name, _)| format!(" '{}'", name.replace('\'', "'\\''"))).collect();
+    let first = match &written[..] {
+        [] => String::new(),
+        files => format!("first move these files, which it wrote, out of plan/: {}. Then ", files.join(", ")),
+    };
+    let branches = if moved.is_empty() { String::new() } else { format!("git branch -D{moved} && ") };
+    Ok(NotDone::OtherRecords(format!(
+        "getting back the save {half} stopped halfway, and the remote has other records now, which do not go on from it. Nothing was \
+         changed. To give up that save, {first}run: {branches}git update-ref -d {HALF}"
+    )))
+}
+
 /// Get the saved records and the local branches back. Not while a run goes on.
 pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     let tip = remote_tip(repo)?;
@@ -771,6 +905,15 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
         let of_last = last.clone().filter(|_| lost || is_on_remote);
         half.clone().filter(goes_on).or_else(|| of_last.filter(goes_on))
     };
+    if let (Some(half), Some(tip), None) = (&half, &tip, &from_sent) {
+        if !goes_on(half) {
+            // With only the end of the saves, the remote could look as if it did not go on from this one.
+            fetch_earlier_saves(repo, tip)?;
+            if !is_in(repo, half, tip) {
+                return Err(give_up_half(repo, half, tip, &paths)?);
+            }
+        }
+    }
     // This computer has all records of its newest save, and maybe newer ones, but not all branches. Those come back alone, so the
     // newer records and the newer work on the other branches stay as they are.
     let newest = sent.as_ref().or(last.as_ref()).filter(|s| goes_on(s) || last.as_ref().is_some_and(goes_on));
@@ -823,7 +966,7 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
             }
         }
     }
-    let local = hashes(repo, &paths, false)?;
+    let local = local_hashes(repo, &paths, &save)?;
     let other: Vec<&String> = local.iter().filter(|(p, h)| save.records.get(*p) != Some(*h)).map(|(p, _)| p).collect();
     let unknown = other.iter().map(|path| (path.as_str(), local[*path].as_str())).collect();
     if let Some(path) = in_no_save(repo, &commit, unknown)? {
@@ -861,7 +1004,13 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
         git_bytes(repo, &["worktree", "prune"])?;
     }
     for ((path, _), bytes) in missing.iter().zip(&bytes) {
-        write_record(repo, path, bytes)?;
+        match save.without_processes.get(*path) {
+            Some(record) => {
+                let text = serde_json::to_string_pretty(record).map_err(|e| format!("{path}: {e}"))?;
+                write_record(repo, path, (text + "\n").as_bytes())?;
+            }
+            None => write_record(repo, path, bytes)?,
+        }
     }
     // Each of these is in an earlier save, for example an answer that a run took since then.
     for path in gone {
@@ -883,7 +1032,9 @@ mod tests {
     fn project(dir: &TempDir) -> std::path::PathBuf {
         let (repo, remote) = (dir.path().join("project"), dir.path().join("remote"));
         fs::create_dir_all(repo.join("plan/ops")).unwrap();
-        fs::write(repo.join("plan/ops/op1.json"), "{}").unwrap();
+        let record =
+            json!({ "operation": "op1", "kind": "k", "state": "Planned", "retries_left": 1, "blocks": 0, "phase": 0 });
+        fs::write(repo.join("plan/ops/op1.json"), record.to_string()).unwrap();
         git_bytes(dir.path(), &["init", "-q", "--bare", "remote"]).unwrap();
         git_bytes(&repo, &["init", "-q"]).unwrap();
         git_bytes(&repo, &["remote", "add", REMOTE, remote.to_str().unwrap()]).unwrap();
