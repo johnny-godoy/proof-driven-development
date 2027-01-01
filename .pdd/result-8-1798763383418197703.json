@@ -1,0 +1,37 @@
+{
+  "status": "done",
+  "outputs": [
+    "driver/src/records_branch.rs",
+    "driver/src/cloud.rs",
+    "driver/src/lib.rs",
+    "driver/tests/records_branch.rs"
+  ],
+  "events": [],
+  "notes": [
+    "pdd can save its records on the branch pdd/records and get them back on another computer. For example, a new clone gets the same bytes in plan/ and the same local branches pdd/... after the first clone was deleted. No command uses this yet.",
+    "A save never replaces the records of another computer. For example, when a second computer saved since then, the first one gets an error that says so, and the remote stays as it is.",
+    "Getting the records back never overwrites work that is only on this computer. For example, a changed plan/ops/op1.json gives an error with its name, and nothing changes.",
+    "An older computer also loses the files that a later save no longer has. For example, an answer that a run took does not come back. Each deleted file is still in an earlier save.",
+    "A saved branch with something that pdd does not write there is refused whole. For example, a link, a path outside plan/ or a task file in plan/operations/.",
+    "A push that arrived although its answer was lost counts as the save of this computer at the next call.",
+    "The errors have three kinds: other records, refused content, and a failure that a second try may solve. So the next task can stop the run for the first and go on for the last.",
+    "Git over SSH no longer asks a question, and it ends after a minute when it cannot connect or the connection is dead. For example, a key that needs a passphrase gives an error. This is also so for the tasks that pdd hands out to cloud sessions.",
+    "The user's own SSH command stays, and pdd only adds options at its end. For example, core.sshCommand = \"ssh -i my-key\" still uses my-key. GIT_SSH_COMMAND, GIT_SSH and ssh.variant count as they do in git.",
+    "A user's own program in the place of ssh gets the options only when it says that it takes them. For example, a script that takes only a host and a command runs as before."
+  ],
+  "concerns": [
+    "The owner accepted the finished attempt, so this last attempt changed no code. It read the code again and ran all tests of the driver, and they pass.",
+    "The task says to change only the visibility of remote_git in driver/src/cloud.rs. The change also alters what remote_git does for SSH, and adds unit tests there, as the owner's answer allows.",
+    "Over SSH, a minute without an answer counts for the connection, not for the git program on the other side. When that program hangs while its SSH server still answers, git waits on. Over HTTP it would end.",
+    "An option in the user's own SSH command wins over the one of pdd. So a user who writes -o BatchMode=no there can still be asked a question.",
+    "PuTTY's plink, and a program that does not take the options of OpenSSH, run as before, so they have no time limit from pdd and could ask a question.",
+    "The tests use a stand-in for ssh. An earlier attempt tried OpenSSH 9.6 by hand: it accepted the options, and git ended after 60 seconds with a server that never answered. A connection that dies after the login was not tried.",
+    "The owner kept these choices: a local branch pdd/records is not saved, and a saved one is refused; files that end in .part or .json.tmp are not saved; a save stops while getting the records back is half done; a local branch must be contained in the saved one with the same name; and the branch that is checked out does not move.",
+    "restore writes to plan/ and does not take plan/lock. The later task that connects it to pdd run must make sure that no run goes on.",
+    "This attempt did not run the gates of stage 0, and it could not run cargo fmt or cargo clippy, because they are not installed here. An earlier attempt got no usable answer from two gates on its computer: method-commit needs the full history, and the claims gate crashed in the same way without this change."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [],
+  "shown_by": "nothing to see, no command of pdd saves or restores the records yet"
+}
