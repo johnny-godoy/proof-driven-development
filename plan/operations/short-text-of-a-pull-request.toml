@@ -1,0 +1,33 @@
+id = "short-text-of-a-pull-request"
+kind = "driver-code"
+position = "implementer"
+task = """
+The text that `pdd pull-request` writes for a finished task is short enough to read in one sitting, and says nothing twice.
+
+The first real task that ended (pull request 124) got a text of more than a thousand words. It began with the whole task as one paragraph of
+400 words. Under "Limits" it repeated six findings of the review word for word, although later rounds had fixed them all. So the two real
+limits were lost between them. A person had to shorten it by hand.
+
+Change driver/src/pull_request.rs so that:
+1. The text begins with the first paragraph of the task, as today with "The task: " before it. When the task has more than this paragraph, the
+   whole task comes at the end of the text in a folded part (`<details>` with a `<summary>`), which GitHub and GitLab both show.
+2. A finding that the owner accepted is no limit once a later review of the same work found nothing more: the work solves it. "How strong
+   this is" then says in one line how many findings the reviews had and that the work solves the accepted ones, and that the last review had
+   no finding. The findings themselves are in a second folded part at the end.
+3. A finding that the owner rejected or postponed stays under "Limits", with the decision. So does each accepted one when nobody
+   reviewed the last version of the work, because then nobody knows whether it is solved.
+4. What the session is not sure about, and "Nobody reviewed this", stay under "Limits" as today and are never folded.
+5. All text of a session or of the project in a folded part still goes through `plain`, so it cannot close the part, make a link or
+   call a person. A line of the task stays a line of its own there.
+6. A text without a long task and without findings stays exactly as it is today.
+
+The same function writes the limits of a unit and of the tasks that pdd added for a stuck one. Keep them right: a unit keeps the accepted
+findings of its reviews in the same field.
+
+Test each point in driver/tests/operation.rs, beside the tests that call `pull_request`, with the cases: a long task, an accepted finding that
+the next review does not repeat, a rejected one, an accepted one with no reviewer for the last version, and a task with `</details>` in its
+text. Extend evidence/text-of-a-pull-request.sh, so that it also shows the text for a task with several paragraphs and one accepted
+finding. The script fails when the finding stands under "Limits".
+"""
+inputs = [".github/pull_request_template.md", "driver/src/review.rs"]
+outputs = ["driver/src/pull_request.rs", "driver/tests/operation.rs", "driver/tests/units.rs", "driver/tests/plan.rs", "evidence/text-of-a-pull-request.sh"]

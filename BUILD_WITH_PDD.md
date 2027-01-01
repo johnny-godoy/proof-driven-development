@@ -44,7 +44,8 @@ they win.
 | The records survive, also when your computer goes away | `records-on-a-branch` | First. Proposal 0024 has the design |
 | Checks of several tasks at once | `checks-at-once` | Second. The same proposal. It changes the CI, and that change is approved there |
 | `pdd check` reads the plan; receipts name the versions of the tools | `check-reads-the-plan`, `receipt-tool-versions` | Done and merged |
-| The texts about `pdd check`, and small points of its review | `skill-text-for-check-of-the-plan` | Ready: a good first run, because it is small |
+| The texts about `pdd check`, and small points of its review | `skill-text-for-check-of-the-plan` | Done and merged |
+| A short text for each pull request | `short-text-of-a-pull-request` | Ready: a small task, next to any other |
 | One list of strict checks, the quick ones in hooks, the affected ones while a session works, all of them in a gate | `strict-code-quality` | Early, so that nothing gets worse. Proposal 0025 (accepted), in the order that it gives. The cleaning is many small tasks, good for many sessions at once |
 | Strict tools for any language, one pack for each | `language-packs` | The same proposal, after the first packs work here. One small task for each language, all at once |
 | A bug that got through becomes a check | `guards-from-escaped-bugs` | The same proposal: interview, then a unit, then tasks |

@@ -21,6 +21,9 @@ pdd.toml. With `place = "here"`, nothing is pushed and nothing changes.
 5. plugin/skills/run/SKILL.md says in its part `<cloud>` that pdd saves its records on the branch `pdd/records`, that everybody can read
    this branch in a public repository, with the questions, the findings and the answers in it, and that a new session goes on with
    `pdd run`. Take out what is no longer true there.
+6. A task with the id `records` is refused when the plan is read, with a plain error. Its branches `pdd/records/1` and so on cannot be on
+   the remote together with the branch `pdd/records`. A person can also type such an id, so look at each place that checks an id. This
+   one point is for `place = "here"` too, because a project can change its place later.
 
 Test it in a new file driver/tests/run_goes_on.rs, with a local bare repository as the remote and a stand-in for the cloud sessions, as
 driver/tests/cloud.rs does: a run stops after the first of two tasks, its whole folder is deleted, and `pdd run` in a new clone does only
@@ -40,4 +43,4 @@ outputs = [
     "driver/src/cancel_and_reopen.rs", "driver/src/unit_decision.rs", "driver/tests/run_goes_on.rs", "plugin/skills/run/SKILL.md",
     "evidence/run-goes-on-on-another-computer.sh",
 ]
-after = ["save-records-on-a-branch", "skill-text-for-check-of-the-plan"]
+after = ["save-records-on-a-branch"]

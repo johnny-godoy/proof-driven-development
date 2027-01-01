@@ -1,0 +1,32 @@
+id = "finished-work-is-not-blocked-by-an-allowed-change"
+kind = "driver-code"
+position = "implementer"
+task = """
+A session that did what the owner's answer allows does not stop its own finished work.
+
+pdd blocks a task when its result file lists a deviation, and starts the planner. That is right for a real one. But in the first runs, finished
+work was blocked twice in a row, and each block cost a planner session, a question to the owner and one more implementer session:
+- The session listed careful choices that the task leaves open, such as "half-written files are not saved".
+- The owner then allowed a change that the task file forbids. The next session made it, and listed it as a deviation from the task file.
+
+1. The agent files in plugin/agents/ explain `deviations` only as "each place where you did not follow the brief". Say in each file that has this
+   sentence what belongs where: a deviation is something that the brief asks for and the work does not do, or something that it forbids
+   and the work does. It stops the work until somebody decides. The owner's answer is a part of the brief, and it wins over the task where the two
+   disagree, so following it is no deviation. A choice that the brief leaves open goes to `concerns`: the reviewer and the pull
+   request show it, and the work goes on. Give one short example of each. Never advise to hide a deviation.
+2. The description of `deviations` in .pdd/schemas/result.schema.json says the same in one sentence. The schema accepts the same files as before.
+3. A block because of a deviation says so. Today every such block begins with "The session asks for information, failed, or lists a
+   deviation:", and then come the questions, deviations, concerns and notes as one list, so nobody sees which line stopped the work. Let the
+   text in driver/src/operation.rs give each of these groups a heading of its own, in that order, and leave out empty groups. Look at
+   what reads this text, such as the page of questions and the brief of the next session, and keep both right.
+
+No program can tell whether a session lists the right things. So for point 1, compare the texts with docs/method/running-on-claude-code.md and
+docs/method/parallel-work.md, which say that a deviation starts the orchestrator. That stays so. Test point 3 in driver/tests/operation.rs,
+with a result that has a deviation, a concern and a note.
+"""
+inputs = ["docs/method/running-on-claude-code.md", "docs/method/parallel-work.md", "driver/src/worker.rs", "driver/src/questions.rs"]
+outputs = [
+    "plugin/agents/implementer.md", "plugin/agents/kill-writer.md", "plugin/agents/red-team.md", "plugin/agents/spec-writer.md",
+    "plugin/agents/statement-writer.md", ".pdd/schemas/result.schema.json", "driver/src/operation.rs", "driver/tests/operation.rs",
+    "driver/tests/fixtures/operation/stub-claude.sh",
+]
