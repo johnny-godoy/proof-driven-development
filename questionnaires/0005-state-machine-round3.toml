@@ -1,0 +1,47 @@
+# Questionnaire 0005: what the third pass over the operation state machine left open.
+# The source of questionnaires/0005-state-machine-round3.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0005-state-machine-round3.toml
+# House style (CLAUDE.md): each question has a plain title, an example, and "Yes" as the recommended answer.
+
+id = "0005"
+title = "Questionnaire 0005"
+subtitle = "The operation state machine: three last choices"
+method_commit = "7836f0ca3d4d955d48b8042a19309c182eb93c96"
+source = "reports/2026-12-16-unit1.md, decisions/0004-state-machine-round2.md"
+intro = "Your answers to questionnaire 0004 are applied. Late and repeated events are now ignored, eight rules are final, and every attack on the rules failed. The red team and the reviewer found two places where the record of your answers is not exact, and the two rewritten rules need your approval. Every question recommends \"Yes\". A question you do not answer takes the recommended answer."
+
+[[section]]
+id = "wording"
+title = "Two places where the record of your answers is not exact"
+note = "Both come from the orchestrator's wording of your answers, not from your answers themselves."
+
+[[section]]
+id = "final"
+title = "Making the last two rules final"
+
+[[question]]
+id = "reopen-routes-like-a-stop"
+section = "wording"
+title = "A reopen on a live operation routes like any other stop"
+question = "When an upstream rule reopens while an operation is ready, running, at the gates or stopped, the operation stops. Should that stop route like every other stop: the first since the last repair goes to the orchestrator, a later one goes into the next questionnaire, which the orchestrator sends to you?"
+example = "An operation stopped once to ask for information and is waiting for the answer. An upstream rule reopens. This is its second stop, so the question goes into your next questionnaire. The record of your last answers said that the event \"goes to the orchestrator\", but its table kept the usual routing; the rules follow the table."
+default = "Yes. A reopen routes like any other stop, by the count of stops."
+alternatives = ["No. A reopen always goes to the orchestrator first, whatever the count of stops."]
+
+[[question]]
+id = "driver-drops-stale-copies"
+section = "wording"
+title = "The driver drops late copies of events from an old session or CI run"
+question = "The state machine cannot tell a late copy of an event from a new one, because an event carries no session or CI run. A late copy that arrives where its rule applies is applied again. Should the driver tag each event with its session or CI run, and drop an event from an older one before it reaches the state machine, as a duty of a later unit?"
+example = "A gate fails, so the operation retries with one retry used. It runs again and reaches the gates with a new CI run. A second \"a gate fails\" from the first CI run arrives now. The state machine counts it as a new failure and uses a second retry. With this answer, the driver sees that the event comes from the old CI run and drops it."
+default = "Yes. The driver drops events from an old session or CI run; the state machine stays as it is."
+alternatives = ["No. Add the session or CI run to the events of the state machine itself, and reopen its rules.", "No. Accept it: a late copy where its rule applies counts as a new event."]
+
+[[question]]
+id = "approve-last-two-rules"
+section = "final"
+title = "Approve the last two rules as final"
+question = "Do you approve the two rewritten rules as final: \"a planned operation becomes ready when all its predecessors are done\", whose check is unchanged and whose source now cites your answers, and \"unexpected events are ignored, except an upstream reopen on a live operation\"?"
+example = "The rule on unexpected events becomes final: from then on it changes only if you reopen it. With it, all ten rules of the state machine are final, and the next unit can start."
+default = "Yes, with these answers."
+alternatives = ["No, not yet. I will read the two rules first."]

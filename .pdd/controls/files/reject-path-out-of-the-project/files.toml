@@ -1,0 +1,11 @@
+# Written by pdd. `pdd update` reads here which files are from pdd, so do not change it.
+
+version = "0.1.0"
+
+[parts]
+ci = "github"
+proofs = false
+visible = true
+
+[files]
+"../other/run_tests.sh" = "ce013625030ba8dba906f756967f9e9ca394464a"

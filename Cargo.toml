@@ -1,0 +1,5 @@
+# The verified core and the driver that calls it (proposal 0009).
+# Build and verify with the pinned Verus: `cargo verus build`.
+[workspace]
+members = ["core", "driver"]
+resolver = "2"
