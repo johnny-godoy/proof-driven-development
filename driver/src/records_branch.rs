@@ -34,9 +34,10 @@ const BRANCH_LIST: &str = "branches-of-pdd";
 
 /// The last save that this computer made or got back.
 const LAST: &str = "refs/pdd/records";
-/// One reference for each save whose push did not end well, with its commit as the name. The remote may have it all the same, or
-/// get it later. They stay until the remote has one of them or a later save: none of the others can arrive after that, because
-/// each push names the commit that it replaces.
+/// One reference for each save whose push did not end well, with a number as the name, so the newest is the last one. The remote may
+/// have it all the same, or get it later. When one of them arrives, the older ones go away. The newer ones cannot arrive after that,
+/// because each push names the commit that it replaces. But they stay until a later save is on the remote, because the newest can be
+/// the only copy of the newest records.
 const SENT: &str = "refs/pdd/records-sent/";
 /// The save that `restore` writes back now. It stays when `restore` stops halfway.
 const HALF: &str = "refs/pdd/records-restoring";
@@ -190,31 +191,43 @@ fn change_refs(repo: &Path, changes: &[String]) -> Result<(), String> {
     git_with_input(repo, &["update-ref", "--stdin"], input.as_bytes(), "change the branches").map(|_| ())
 }
 
-/// This computer has the records of `commit` now.
+/// The remote has `commit`, or had it, and this computer has its records now. Nothing of a save that was only sent is missing in it.
 fn remember(repo: &Path, commit: &str) -> Result<(), String> {
     let mut changes = vec![format!("update {LAST} {commit}")];
-    changes.extend(sent_saves(repo)?.iter().map(|sent| format!("delete {SENT}{sent}")));
+    changes.extend(sent_saves(repo)?.iter().map(|(name, _)| format!("delete {name}")));
     if read_ref(repo, HALF)?.is_some() {
         changes.push(format!("delete {HALF}"));
     }
     change_refs(repo, &changes)
 }
 
-/// The saves of this computer that the remote may have or get, although their push did not end well.
-fn sent_saves(repo: &Path) -> Result<Vec<String>, String> {
-    let out = git_bytes(repo, &["for-each-ref", "--format=%(objectname)", SENT])?;
-    Ok(String::from_utf8_lossy(&out).lines().map(str::to_string).collect())
+/// The saves of this computer whose push did not end well, each as its reference and its commit. The newest is the last one.
+fn sent_saves(repo: &Path) -> Result<Vec<(String, String)>, String> {
+    let out = git_bytes(repo, &["for-each-ref", "--sort=refname", "--format=%(refname) %(objectname)", SENT])?;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    Ok(text.lines().filter_map(|l| l.split_once(' ')).map(|(name, commit)| (name.into(), commit.into())).collect())
+}
+
+/// Keep a save before its push.
+fn keep_sent(repo: &Path, sent_before: &[(String, String)], commit: &str) -> Result<(), String> {
+    let newest = sent_before.last().and_then(|(name, _)| name.strip_prefix(SENT)?.parse::<u64>().ok());
+    change_refs(repo, &[format!("create {SENT}{:010} {commit}", newest.map_or(0, |n| n + 1))])
 }
 
 /// The last save that this computer made or got back. A push can reach the remote when its answer does not come back. Then the
 /// remote has the save that this computer sent, and not one of another computer.
 fn last_save(repo: &Path, tip: Option<&str>) -> Result<Option<String>, String> {
     let sent = sent_saves(repo)?;
-    if let Some(tip) = tip.filter(|tip| sent.iter().any(|s| s == tip)) {
-        let forget = sent.iter().map(|sent| format!("delete {SENT}{sent}"));
+    if let Some((tip, arrived)) = tip.and_then(|tip| Some((tip, sent.iter().rposition(|(_, s)| s == tip)?))) {
+        let forget = sent[..=arrived].iter().map(|(name, _)| format!("delete {name}"));
         change_refs(repo, &[format!("update {LAST} {tip}")].into_iter().chain(forget).collect::<Vec<_>>())?;
     }
     read_ref(repo, LAST)
+}
+
+/// The newest save that only this computer has. Call it after `last_save`, which takes out the ones that arrived.
+fn newest_sent(repo: &Path) -> Result<Option<String>, String> {
+    Ok(sent_saves(repo)?.pop().map(|(_, commit)| commit))
 }
 
 /// The path of each record on this computer.
@@ -352,7 +365,7 @@ fn files_at(repo: &Path, commit: &str, paths: &[&str]) -> Result<BTreeMap<String
     Ok(files.map(|(about, path)| (path.into(), about.rsplit(' ').next().unwrap_or_default().into())).collect())
 }
 
-/// What this computer lost of its last save, and what a person can do about it. `log` is the log on this computer. It only
+/// What this computer lost of the save `last`, and what a person can do about it. `log` is the log on this computer. It only
 /// grows, so it must start with the one of the save. A last line without an end is no entry, and a person may have removed it.
 fn lost_since(repo: &Path, last: &str, no_records: bool, log: Option<&[u8]>) -> Result<Option<String>, String> {
     let saved = files_at(repo, last, &["plan/"])?;
@@ -417,16 +430,17 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
     if tip.as_deref().is_some_and(|tip| !known(tip)) {
         return Err(of_another());
     }
-    // The save before may have reached the remote after all.
-    if tip.is_some() && tip == last && unchanged(&last)? {
-        return Ok(Saved::NothingNew);
-    }
-    if let Some(last) = &last {
-        if let Some(lost) = lost_since(repo, last, records.is_empty(), log_bytes.as_deref())? {
+    // A save that did not reach the remote goes on from the last one, so it has the newest records.
+    if let Some(newest) = newest_sent(repo)?.or_else(|| last.clone()) {
+        if let Some(lost) = lost_since(repo, &newest, records.is_empty(), log_bytes.as_deref())? {
             return Err(NotDone::OtherRecords(format!(
                 "{lost}. Nothing was saved, so that the last save stays as it is"
             )));
         }
+    }
+    // The save before may have reached the remote after all.
+    if tip.is_some() && tip == last && unchanged(&last)? {
+        return Ok(Saved::NothingNew);
     }
     let mut parents: Vec<&String> = last.iter().collect();
     for commit in branches.values() {
@@ -442,7 +456,7 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
     args.extend(parents.iter().flat_map(|p| ["-p", p.as_str()]));
     let commit = git_line(repo, &args)?;
     let sent_before = sent_saves(repo)?;
-    change_refs(repo, &[format!("update {SENT}{commit} {commit}")])?;
+    keep_sent(repo, &sent_before, &commit)?;
     let what = format!("{commit}:{BRANCH}");
     let push = ["push", "-q", "--no-follow-tags", "--recurse-submodules=no", REMOTE, &what];
     if let Err(why) = over_network(repo, &push, b"", "push the records") {
@@ -450,7 +464,7 @@ pub fn save(repo: &Path) -> Result<Saved, NotDone> {
             Ok(Some(tip)) if tip == commit => {}
             // An earlier save of this computer arrived just now. The new one goes on from it. This ends, because the second call
             // starts with no earlier save that can still arrive.
-            Ok(Some(tip)) if sent_before.contains(&tip) => return save(repo),
+            Ok(Some(tip)) if sent_before.iter().any(|(_, sent)| *sent == tip) => return save(repo),
             Ok(Some(tip)) if !known(&tip) => return Err(of_another()),
             _ => return Err(why.into()),
         }
@@ -618,18 +632,28 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     let paths = local_records(repo)?;
     let log = log_name();
     let log = paths.contains(&log).then(|| fs::read(repo.join(&log)).map_err(|e| format!("{log}: {e}"))).transpose()?;
-    let lost = match &last {
-        Some(last) => lost_since(repo, last, paths.is_empty(), log.as_deref())?.is_some(),
+    let sent = newest_sent(repo)?;
+    let lost = match sent.as_ref().or(last.as_ref()) {
+        Some(newest) => lost_since(repo, newest, paths.is_empty(), log.as_deref())?.is_some(),
         None => false,
     };
-    // When the branch is gone from the remote too, the last save is still on this computer.
-    let on_this_computer = || half.clone().or_else(|| last.clone().filter(|_| lost));
     let is_on_remote = tip.is_some();
-    let Some(mut commit) = tip.or_else(on_this_computer) else { return Ok(Restored::NoBranch) };
-    // The remote can be behind this computer, for example when somebody put the branch back.
-    if let Some(last) = last.as_ref().filter(|last| is_in(repo, &commit, last)) {
-        commit = last.clone();
-    }
+    // Whether the remote has nothing that this save does not go on from.
+    let goes_on = |save: &String| tip.as_ref().is_none_or(|tip| is_in(repo, tip, save));
+    // The newest records can be in a save that did not reach the remote. It goes on from the last save, also when that one is an
+    // older save that arrived late and is not in its history.
+    let from_sent = sent.clone().filter(|sent| {
+        half.as_ref().map_or(lost, |half| half == sent) && (goes_on(sent) || last.as_ref().is_some_and(goes_on))
+    });
+    // The remote can be behind this computer, for example when somebody put the branch back, or the branch can be gone. The save
+    // of a restore that stopped halfway comes first, because some of its files are here already.
+    let on_this_computer = || {
+        let of_last = last.clone().filter(|_| lost || is_on_remote);
+        half.clone().filter(goes_on).or_else(|| of_last.filter(goes_on))
+    };
+    let Some(commit) = from_sent.clone().or_else(on_this_computer).or_else(|| tip.clone()) else {
+        return Ok(Restored::NoBranch);
+    };
     if half.is_none() && last.as_ref() == Some(&commit) && !lost {
         return Ok(Restored::NewestAlready);
     }
@@ -638,6 +662,17 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     }
 
     let save = read_save(repo, &commit)?;
+    if let Some(sent) = sent.filter(|_| lost && from_sent.is_none()) {
+        let log =
+            save.records.get(&log_name()).map(|hash| saved_bytes(repo, &[hash])).transpose()?.map(|log| log.concat());
+        if lost_since(repo, &sent, save.records.is_empty(), log.as_deref())?.is_some() {
+            return Err(NotDone::OtherRecords(format!(
+                "the newest records of this computer are only in its save {sent}, which did not reach the remote, and another \
+                 computer saved other records since then. Nothing was changed. To give up the records in that save, run: \
+                 git for-each-ref --format='delete %(refname)' {SENT} | git update-ref --stdin"
+            )));
+        }
+    }
     let local = hashes(repo, &paths, false)?;
     let other: Vec<&String> = local.iter().filter(|(p, h)| save.records.get(*p) != Some(*h)).map(|(p, _)| p).collect();
     let unknown = other.iter().map(|path| (path.as_str(), local[*path].as_str())).collect();
@@ -649,8 +684,14 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     let mut changes = branch_changes(repo, &save, &commit)?;
     let missing: Vec<_> = save.records.iter().filter(|(path, hash)| local.get(*path) != Some(*hash)).collect();
     let gone: Vec<_> = other.iter().filter(|path| !save.records.contains_key(**path)).collect();
+    let finish = || match &from_sent {
+        // The remote does not have this save. So the next one still goes on from the last save, and this one stays until then.
+        Some(_) if read_ref(repo, HALF)?.is_some() => change_refs(repo, &[format!("delete {HALF}")]),
+        Some(_) => Ok(()),
+        None => remember(repo, &commit),
+    };
     if changes.is_empty() && missing.is_empty() && gone.is_empty() {
-        remember(repo, &commit)?;
+        finish()?;
         return Ok(Restored::NewestAlready);
     }
 
@@ -667,7 +708,7 @@ pub fn restore(repo: &Path) -> Result<Restored, NotDone> {
     for path in gone {
         fs::remove_file(repo.join(path)).map_err(|e| format!("{path}: {e}"))?;
     }
-    remember(repo, &commit)?;
+    finish()?;
     Ok(Restored::Restored)
 }
 

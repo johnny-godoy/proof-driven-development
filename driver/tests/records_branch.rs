@@ -347,6 +347,143 @@ fn a_restore_that_stopped_halfway_ends_with_the_second_call() {
 }
 
 #[test]
+fn a_restore_that_stopped_halfway_ends_also_when_the_remote_was_put_back_to_an_older_save() {
+    let (dir, a) = project("halfway-older");
+    write_records(&a);
+    save(&a).unwrap();
+    let older = tip(&dir);
+    add_to_log(&a, "more");
+    work_on(&a, "pdd/op1/1", "one");
+    save(&a).unwrap();
+    let b = computer(&dir, "b");
+    fs::create_dir_all(b.join("plan/pending.jsonl")).unwrap();
+    assert!(matches!(restore(&b), Err(NotDone::Failed(_))));
+    assert_eq!(log_of(&b), log_of(&a), "it stopped halfway");
+    fs::remove_dir(b.join("plan/pending.jsonl")).unwrap();
+    git(&dir.join("remote"), &["update-ref", "refs/heads/pdd/records", older.rsplit(' ').next().unwrap()]);
+    assert_eq!(restore(&b), Ok(Restored::Restored));
+    assert_eq!(log_of(&b), log_of(&a));
+    assert_eq!(fs::read(b.join("plan/ops/op1.json")).unwrap(), b"{}\r\n");
+    assert_eq!(refs(&b, "refs/heads/pdd/"), refs(&a, "refs/heads/pdd/"));
+    assert_eq!(restore(&b), Ok(Restored::NewestAlready));
+    add_to_log(&b, "b");
+    assert_eq!(save(&b), Ok(Saved::Pushed));
+}
+
+/// Add an entry to the log and save, while the remote takes no push. It returns the commit of that save.
+fn save_that_fails(dir: &Path, repo: &Path, text: &str) -> String {
+    add_to_log(repo, text);
+    let hook = dir.join("remote/hooks/pre-receive");
+    write(dir, "remote/hooks/pre-receive", "#!/bin/sh\nexit 1\n");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(save(repo), Err(NotDone::Failed(_))));
+    fs::remove_file(hook).unwrap();
+    refs(repo, "refs/pdd/records-sent/").lines().last().unwrap().rsplit(' ').next().unwrap().to_string()
+}
+
+#[test]
+fn records_that_are_only_in_a_save_that_did_not_reach_the_remote_come_back() {
+    // How many saves reached the remote before that.
+    for saves in [0, 1, 2] {
+        let (dir, a) = project(&format!("only-sent-{saves}"));
+        write_records(&a);
+        for n in 0..saves {
+            add_to_log(&a, &format!("saved {n}"));
+            save(&a).unwrap();
+        }
+        // More than ten, and many in the same second: only the newest has all entries.
+        for n in 0..12 {
+            save_that_fails(&dir, &a, &format!("newest {n}"));
+        }
+        let (records, before) = (plan(&a), tip(&dir));
+        if saves == 2 {
+            // The remote is behind the last save too.
+            git(&dir.join("remote"), &["update-ref", "refs/heads/pdd/records", "pdd/records^1"]);
+        }
+        delete_ignored(&a);
+        let Err(NotDone::OtherRecords(why)) = save(&a) else { panic!("it saved the loss") };
+        assert!(why.contains("Get the saved records back first"), "{why}");
+
+        // It stops halfway first.
+        fs::create_dir_all(a.join("plan/pending.jsonl")).unwrap();
+        assert!(matches!(restore(&a), Err(NotDone::Failed(_))));
+        fs::remove_dir(a.join("plan/pending.jsonl")).unwrap();
+        assert_eq!(restore(&a), Ok(Restored::Restored), "{saves}");
+        assert_eq!(plan(&a), records);
+        // The remote still does not have them, so they can be lost and come back once more.
+        delete_ignored(&a);
+        assert_eq!(restore(&a), Ok(Restored::Restored), "{saves}");
+        assert_eq!(plan(&a), records);
+
+        assert_eq!(save(&a), Ok(Saved::Pushed));
+        assert_ne!(tip(&dir), before);
+        assert_eq!(refs(&a, "refs/pdd/records-sent/"), "");
+        let b = computer(&dir, "b");
+        restore(&b).unwrap();
+        assert_eq!(log_of(&b), records["plan/events.jsonl"]);
+    }
+}
+
+#[test]
+fn the_newest_records_come_back_also_when_an_older_save_arrived_late() {
+    let (dir, a) = project("only-sent-late");
+    write_records(&a);
+    save(&a).unwrap();
+    let older = save_that_fails(&dir, &a, "older");
+    save_that_fails(&dir, &a, "newest");
+    let records = plan(&a);
+    git(&a, &["push", "-q", "origin", &format!("{older}:refs/heads/pdd/records")]);
+    // Also when the log is the one of the older save: its last entry is missing.
+    let of_older = git_reads(&a, &["cat-file", "--batch"], format!("{older}:plan/events.jsonl\n").as_bytes());
+    assert!(of_older.ends_with("older"));
+    let log = log_of(&a);
+    write(&a, "plan/events.jsonl", &log[..log.len() - "newest\n".len()]);
+    assert!(matches!(save(&a), Err(NotDone::OtherRecords(_))));
+    delete_ignored(&a);
+    fs::create_dir_all(a.join("plan/pending.jsonl")).unwrap();
+    assert!(matches!(restore(&a), Err(NotDone::Failed(_))));
+    fs::remove_dir(a.join("plan/pending.jsonl")).unwrap();
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(plan(&a), records);
+    assert_eq!(restore(&a), Ok(Restored::NewestAlready));
+    assert_eq!(save(&a), Ok(Saved::Pushed));
+    assert_eq!(git(&dir.join("remote"), &["rev-parse", "pdd/records^1"]), older);
+}
+
+#[test]
+fn a_restore_says_when_lost_records_are_only_in_a_save_that_another_computer_did_not_go_on_from() {
+    let (dir, a) = project("only-sent-other");
+    write_records(&a);
+    save(&a).unwrap();
+    let b = computer(&dir, "b");
+    restore(&b).unwrap();
+    let sent = save_that_fails(&dir, &a, "a");
+    add_to_log(&b, "b");
+    save(&b).unwrap();
+    delete_ignored(&a);
+    let before = state(&a);
+    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("nobody was told of the loss") };
+    assert!(why.contains(&sent), "{why}");
+    assert_eq!(state(&a), before);
+    // The way out that the error names.
+    let command = why.split("run: ").nth(1).unwrap();
+    assert!(Command::new("sh").args(["-c", command]).current_dir(&a).status().unwrap().success());
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(log_of(&a), log_of(&b));
+
+    // The save arrived after all, and another computer went on from it. Then nothing is lost.
+    let sent = save_that_fails(&dir, &a, "a again");
+    git(&a, &["push", "-q", "origin", &format!("{sent}:refs/heads/pdd/records")]);
+    restore(&b).unwrap();
+    add_to_log(&b, "b again");
+    save(&b).unwrap();
+    delete_ignored(&a);
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!(log_of(&a), log_of(&b));
+    assert_eq!(refs(&a, "refs/pdd/records-sent/"), "");
+}
+
+#[test]
 fn a_computer_that_lost_all_its_records_gets_them_back() {
     let (_, a) = project("deleted");
     write_records(&a);

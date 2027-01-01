@@ -1,0 +1,28 @@
+{
+ "status": "done",
+ "outputs": [
+  "driver/src/records_branch.rs",
+  "driver/tests/records_branch.rs"
+ ],
+ "events": [],
+ "notes": [
+  "pdd can save its records on the branch pdd/records of the remote, and get them back on another computer. For example, after the first computer is gone, a new clone gets the same bytes in plan/ and the same pdd/ branches.",
+  "A save is one commit and one push without force. When another computer saved in the meantime, the save stops with an error and the remote stays as it is.",
+  "A restore never overwrites. When a record or a pdd/ branch on this computer is not in the saved history, it gives an error with that name and changes nothing.",
+  "A saved branch that holds something pdd does not write there, such as a path outside plan/ or a link, is refused before anything is written.",
+  "Records whose push failed are not lost. For example, when the last push failed and somebody then ran `git clean -fdX`, a save refuses to push the loss, and a restore brings back the records of that push.",
+  "When such records are lost and another computer saved other records since then, a restore says so. It names the save that has them and the command to give them up.",
+  "A restore that stopped halfway ends with the second call, also when somebody put the branch on the remote back to an older save in between.",
+  "Each network command of pdd over SSH now never asks a question and ends when nothing moves. It still uses the SSH command that the user set."
+ ],
+ "concerns": [
+  "The change of `remote_git` in driver/src/cloud.rs for SSH applies to every network command of pdd, also to those that hand out tasks to cloud sessions. The owner's answers allow it as part of this task.",
+  "The references in refs/pdd/records-sent/ now have a number as the name, so that the newest save is known also when two were made in the same second. They stay until a save after them is on the remote, also when an older one arrives late.",
+  "After a restore from a save that did not reach the remote, the last save stays the one that the remote has. So the next save goes on from that one and not from the restored one.",
+  "A loss is seen when no record is left, or when the log is gone or does not go on from the saved one. A single other record that is missing, such as one file in plan/ops/, is not seen as a loss, because a run can remove such files."
+ ],
+ "deviations": [],
+ "findings": [],
+ "open_questions": [],
+ "shown_by": "nothing to see, no command calls the new module yet, and the new SSH options show only when a connection fails"
+}
