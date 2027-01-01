@@ -1,0 +1,29 @@
+{
+ "status": "done",
+ "outputs": [
+  "driver/src/cloud.rs",
+  "driver/src/records_branch.rs",
+  "driver/tests/records_branch.rs"
+ ],
+ "events": [],
+ "notes": [
+  "The new function `save` puts the records of pdd on the branch `pdd/records` of the remote, for example the log and the record of each operation. One push also carries the commits of all local branches `pdd/...` and the commits that the log names for the units.",
+  "The new function `restore` gets the records and the branches back on another computer, with the same bytes and the same commits. For example, after the first computer is gone, a new clone can go on.",
+  "Neither function overwrites work. For example, when two computers saved different records, both calls stop with an error that says so, and nothing changes.",
+  "A computer that lost records cannot save the loss. For example, after `git clean -fdX`, `save` gives an error, and `restore` brings the records back, also from a save that did not reach the remote.",
+  "A branch that was deleted and made again from another commit no longer stops `restore`. For example, when another computer made `pdd/op1/1` again and saved, this computer gets the new commit, because the saved history still holds the old one. A commit that no save holds still gives an error.",
+  "`restore` refuses a saved branch that holds something pdd does not write, for example a symbolic link or a path outside `plan/`.",
+  "A network command of pdd over SSH asks no question and ends when nothing moves for about a minute. The user's own SSH command stays in use.",
+  "The tests give the same result with the SSH variables and the SSH settings of the developer, for example with `core.sshCommand` in the global git settings."
+ ],
+ "concerns": [
+  "`remote_git` in driver/src/cloud.rs now adds options to the SSH command for every network command of pdd, also for those that hand out tasks to cloud sessions. The owner's answers allow this.",
+  "`restore` moves a local branch whose commit is anywhere in the history of the save, also when the saved branch itself does not contain that commit. The old commit then stays only in the history of `pdd/records`.",
+  "The error for a branch that is checked out now says that the saved one is at another commit, because it is not always newer.",
+  "The pinned toolchain has no Clippy and no rustfmt here, so both ran from the stable toolchain. They report nothing for the changed files."
+ ],
+ "deviations": [],
+ "findings": [],
+ "open_questions": [],
+ "shown_by": "nothing to see, no command calls the new module yet, and the new SSH options show only when a connection fails"
+}
