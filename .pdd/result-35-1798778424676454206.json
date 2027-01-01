@@ -1,0 +1,33 @@
+{
+  "status": "done",
+  "outputs": [
+    "driver/src/records_branch.rs",
+    "driver/src/cloud.rs",
+    "driver/tests/records_branch.rs"
+  ],
+  "events": [],
+  "notes": [
+    "pdd can save its records on the branch `pdd/records` of the remote and get them back on another computer. For example, save on one computer, delete its clone, restore into a new clone: `plan/` has the same bytes and the branches `pdd/...` have the same commits. No command uses this yet.",
+    "A save also carries the local commits that the records name, so one push of one branch is enough.",
+    "A save never replaces the records of another computer. It stops with an error that says that another computer saved there.",
+    "A save does not push a loss. For example, when `plan/events.jsonl` is gone, it says to get the saved records back first.",
+    "A restore never overwrites other records or other work. It names the file or the branch that differs, and changes nothing.",
+    "A restore also brings back a local branch that is gone while all records are still here. Newer records and newer work on other branches stay as they are. Before, it said that this computer has the newest records already.",
+    "When a lost branch is only in a save that the remote does not go on from, a restore says so and names that save.",
+    "When a branch such as `pdd/records/1` on the remote leaves no place for `pdd/records`, the error of a save names that branch and says to rename or delete it.",
+    "Each git command of pdd for the network now also makes SSH fail instead of asking a question, and end when nothing moves for a minute. The SSH command of the user stays.",
+    "With the SSH variant `auto`, `plink` is left alone again, so an address with a port works as before."
+  ],
+  "concerns": [
+    "The change of `remote_git` for SSH in driver/src/cloud.rs affects every network command of pdd, also those that hand out tasks to cloud sessions. The owner allowed it as part of this task.",
+    "The refusal of the task id `records` is not here. The task run-goes-on-from-the-records-branch does it, as the owner decided.",
+    "When only branches are gone, `restore` creates just those and does not go through `branch_changes`, as the finding proposed. That function would refuse a computer that also has newer work than its last save.",
+    "`restore` cannot know whether a person or the driver deleted a branch after the last save, so it brings back both. A save without such a branch is not refused.",
+    "Beyond the finding, `restore` also compares the branches with a save whose push failed, and with a last save that the remote does not go on from, because their commits could be lost in the same way.",
+    "All tests of the driver pass here. `cargo fmt` and `cargo clippy` are not installed in this session, so they were not run."
+  ],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [],
+  "shown_by": "nothing to see, no command of pdd calls this module yet"
+}

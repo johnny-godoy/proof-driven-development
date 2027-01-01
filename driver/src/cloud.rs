@@ -181,9 +181,10 @@ fn quiet_ssh(env: impl Fn(&str) -> Option<OsString>, setting: impl Fn(&str) -> O
         },
     };
     let name = program.rsplit('/').next().unwrap_or_default();
-    let is_openssh = match text("GIT_SSH_VARIANT")?.or_else(|| setting("ssh.variant")).as_deref() {
+    // With `auto`, git looks at the name of the program, as without a variant.
+    let variant = text("GIT_SSH_VARIANT")?.or_else(|| setting("ssh.variant")).filter(|v| v != "auto");
+    let is_openssh = match variant.as_deref() {
         Some("plink" | "putty" | "tortoiseplink" | "simple") => return None,
-        Some("auto") => false,
         Some(_) => true,
         None if name == "ssh" || name == "ssh.exe" => true,
         None if command.to_lowercase().contains("plink") => return None,
@@ -465,5 +466,24 @@ mod tests {
         assert_eq!(quiet("", &[("GIT_SSH", "/opt/TortoisePlink.exe")]), None);
         assert_eq!(quiet("mine", &[("GIT_SSH_VARIANT", "simple")]), None);
         assert_eq!(quiet(" ", &[]), None);
+    }
+
+    #[test]
+    fn with_the_variant_auto_the_name_of_the_program_counts_as_without_a_variant() {
+        let auto = ("GIT_SSH_VARIANT", "auto");
+        assert_eq!(quiet("/opt/plink -i mine", &[auto]), None);
+        assert_eq!(quiet("", &[("GIT_SSH", "/opt/plink"), auto]), None);
+        for command in ["ssh -i mine", "my-script"] {
+            assert_eq!(quiet(command, &[auto]), quiet(command, &[]));
+        }
+        let setting = |name: &str| {
+            let value = match name {
+                "core.sshCommand" => "plink",
+                "ssh.variant" => "auto",
+                _ => return None,
+            };
+            Some(value.to_string())
+        };
+        assert_eq!(quiet_ssh(|_| None, setting), None);
     }
 }
