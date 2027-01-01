@@ -1,0 +1,7 @@
+name = "unit-attack"
+kinds = ["unit-attack"]
+when = "every-commit"
+cost_rank = 42
+command = ["python3", "{base}/scripts/unit_gate.py", "attack"]
+inputs = ["core", "statements", "mutants", "plan/units"]
+negative_controls = ["a-mutant-equals-the-spec-at-its-input", "no-new-mutant"]

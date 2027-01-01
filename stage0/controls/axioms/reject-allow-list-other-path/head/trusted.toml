@@ -1,0 +1,6 @@
+[[allow]]
+path = "core/src/other.rs"
+kind = "verifier::external_body"
+line = "#[verifier::external_body]"
+reason = "control"
+proposal = "none"

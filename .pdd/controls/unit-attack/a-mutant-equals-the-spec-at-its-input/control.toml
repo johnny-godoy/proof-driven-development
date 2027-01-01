@@ -1,0 +1,7 @@
+unit = "library"
+expect = "not-different"
+
+[[edit]]
+file = "mutants/library/one_book_more_than_the_limit.rs"
+old = "books: 3, owes_money: false }, 3)"
+new = "books: 2, owes_money: false }, 3)"

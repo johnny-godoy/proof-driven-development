@@ -1,0 +1,94 @@
+# Questionnaire 0003: the readings and open choices of unit 1, the operation state machine (proposal 0002).
+# The source of questionnaires/0003-state-machine.html. Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0003-state-machine.toml
+# Each question has a default; `alternatives` are the other readings. `rows` here names the statements,
+# spec choices and survivors that each answer touches.
+
+id = "0003"
+title = "Questionnaire 0003"
+subtitle = "Unit 1: readings and open choices of the operation state machine"
+method_commit = "7836f0ca3d4d955d48b8042a19309c182eb93c96"
+source = "proposals/0002-operation-state-machine.md, core/src/machine/spec.rs, statements/machine/"
+intro = "The 10 statements of the state machine are frozen as provisional. Some rest on readings that the method does not state outright (Q1-Q3, Q7), and four mutants survive because the spec leaves a choice open (Q2, Q4-Q6). Each question has a default. A question you do not answer takes its default. An answer to an open choice reopens the statements it names, whatever the answer, so the kill writer can close the survivor; an answer to a reading reopens its statements only if it differs from the default. The other statements become final when you approve the batch (Q8)."
+
+[[section]]
+id = "readings"
+title = "Readings the statements rely on"
+note = "The kill writer needed these to kill 18 survivors. Without them, a verified step could merge or start a session on an event that should be rejected."
+
+[[section]]
+id = "open"
+title = "Choices the spec leaves open"
+note = "Four mutants survive because of these: r13, r16, r20 and g80."
+
+[[section]]
+id = "conflict"
+title = "Conflicts between the method and decision 0002"
+
+[[section]]
+id = "batch"
+title = "Batch approval"
+
+[[question]]
+id = "Q1"
+section = "readings"
+rows = ["s01", "s02", "s03", "s06", "s08", "s05"]
+question = "The state table lists the allowed transitions. When an event's guard fails, or no row lists the event for the current state, what happens?"
+default = "The event is rejected: the operation stays exactly as it is (state and counters) and the driver takes no action. The table is closed."
+alternatives = ["The event is an error: the operation goes to Blocked and the event is routed like a need-info event.", "The event is ignored, but the driver logs it as a finding for the orchestrator."]
+
+[[question]]
+id = "Q2"
+section = "readings"
+rows = ["s05", "s10", "r16", "g80"]
+question = "Is Cancelled final? And what does a second \"repair removes the node\" do on a Cancelled operation?"
+default = "Cancelled is final: no event leaves it. A second removal is rejected, with no action."
+alternatives = ["Cancelled is final, but a second removal repeats the action (stop the session, delete the worktree), so a removal is idempotent."]
+
+[[question]]
+id = "Q3"
+section = "readings"
+rows = ["s08"]
+question = "When an answer or repair moves a Blocked operation back to Ready, is the block count kept? The kill writer kept it, so that a second block of the same operation still goes to a human."
+default = "Yes. The block count is kept for the life of the operation."
+alternatives = ["No. An applied answer or repair resets the block count to zero, so the next block goes to the orchestrator again."]
+
+[[question]]
+id = "Q4"
+section = "open"
+rows = ["route_for", "s04", "s07", "r13"]
+question = "Where does a third or later block of the same operation go?"
+default = "Like the second: to a human, through the next questionnaire."
+alternatives = ["To a human at once, not through the next questionnaire.", "The operation is cancelled and the orchestrator must split or re-plan it."]
+
+[[question]]
+id = "Q5"
+section = "open"
+rows = ["s08", "r20"]
+question = "Does an applied answer or repair reset the retry count (the retries that pdd.toml allows)?"
+default = "No. The retry count is kept; a repair that wants more retries must change the plan."
+alternatives = ["Yes. It resets to the value in pdd.toml.", "The repair says whether it resets the count."]
+
+[[question]]
+id = "Q6"
+section = "open"
+rows = ["s09"]
+question = "When a Done operation returns to Planned because an upstream statement reopens, are its counters reset? (The review found that s09 allows a block-count reset here while s08 forbids one after a repair.)"
+default = "No. Both counters are kept, as the spec does now."
+alternatives = ["Yes, both: the redo is new work, so it gets the full retry budget and a block count of zero.", "The retry count resets; the block count is kept."]
+
+[[question]]
+id = "Q7"
+section = "conflict"
+rows = ["s07", "decision 0002 Q17"]
+question = "When a gate fails and no retries are left, the method says the orchestrator decides (split, change the plan or ask a human). Your answer Q17 says the driver asks for a split. The spec routes the event as usual and asks for a split. Is that right?"
+default = "Yes. The driver routes the event and names a split as the first option; the orchestrator may still change the plan or ask a human."
+alternatives = ["No. The driver only routes the event; the orchestrator decides freely, with no split suggested.", "No. The driver splits the unit at once, without the orchestrator."]
+
+[[question]]
+id = "Q8"
+section = "batch"
+rows = ["s01-s10"]
+question = "Approve the batch of 10 provisional statements, so that their freeze becomes final?"
+default = "Yes, with these answers. The statements that these answers reopen go through the loop again; the others become final."
+alternatives = ["Not yet. I will read the statements first."]

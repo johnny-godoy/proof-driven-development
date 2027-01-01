@@ -1,0 +1,78 @@
+# Questionnaire 0004: what is still open in the operation state machine after the owner's second set of answers.
+# The source of questionnaires/0004-state-machine-round2.html (gitignored). Render it with:
+#   python3 scripts/render_questionnaire.py questionnaires/0004-state-machine-round2.toml
+# House style (CLAUDE.md): each question has a plain title, an example, and "Yes" as the recommended answer.
+
+id = "0004"
+title = "Questionnaire 0004"
+subtitle = "The operation state machine: six last choices"
+method_commit = "7836f0ca3d4d955d48b8042a19309c182eb93c96"
+source = "reports/2026-12-16-unit1.md, decisions/0003-state-machine.md"
+intro = "Your last answers are applied: the state machine, its ten rules and its code went through the loop again, and every attack on the rules failed. A reviewer and the agents found four cases your answers do not decide, and one rule that cites a reading you replaced. Every question below recommends \"Yes\". A question you do not answer takes the recommended answer."
+
+[[section]]
+id = "unexpected"
+title = "Events that arrive when nobody expects them"
+note = "You decided that an event no rule expects is an error: the operation stops and the orchestrator looks at it. You exempted operations that are Done or Cancelled, and a predecessor that finishes while others still run. These three cases were not asked."
+
+[[section]]
+id = "limits"
+title = "A limit the agents chose"
+
+[[section]]
+id = "final"
+title = "Making the rules final"
+
+[[question]]
+id = "planned-ignores-strays"
+section = "unexpected"
+title = "Planned operations ignore unexpected events"
+question = "Should an unexpected event on an operation that waits for its predecessors be ignored, so that only \"all predecessors finished\" can make it ready to run?"
+example = "An operation waits for two predecessors. A stray \"slot assigned\" event arrives. Today the operation stops as an error; the orchestrator applies a valid repair, and the operation becomes ready to run while one predecessor is still working."
+default = "Yes. The event is ignored, as on a finished operation. Only \"all predecessors finished\" makes it ready."
+alternatives = ["No. The error stops it, but a repair sends it back to waiting, not to ready.", "No. Keep it as it is: the orchestrator checked the repair, so the shortcut is its decision."]
+
+[[question]]
+id = "blocked-ignores-timeout"
+section = "unexpected"
+title = "A blocked operation ignores its session's timeout"
+question = "Should a timeout that arrives while the operation is already stopped for an answer be ignored, because the problem is already with the orchestrator?"
+example = "A worker asks for information, so the operation stops and the question goes to the orchestrator. The worker's session keeps running and times out ten minutes later. Today the timeout counts as a second stop, and the question goes to you, although it is the same problem."
+default = "Yes. A timeout on a stopped operation is ignored."
+alternatives = ["No. Asking for information also stops the session, so no timeout can come later.", "No. Keep it as it is: a timeout while stopped is a second problem and goes to a human."]
+
+[[question]]
+id = "repeats-are-ignored"
+section = "unexpected"
+title = "Late or repeated events are ignored"
+question = "Should an event that repeats a step that already happened, or arrives after its moment, be ignored instead of stopping the operation?"
+example = "The orchestrator's answer arrives twice: the first copy sends the operation back to work, the second reaches it while it is running. Or after a redo, a predecessor reports again that it finished. Today each of these stops the operation as an error."
+default = "Yes. A late or repeated event is ignored. Only an event that no rule could explain stops the operation."
+alternatives = ["No. Keep it as it is: every unexpected event stops the operation."]
+
+[[question]]
+id = "stop-count-limit"
+section = "limits"
+title = "The count of stops ends at 255"
+question = "The rules count how many times an operation has stopped, and route the first stop to the orchestrator and later ones to you. The count is stored in one byte. Should it stay at 255 once it gets there?"
+example = "An operation stops for the 256th time. The count stays at 255, and the stop goes to you, as every stop after the first does. A count that wrapped to 0 would send it to the orchestrator as if it were the first."
+default = "Yes. The count stays at 255. Every count from 1 up routes the same way, so the limit changes nothing else."
+alternatives = ["No. Make the count unbounded, so no limit is needed."]
+
+[[question]]
+id = "fix-first-rule-source"
+section = "final"
+title = "Fix the source cited by the first rule"
+question = "The rule \"a waiting operation becomes ready when all its predecessors finish\" is final, and its behavior is right. But its text cites the reading \"an event whose guard fails is ignored\", which your answers replaced; only your exception for this one rule keeps it. Should I reopen this rule to fix the citation?"
+example = "Only two header lines of the rule would change: the source would cite your exception for this rule instead of the replaced reading. The check itself stays the same."
+default = "Yes. Reopen it, fix the two header lines, and freeze it again."
+alternatives = ["No. Keep it final as it is; the report records the wrong citation."]
+
+[[question]]
+id = "approve-rules"
+section = "final"
+title = "Approve the other nine rules as final"
+question = "Do you approve the other nine rules of the state machine as final, except any that your answers above reopen?"
+example = "The rule \"a failed gate retries or blocks\" becomes final: from then on it changes only if you reopen it. The rules that your answers reopen go through the loop once more, and come back to you."
+default = "Yes, with these answers."
+alternatives = ["No, not yet. I will read the rules first."]
