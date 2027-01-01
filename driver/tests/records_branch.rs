@@ -286,6 +286,42 @@ fn a_restore_never_overwrites_and_names_what_differs() {
 }
 
 #[test]
+fn a_branch_that_was_made_again_from_another_commit_moves_when_the_save_still_has_the_old_one() {
+    let (dir, a) = project("made-again");
+    write_records(&a);
+    let old = work_on(&a, "pdd/op1/1", "one");
+    save(&a).unwrap();
+    let b = computer(&dir, "b");
+    restore(&b).unwrap();
+    // As the driver does when it starts a session again in the same phase.
+    git(&b, &["branch", "-q", "-D", "pdd/op1/1"]);
+    let new = work_on(&b, "pdd/op1/1", "again");
+    add_to_log(&b, "again");
+    assert_eq!(save(&b), Ok(Saved::Pushed));
+
+    // A commit that no save has still stops the restore.
+    let mine = work_on(&a, "pdd/op1/1", "mine");
+    let before = state(&a);
+    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the work of this computer was lost") };
+    assert!(why.contains("pdd/op1/1"), "{why}");
+    assert_eq!(state(&a), before);
+    git(&a, &["update-ref", "refs/heads/pdd/op1/1", &old, &mine]);
+
+    // So does a checkout of the branch, because its files would stay the old ones.
+    git(&a, &["worktree", "add", "-q", ".pdd/work/op1-1", "pdd/op1/1"]);
+    let before = state(&a);
+    let Err(NotDone::OtherRecords(why)) = restore(&a) else { panic!("the branch moved under its worktree") };
+    assert!(why.contains(".pdd/work/op1-1"), "{why}");
+    assert_eq!(state(&a), before);
+    git(&a, &["worktree", "remove", "--force", ".pdd/work/op1-1"]);
+
+    assert_eq!(restore(&a), Ok(Restored::Restored));
+    assert_eq!((git(&a, &["rev-parse", "pdd/op1/1"]), log_of(&a)), (new, log_of(&b)));
+    // The old commit is not lost: the save before this one holds it.
+    git(&a, &["merge-base", "--is-ancestor", &old, "refs/pdd/records"]);
+}
+
+#[test]
 fn a_remote_without_the_branch_is_no_error_and_a_remote_that_is_away_is_one() {
     let (dir, a) = project("away");
     assert_eq!(restore(&a), Ok(Restored::NoBranch));
@@ -707,10 +743,11 @@ fn a_save_that_arrives_late_is_not_the_save_of_another_computer() {
     assert_eq!(log_of(&b), log_of(&a));
 }
 
-/// Whether the test `name` goes on here. Its stand-in for ssh is in the git settings, and these variables of the developer would
-/// come first. So the test runs once more in a process without them, and only that one goes on.
-fn runs_without_ssh_variables(name: &str) -> bool {
-    const CHILD: &str = "PDD_TEST_WITHOUT_SSH_VARIABLES";
+/// Whether the test `name` goes on here. Its stand-in for ssh is in the settings of the repository. These variables of the
+/// developer would come first, and settings such as `ssh.variant` would change what git does with it. So the test runs once more in
+/// a process without them, and only that one goes on.
+fn runs_without_ssh_settings(name: &str) -> bool {
+    const CHILD: &str = "PDD_TEST_WITHOUT_SSH_SETTINGS";
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
@@ -718,6 +755,7 @@ fn runs_without_ssh_variables(name: &str) -> bool {
     for variable in ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT"] {
         child.env_remove(variable);
     }
+    child.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
     let out = child.args(["--exact", name, "--nocapture"]).env(CHILD, "1").output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     // A wrong name would run no test, and that is no error for the test program.
@@ -740,7 +778,7 @@ fn stand_in_for_ssh(dir: &Path, name: &str, first: &str) -> (PathBuf, PathBuf) {
 
 #[test]
 fn over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end() {
-    if !runs_without_ssh_variables("over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end") {
+    if !runs_without_ssh_settings("over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end") {
         return;
     }
     let (dir, a) = project("ssh");
@@ -774,7 +812,7 @@ fn over_ssh_the_command_of_the_user_runs_and_is_told_not_to_ask_and_to_end() {
 
 #[test]
 fn a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_it_changes_anything() {
-    if !runs_without_ssh_variables(
+    if !runs_without_ssh_settings(
         "a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_it_changes_anything",
     ) {
         return;
@@ -826,7 +864,7 @@ fn a_partial_clone_downloads_the_files_of_a_save_without_a_question_and_before_i
 
 #[test]
 fn a_partial_clone_needs_no_connection_for_each_earlier_save_or_record() {
-    if !runs_without_ssh_variables("a_partial_clone_needs_no_connection_for_each_earlier_save_or_record") {
+    if !runs_without_ssh_settings("a_partial_clone_needs_no_connection_for_each_earlier_save_or_record") {
         return;
     }
     let (dir, a) = project("connections");

@@ -164,15 +164,11 @@ pub fn stopped(repo: &Path, name: &str) -> Result<(), String> {
 /// What makes OpenSSH fail instead of asking, and end when it cannot connect or the other side is silent for a minute.
 const QUIET_SSH: &str = "-o BatchMode=yes -o ConnectTimeout=60 -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
 
-/// The SSH command that git would use in `repo`, with the options of `QUIET_SSH`. They come last, and ssh takes the first value
-/// of an option, so the options in the user's own command win. `None` leaves the command to git: the program is known to take
-/// other options, or nothing can be added to it. `env` gives the value of an environment variable.
-fn quiet_ssh(repo: &Path, env: impl Fn(&str) -> Option<OsString>) -> Option<String> {
+/// The SSH command that git would use, with the options of `QUIET_SSH`. They come last, and ssh takes the first value of an
+/// option, so the options in the user's own command win. `None` leaves the command to git: the program is known to take other
+/// options, or nothing can be added to it. `env` gives the value of an environment variable, and `setting` that of a git setting.
+fn quiet_ssh(env: impl Fn(&str) -> Option<OsString>, setting: impl Fn(&str) -> Option<String>) -> Option<String> {
     let text = |name: &str| env(name).map(OsString::into_string).transpose().ok();
-    let setting = |name: &str| {
-        let value = git_bytes(repo, &["config", "--get", name]).ok()?;
-        Some(String::from_utf8_lossy(&value).trim_end_matches('\n').to_string())
-    };
     // The same order as in git. Only the value of GIT_SSH is a path and not a line for the shell.
     let (command, program) = match text("GIT_SSH_COMMAND")?.or_else(|| setting("core.sshCommand")) {
         Some(line) => {
@@ -209,7 +205,11 @@ fn quiet_ssh(repo: &Path, env: impl Fn(&str) -> Option<OsString>) -> Option<Stri
 pub(crate) fn remote_git(repo: &Path) -> Command {
     let mut command = git(repo);
     command.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"]).env("GIT_TERMINAL_PROMPT", "0");
-    if let Some(ssh) = quiet_ssh(repo, |name| std::env::var_os(name)) {
+    let setting = |name: &str| {
+        let value = git_bytes(repo, &["config", "--get", name]).ok()?;
+        Some(String::from_utf8_lossy(&value).trim_end_matches('\n').to_string())
+    };
+    if let Some(ssh) = quiet_ssh(|name| std::env::var_os(name), setting) {
         command.env("GIT_SSH_COMMAND", ssh);
     }
     command
@@ -437,19 +437,13 @@ pub fn run_in_cloud(repo: &Path, dir: &Path, brief: &Brief, timeout: Duration, s
 mod tests {
     use super::*;
 
-    /// A repository, with this value of `core.sshCommand` when it is not empty.
-    fn project(ssh_command: &str) -> TempDir {
-        let dir = TempDir::new("ssh-test").unwrap();
-        git_bytes(dir.path(), &["init", "-q"]).unwrap();
-        if !ssh_command.is_empty() {
-            git_bytes(dir.path(), &["config", "core.sshCommand", ssh_command]).unwrap();
-        }
-        dir
-    }
-
+    /// With this value of `core.sshCommand` when it is not empty, and with no other setting. The variables and the git settings of
+    /// the developer do not count here.
     fn quiet(ssh_command: &str, env: &[(&str, &str)]) -> Option<String> {
         let value = |name: &str| env.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v));
-        quiet_ssh(project(ssh_command).path(), value)
+        let setting =
+            |name: &str| (name == "core.sshCommand" && !ssh_command.is_empty()).then(|| ssh_command.to_string());
+        quiet_ssh(value, setting)
     }
 
     #[test]

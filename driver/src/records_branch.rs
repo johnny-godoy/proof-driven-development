@@ -587,12 +587,14 @@ fn checked_out(repo: &Path) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// The changes that bring the local branches to those of the save. A branch that the save does not list stays.
+///
+/// The commit of each local branch must be in the history of the save, and not only in that of the saved branch: the driver can
+/// delete a branch and make it again from another commit, and then the save before still holds the old one.
 fn branch_changes(repo: &Path, save: &Save, commit: &str) -> Result<Vec<String>, NotDone> {
     let local = local_branches(repo)?;
     let mut changes = vec![];
     for (name, at) in &local {
-        let saved = save.branches.get(name);
-        if !is_in(repo, at, saved.map_or(commit, String::as_str)) {
+        if !is_in(repo, at, commit) {
             return Err(NotDone::OtherRecords(format!(
                 "the branch {name} on this computer has work that is not in the saved records. Nothing was changed"
             )));
@@ -600,11 +602,11 @@ fn branch_changes(repo: &Path, save: &Save, commit: &str) -> Result<Vec<String>,
     }
     let in_use = checked_out(repo)?;
     for (name, saved) in save.branches.iter().filter(|(name, saved)| local.get(*name) != Some(*saved)) {
-        // The files there would stay the old ones, and the next commit there would take the newer work out again.
+        // The files there would stay the old ones, and the next commit there would take the saved work out again.
         if let Some(folder) = in_use.get(name) {
             return Err(NotDone::OtherRecords(format!(
-                "the branch {name} is checked out in {folder}, and the saved one is newer. Check out another branch there first, or \
-                 remove that worktree. Nothing was changed"
+                "the branch {name} is checked out in {folder}, and the saved one is at another commit. Check out another \
+                 branch there first, or remove that worktree. Nothing was changed"
             )));
         }
         changes.push(match local.get(name) {
