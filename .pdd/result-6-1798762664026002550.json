@@ -1,0 +1,16 @@
+{
+  "status": "need-info",
+  "outputs": [],
+  "events": [
+    "need-info"
+  ],
+  "notes": [
+    "No repair fits: the session reports that the work is complete, so there is no missing work to split off, add or wait for. No text in decisions/ or requirements/ is about git over SSH, and the earlier answer that the session names is not in these folders, so it cannot be quoted."
+  ],
+  "concerns": [],
+  "deviations": [],
+  "findings": [],
+  "open_questions": [
+    "Do you accept the finished attempt of save-records-on-a-branch with its one deviation: it also changes what remote_git in driver/src/cloud.rs does over SSH, although the task file says to change only its visibility? For example, git over SSH with a key that needs a passphrase now gives an error instead of a question, and a server that never answers ends the command after a minute. This also holds for the tasks that pdd hands out to cloud sessions. Three limits stay: a git program that hangs on the other side while its SSH server still answers has no time limit; a user who writes -o BatchMode=no in their own SSH command can still be asked a question; and plink, or a program that does not take the options of OpenSSH, runs as before. I recommend yes: the same task asks that a git command for the network never asks a question and ends when nothing moves, the session says that your earlier answer allows this change, and it reports that all tests of the driver pass. It also reports that the gates method-commit and claims gave no usable answer on its computer, so let both pass on a full clone before you merge. If you say no, the change for SSH comes out, and git over SSH can ask a question or wait without a limit."
+  ]
+}
