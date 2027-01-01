@@ -1,0 +1,12 @@
+unit = "library"
+expect = "no comment names the requirement R2"
+
+[[edit]]
+file = "core/src/library/spec.rs"
+old = "/// R1: a debt comes first. R2: then"
+new = "/// R1: a debt comes first. R20 is another one: then"
+
+[[edit]]
+file = "core/src/library/spec.rs"
+old = "// The examples of R2.\n"
+new = ""

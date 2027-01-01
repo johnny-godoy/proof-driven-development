@@ -1,0 +1,58 @@
+# Which gate, script and CI job of this repository reaches the people who use pdd (proposal 0021). stage0/gate_reaches_users.py
+# fails when one is on no list. What template/ links to is not here, because each project gets it.
+# docs/what-users-get.md says the same in plain words, one row for each improvement.
+
+# The file of the program, the plugin or the template that has it.
+[in_pdd]
+".pdd/gates/claims.toml" = "template/.pdd/gates/claims.toml"
+".pdd/gates/unit-attack.toml" = "template/.pdd/gates/unit-attack.toml"
+".pdd/gates/unit-code.toml" = "template/.pdd/gates/unit-code.toml"
+".pdd/gates/unit-kill.toml" = "template/.pdd/gates/unit-kill.toml"
+".pdd/gates/unit-spec.toml" = "template/.pdd/gates/unit-spec.toml"
+".pdd/gates/unit-statements.toml" = "template/.pdd/gates/unit-statements.toml"
+"stage0/gate_diff.py" = "template/.pdd/gates/approved.toml"
+"stage0/gate_frozen.py" = "template/.pdd/gates/approved.toml"
+"stage0/gate_mutant_count.py" = "template/.pdd/gates/approved.toml"
+"stage0/gate_mutants.py" = "template/.pdd/gates/unit-kill.toml"
+"stage0/gate_verify.py" = "template/.pdd/gates/unit-code.toml"
+"stage0/run.py" = "driver/src/ci.rs"
+"stage0/changed.py" = "driver/src/ci.rs"
+"job changes" = "driver/src/ci.rs"
+"job mutants" = "template/.github/workflows/pdd.yml"
+"job stage0" = "template/.github/workflows/pdd.yml"
+"job unit" = "template/.github/workflows/pdd.yml"
+"job evidence" = "template/.github/workflows/evidence.yml"
+"job progress" = "template/.github/workflows/progress.yml"
+"job show-evidence" = "template/.github/workflows/evidence.yml"
+"scripts/render_questionnaire.py" = "driver/src/questions.rs"
+
+# What brings it to a user. The release waits until this table is empty.
+[missing]
+
+# Why a user does not need it.
+[only_here]
+".pdd/gates/driver-tests.toml" = "It runs the tests of pdd itself. `pdd init` makes the gate for the tests of a project."
+".pdd/gates/stage0-fast.toml" = "It runs stage 0, which checks pdd until its first release."
+".pdd/gates/stage0-verify.toml" = "It runs stage 0, which checks pdd until its first release."
+"scripts/check_coverage.py" = "It works on the list of rules of the method, which only pdd itself follows as its source."
+"scripts/check_extraction.py" = "It works on the list of rules of the method, which only pdd itself follows as its source."
+"scripts/build_program.sh" = "It builds the ready programs of a release. A user gets the programs."
+"scripts/count_checked_rules.py" = "It counts how much of the method pdd does."
+"scripts/open_rules_by_part.py" = "It counts the rules of the method that pdd does not check yet, for each part of its plan."
+"scripts/local_gate.py" = "It starts stage 0 and the tests of pdd for the driver."
+"scripts/method_pictures.py" = "The pictures of the pages of the method."
+"scripts/render_method.py" = "The pages of the method."
+"scripts/replay_unit.py" = "It tests the driver with a finished unit of this repository."
+"scripts/test_checks.py" = "It tests scripts of this repository."
+"scripts/test_loop.py" = "It tests the scripts of the unit gates. A project gets the scripts, and their examples of bad work."
+"scripts/verify_on_this_computer.py" = "It is for the checks in VERIFICATION.md, which are about pdd itself."
+"stage0/gate_method_commit.py" = "It checks which version of docs/method.md a claim names. No user has that file."
+"stage0/gate_reaches_users.py" = "It checks that the template is complete."
+"stage0/selftest.py" = "It tests stage 0."
+"stage0/try_template.py" = "It tests the template."
+"job program" = "It builds the ready programs of a release. A user gets the programs."
+"job draft" = "It makes the release of pdd itself."
+"job driver" = "It tests pdd itself."
+"job plugin" = "It tests the plugin of pdd."
+"job selftest" = "It tests stage 0."
+"job template" = "It tests the template."

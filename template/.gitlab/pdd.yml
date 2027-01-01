@@ -1,0 +1,70 @@
+# The checks of pdd on each merge request. The merge request links to what they made: the table of the gates, and the evidence of a
+# visible change. Your .gitlab-ci.yml includes this file.
+
+.pdd:
+  # Rust on Debian. To move to a new version, change the tag and the hash together.
+  image: rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
+  # When your list of `stages` has no `test`, name one of yours here.
+  stage: test
+  needs: []
+  interruptible: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    # pdd needs the whole history.
+    GIT_DEPTH: "0"
+  before_script:
+    - apt-get update -q && apt-get install -yq --no-install-recommends python3 python3-pip python3-venv nodejs npm unzip
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    # The gates and their lists of harmless paths come from the target branch as it is now, so a merge request cannot loosen its own
+    # checks. A merge request from a fork runs in the fork, where that branch can be an old one.
+    - from=origin
+    - if [ "$CI_MERGE_REQUEST_PROJECT_ID" != "$CI_PROJECT_ID" ]; then from="$CI_MERGE_REQUEST_PROJECT_URL.git"; fi
+    - git fetch -q "$from" "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    - export BASE="$(git rev-parse FETCH_HEAD)"
+    - mkdir -p .pdd/work
+
+# What your own tests need goes into .pdd/ci_setup.sh. Something that only GitLab has, such as a cache, goes here.
+pdd-gates:
+  extends: .pdd
+  timeout: 2 hours
+  script:
+    - set -o pipefail
+    # The ready program, when .pdd/programs.sha256 has its hash. Exit code 3 says that there is none for this version.
+    - |
+      sh .pdd/tools/install_pdd.sh 0.1.0 .pdd/programs.sha256 /usr/local/bin || { [ $? = 3 ] && \
+        cargo install --locked --git https://github.com/johnny-godoy/proof-driven-development --tag v0.1.0 pdd-driver; }
+    - if [ -f .pdd/tools/install_verus.sh ]; then export VERUS="$(bash .pdd/tools/install_verus.sh /opt/verus)"; fi
+    - . .pdd/ci_setup.sh
+    - pdd ci --base "$BASE" | tee .pdd/work/gates.txt
+  artifacts:
+    when: always
+    expose_as: The table of the gates
+    paths: [.pdd/work/gates.txt]
+    expire_in: 30 days
+
+# A commit names a script in the line `Shown-By: evidence/NAME.sh`. This runs it, and puts what it makes and prints into one page.
+# The job needs no token that can write, because GitLab links to the page.
+pdd-evidence:
+  extends: .pdd
+  timeout: 1 hour
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      exists: [.pdd/tools/evidence.py]
+  script:
+    - scripts="$(python3 .pdd/tools/gate_shown.py --base "$BASE")"
+    - if [ -z "$scripts" ]; then echo "No commit names a script that shows something."; exit 0; fi
+    - apt-get install -yq --no-install-recommends chromium ffmpeg fonts-dejavu fonts-inter
+    - export CHROME="$(command -v chromium)"
+    - npm ci --ignore-scripts --no-audit --no-fund --prefix .pdd/tools/page_check
+    - . .pdd/ci_setup.sh
+    - failed=no
+    - python3 .pdd/tools/evidence.py make --base "$BASE" .pdd/work/evidence || failed=yes
+    - python3 .pdd/tools/evidence.py page .pdd/work/evidence .pdd/work/evidence.html
+    - test "$failed" = no
+  artifacts:
+    # Also when a script failed, so the merge request shows that.
+    when: always
+    expose_as: The evidence of this change
+    paths: [.pdd/work/evidence.html]
+    expire_in: 30 days

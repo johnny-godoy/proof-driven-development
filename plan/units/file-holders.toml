@@ -1,0 +1,11 @@
+id = "file-holders"
+purpose = "Decides which work holds its files, and whose files block a task or a unit that wants to start."
+requirements = ["requirements/file-holders.toml"]
+directory = "core/src/file_holders"
+# work_that_blocks: from the work that wants to start and all other work, those whose files it must respect. Whether two
+# lists of files overlap is not decided here: `operations_conflict` in core/src/ready does that.
+# may_reserve: whether work that was opened again reserves its files now.
+# files_to_hold: the files that work holds after its list changed, from the old list and the new one.
+functions = ["work_that_blocks", "may_reserve", "files_to_hold"]
+# The crate, the scripts and stage 0 are here so that each session can check its own work with scripts/unit_gate.py.
+inputs = ["glossary.toml", "core", "statements", "scripts", "stage0", "trusted.toml", "Cargo.toml", "Cargo.lock"]

@@ -1,0 +1,266 @@
+# Decision 0002: the owner's answers to questionnaire 0002, as applied to spec/coverage.toml.
+# Apply with: python3 scripts/apply_decision.py decisions/0002-second-questionnaire.toml spec/coverage.toml
+# The `answer` fields copy the owner's pasted answer (2026-12-16) word for word. The dispositions are the
+# orchestrator's mapping of each answer; decisions/0002-second-questionnaire.md explains it.
+
+id = "0002"
+
+[[resolve]]
+question = "Q1"
+rows = ["R-0259", "R-0427", "R-0431", "R-0438"]
+disposition = "Formalized"
+unit = "machine"
+answer = "The driver adds the question to the next questionnaire, marked as a second block. The orchestrator sends it, so only the orchestrator talks to humans."
+
+[[resolve]]
+question = "Q2"
+rows = ["R-0123", "R-0429"]
+disposition = "Formalized"
+unit = "machine"
+answer = "Done merges to main at once; batch approval only makes the freeze final."
+
+[[resolve]]
+question = "Q3"
+rows = ["R-0258"]
+disposition = "Formalized"
+unit = "plan"
+answer = "No. The orchestrator is the only agent that writes repairs to plan/dag.json. The driver, as code, appends events and applies repairs."
+
+[[resolve]]
+question = "Q4"
+rows = ["R-0325"]
+disposition = "Formalized"
+unit = "plan"
+answer = "Yes."
+
+[[resolve]]
+question = "Q5"
+rows = ["R-0398"]
+disposition = "Formalized"
+unit = "plan"
+answer = "A repair may add any gate; a gate only makes checks stricter."
+
+[[resolve]]
+question = "Q6"
+rows = ["R-0385"]
+disposition = "Formalized"
+unit = "plan"
+answer = "Yes, if it removes no gate, statement or holdout. Cancelled work stays in history."
+
+[[resolve]]
+question = "Q7"
+rows = ["R-0390"]
+disposition = "Formalized"
+unit = "config"
+answer = "One schema with both lists: status, outputs, events, notes, concerns, deviations, findings, open questions."
+
+[[resolve]]
+question = "Q8"
+rows = ["R-0394"]
+disposition = "Formalized"
+unit = "machine"
+answer = "No. Also run a model checker (for example TLA+) on the state machine file."
+
+[[resolve]]
+question = "Q9"
+rows = ["R-0407"]
+disposition = "External validator"
+validator = "human:owner"
+answer = "Yes. It is the method's second option."
+
+[[resolve]]
+question = "Q10"
+rows = ["R-0091"]
+disposition = "Formalized"
+unit = "statements"
+answer = "No. A freeze is final at once unless it is marked provisional."
+
+[[resolve]]
+question = "Q11"
+rows = ["R-0092", "R-0245"]
+disposition = "Formalized"
+unit = "statements"
+answer = "The owner reviews one batch per unit in one sitting and records approve or reject per statement. A rejection reopens only that statement and the work built on it."
+
+[[resolve]]
+question = "Q12"
+rows = ["R-0850"]
+disposition = "Formalized"
+unit = "proposals"
+answer = "Yes. Final records that the implementation and its proof exist."
+
+[[resolve]]
+question = "Q13"
+rows = ["R-0821"]
+disposition = "External validator"
+validator = "github-settings"
+answer = "Yes until the first release, while stage 0 is the gate. After it, the owner reviews only what no gate covers."
+
+[[resolve]]
+question = "Q14"
+rows = ["R-0570"]
+disposition = "Formalized"
+unit = "machine"
+answer = "The owner. Here one person holds both roles; the driver records the decision with its citation."
+
+[[resolve]]
+question = "Q15"
+rows = ["R-0120"]
+disposition = "Formalized"
+unit = "gates"
+answer = "The gate fails above 10; the value is in pdd.toml."
+
+[[resolve]]
+question = "Q16"
+rows = ["R-0128"]
+disposition = "Formalized"
+unit = "gates"
+answer = "The gate fails above 400 unless the commit has a Large-Commit trailer with a reason, as CLAUDE.md says."
+
+[[resolve]]
+question = "Q17"
+rows = ["R-0121"]
+disposition = "Formalized"
+unit = "machine"
+answer = "The turn spends its retry budget in pdd.toml; the driver then asks for a split."
+
+[[resolve]]
+question = "Q18"
+rows = ["R-0116"]
+disposition = "Formalized"
+unit = "statements"
+answer = "Its freeze is blocked, it is marked redundant or too weak, and the report lists it."
+
+[[resolve]]
+question = "Q19"
+rows = ["R-0664"]
+disposition = "Formalized"
+unit = "statements"
+answer = "No. It is listed apart as rejected by types. This matches the stage 0 mutant gate, which the owner accepted."
+
+[[resolve]]
+question = "Q20"
+rows = ["R-0351"]
+disposition = "Excluded"
+reason = "v0-scope: the operator set cover is a solver model, like the scheduler; v0 runs every operator that reaches a statement."
+answer = "Not in v0: it is a solver model, like the scheduler. v0 runs every operator that reaches a statement."
+
+[[resolve]]
+question = "Q21"
+rows = ["R-0239"]
+disposition = "Excluded"
+reason = "v0-scope: the explorer position is not defined by the method and is not in v0."
+answer = "No. The v0 attackers are the mutant writer and the reviewer."
+
+[[resolve]]
+question = "Q22"
+rows = ["R-0158"]
+disposition = "External validator"
+validator = "ci"
+answer = "An exhaustive Rust test over every state of the state machine up to a size in pdd.toml, at level BOUNDED ON CODE."
+
+[[resolve]]
+question = "Q23"
+rows = ["R-0159"]
+disposition = "Formalized"
+unit = "statements"
+answer = "Every state of the state machine and every verdict and disposition value in pdd's data files."
+
+[[resolve]]
+question = "Q24"
+rows = ["R-0067"]
+disposition = "Formalized"
+unit = "levels"
+answer = "Not in v0. Only \"the tool cannot express it\" and \"the retry budget is spent\" apply."
+
+[[resolve]]
+question = "Q25"
+rows = ["R-0528", "R-0899"]
+disposition = "Excluded"
+reason = "v0-scope: no seeded-review channel while the owner is also the auditor; every report says so."
+answer = "No. Every report says so. pdd.toml keeps the attention budget per gate."
+
+[[resolve]]
+question = "Q26"
+rows = ["R-0550"]
+disposition = "Formalized"
+unit = "reports"
+answer = "A report that asks for one decision starts with it; a status report starts with the blockers."
+
+[[resolve]]
+question = "Q27"
+rows = ["R-0369"]
+disposition = "Excluded"
+reason = "v0-scope: timing questionnaires by the owner's hours waits for the scheduler."
+answer = "No, that waits for the scheduler. pdd.toml records the owner's hours."
+
+[[resolve]]
+question = "Q28"
+rows = ["R-0889"]
+disposition = "Formalized"
+unit = "config"
+answer = "Yes."
+
+[[resolve]]
+question = "Q29"
+rows = ["R-0907"]
+disposition = "Formalized"
+unit = "config"
+answer = "It writes and checks pdd.toml and sets up the driver. Installing the plugin and a Verus skills pack is a documented manual step. No template."
+
+[[resolve]]
+question = "Q30"
+rows = ["R-0875"]
+disposition = "Formalized"
+unit = "gates"
+answer = "The table."
+
+[[resolve]]
+question = "Q31"
+rows = ["R-0809"]
+disposition = "Excluded"
+reason = "project-guidance: a proof sketch by the owner is optional, so pdd does not check for one."
+answer = "Optional."
+
+[[resolve]]
+question = "Q32"
+rows = ["R-0507"]
+disposition = "Formalized"
+unit = "config"
+answer = "Yes, for agents that do not touch the trust root."
+
+[[resolve]]
+question = "Q33"
+rows = ["R-0749"]
+disposition = "Formalized"
+unit = "proposals"
+answer = "pdd drops nothing on its own. An ablation result goes to the owner as a proposal."
+
+[[resolve]]
+question = "Q34"
+rows = ["R-0074"]
+disposition = "Formalized"
+unit = "coverage"
+answer = "One source, which may be the written source hierarchy of the area."
+
+[[move]]
+question = "Q39"
+row = "R-0502"
+disposition = "Formalized"
+unit = "levels"
+
+[[approve]]
+reason = "v0-scope"
+by = "decision 0001"
+
+[[approve]]
+reason = "verifier-scope"
+by = "decision 0002"
+
+[[approve]]
+reason = "project-guidance"
+by = "decision 0002"
+
+[[approve]]
+reason = "restatement"
+by = "decision 0002"

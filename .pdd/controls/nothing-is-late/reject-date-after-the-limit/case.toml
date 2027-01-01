@@ -1,0 +1,5 @@
+# pdd.toml allows 30 days, and this is 31.
+today = "2027-01-15"
+changed = ["src/names.py"]
+expect = "fail"
+says = "more than 30 days"
