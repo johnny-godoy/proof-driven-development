@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "glossary.schema.json",
+  "title": "The words of the project, glossary.toml",
+  "description": "One word for each concept (proposal 0014, section 6). The gate `unit-spec` checks that the name of each type of a spec is made of these words. The driver also checks that no word is there twice, and that no word is one to avoid.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["term"],
+  "properties": {
+    "term": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["word", "meaning"],
+        "properties": {
+          "word": { "description": "One or more words, for example \"file holder\". A type of that concept is FileHolder.", "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*( [A-Za-z0-9]+)*$" },
+          "meaning": { "description": "What it is, in one or two sentences, with no details of the code.", "type": "string", "pattern": "[^\\s]" },
+          "avoid": {
+            "description": "Other words for the same thing, which nobody uses.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "[^\\s]" }
+          }
+        }
+      }
+    }
+  }
+}

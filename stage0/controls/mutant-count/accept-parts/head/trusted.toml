@@ -1,0 +1,9 @@
+[[mutants]]
+unit = "u"
+file = "core/src/u/x.rs"
+functions = ["x"]
+code_parts = 3
+spec = 0
+red_team = 0
+code = 0
+proposal = "proposals/0018-x.md"

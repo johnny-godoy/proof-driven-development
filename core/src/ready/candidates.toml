@@ -1,0 +1,8 @@
+# Extra candidate inputs for the mechanical spec mutants of unit 6 (scripts/mutate_spec.py).
+# The golden cases of spec.rs give the first candidates. This one adds a list of two predecessors where the first is
+# finished and the last has no status, so a mutant that looks up only the first one differs on it.
+
+[spec_predecessors_done]
+inputs = [
+    "(seq![seq![b'a'], seq![b'b']], seq![OperationStatus { name: seq![b'a'], state: OperationState::Done, commit_in_base: true }])",
+]

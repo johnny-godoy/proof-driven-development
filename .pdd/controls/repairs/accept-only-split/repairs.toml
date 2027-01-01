@@ -1,0 +1,3 @@
+[[repair]]
+name = "split"
+does = "Adds smaller tasks before the stuck one."
