@@ -1,7 +1,7 @@
 // pdd-status: frozen
 // pdd-sha256: e874218820e8f1fa2406722861471dd07eb77ac2a26e16ce8b72649382bdf6f4
 // pdd-method-commit: a9ae6bc9dbb9cfc225624bb01aecf85972ae4d34
-// pdd-stale: false
+// pdd-stale: true
 // pdd-source: proposals/0023-plan-that-repairs-itself.md, section 3: "It says yes only when". Reading: nothing but these rules is a reason to refuse
 // pdd-claim: A repair is refused only if it breaks one of the rules of the other three statements about a repair, and a repair that adds exactly as many tasks as the limit is not refused for that.
 use crate::plan_repair::spec::*;

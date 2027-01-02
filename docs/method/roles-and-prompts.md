@@ -51,7 +51,7 @@ Dashed boxes stand outside the chain of command: the orchestrator cannot overrul
 | Red team | Writes wrong implementations that pass every statement | Orchestrator | Mutants | Survivors found, each with a distinguishing input |
 | Kill writer | Adds general statements that kill survivors | Orchestrator | Statements | Survivors killed without overfitting |
 | Implementer | Writes the code and the proofs (green) | Orchestrator | Code, proofs | Gates passed on first submit |
-| Reviewer | Reviews each pull request with fresh context, through Claude Code's code-review skill | Orchestrator | Findings, as evidence | Findings that a gate or the auditor confirms |
+| Reviewer | Reviews each pull request once with fresh context, for one kind of fault, or checks the fixes of accepted findings | Orchestrator | Findings, as evidence | Findings that a gate or the auditor confirms |
 | Reporter | Turns evidence into reports, recordings and questionnaires | Orchestrator | Artifacts for humans | Auditor minutes per decision |
 | Gatekeeper (CI) | Runs every gate on every change | Nobody; nobody can override it | Pass or fail | Gate runtime |
 

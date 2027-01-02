@@ -2,7 +2,7 @@
 
 | Header | Value |
 | --- | --- |
-| Status | Proposed |
+| Status | Accepted |
 | Decider | The owner |
 | Author | Agent (Claude Code session, 2027-01-02), as orchestrator |
 | Method | `docs/method/` at `a9ae6bc9dbb9cfc225624bb01aecf85972ae4d34`: "The review loop" in `talking-to-people.md`, and the state machine in `running-on-claude-code.md` |
@@ -205,3 +205,4 @@ limit is a question for after the first real unit.
 
 - 2027-01-02: Draft. The owner asked in chat: "are we doing iterative reviews on the same task when finding failures? generally this is ill advised".
   After the research the owner asked for this proposal.
+- 2027-01-02: Accepted. The owner merged the pull request of this proposal, which said that merging approves it.
