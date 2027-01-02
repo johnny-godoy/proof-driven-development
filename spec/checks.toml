@@ -492,12 +492,6 @@ partly = "The field for the versions of the tools is almost empty, and the model
 # Reviews and answers
 
 [[check]]
-by = [
-    "statements/facts/every_finding_is_disposed_exactly_with_no_reviewer_or_valid_review_of_live_phase_without_findings.rs",
-]
-rules = ["R-0579"]
-
-[[check]]
 by = ["statements/facts/answer_without_one_complete_disposition_for_each_finding_is_not_valid_repair.rs"]
 rules = ["R-0574"]
 

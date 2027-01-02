@@ -27,7 +27,7 @@ Every failure path leads back to Ready through a retry, an answer or a repair; a
 | --- | --- | --- | --- | --- |
 | Planned | A predecessor finishes | All predecessors Done | Ready | Add it to the solver's ready set |
 | Ready | The schedule assigns a slot | The position has free capacity | Running | Create the worktree, start a session with the brief |
-| Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewer |
+| Running | Result file written | Schema valid | Gating | Push the branch, start CI and the reviewers |
 | Running | Need-info event | None | Blocked | Route the event (see "Where a block goes" below) |
 | Running | Timeout or budget spent | None | Blocked | Stop the session, keep the worktree for inspection, and route the event as above |
 | Gating | All gates pass | Every review finding has a disposition | Done | Merge, release successors, re-solve |

@@ -17,6 +17,10 @@ rules = [
 ]
 
 [[part]]
+step = "one-review"
+rules = ["R-0579"]
+
+[[part]]
 step = "strict-code-quality"
 rules = [
     "R-0126", "R-0127", "R-0128", "R-0464", "R-0483", "R-0494", "R-0505", "R-0695", "R-0696", "R-0697",

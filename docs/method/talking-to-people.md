@@ -86,13 +86,16 @@ Everything else ("T is too strict", "T is hard to prove", "T should allow roundi
 
 ### The review loop
 
-The reviewer reads each pull request with fresh context and reports findings. A finding is evidence, not a decision, so every finding gets one disposition, and each disposition starts its own path. The implementer proposes the disposition with its evidence, the driver checks the evidence form, and the orchestrator routes it. A contested disposition goes to the owner. An operation leaves Gating only when every finding has a disposition.
+Each pull request gets one review. Several reviewers with fresh context read it at the same time, each for one kind of fault. A finding is evidence, not a decision, so every finding gets one disposition, and each disposition starts its own path. The reviewer says whether a finding is serious or small, and a small one is noted. For a serious one, the implementer proposes the disposition with its evidence, the driver checks the evidence form, and the orchestrator routes it. A contested disposition goes to the owner. An operation leaves Gating only when every finding has a disposition.
+
+Do not review the whole change again after a fix. A reviewer that is asked to find problems always finds some, so a loop that ends at zero findings does not end. One reviewer checks each accepted finding and what the fix changed. What is still open goes to the owner, and no round starts by itself.
 
 | Disposition | What it means | Evidence it needs | What happens next |
 | --- | --- | --- | --- |
 | Accepted | The reviewer found a real fault that the statements allowed | An input where the code is wrong, or the clause of the source that the code breaks | The whole loop, not a patch: a statement that excludes the fault, a mutant round, a provisional freeze, the implementation and its proof. The statement joins the next batch for the auditor. The escape also gets a guard, as in self-healing guards |
 | Rejected | The reviewer misread the spec or the statements | The spec clause or the statement that allows the behavior | Make the spec harder to misread at that place: a clearer comment, a known-good example or a golden case that shows the behavior. If no clause covers the behavior, the finding is not a rejection: the spec is silent, and the owner gets a question |
 | Deferred | The finding is valid, but its fix waits | A reason, a due date, and the nodes it waits on, if any | A node in the plan DAG, not a line in a list (below) |
+| Noted | The finding is true and small | The case, and why it is small | The report lists it. The owner can turn it into a deferral until the merge |
 
 Guard the deferrals, because a deferral costs nothing today and a backlog of them hides real faults.
 
