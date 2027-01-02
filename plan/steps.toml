@@ -233,6 +233,12 @@ about = "The order that ends first, your working hours, estimates with ranges, a
 after = ["planner", "parallel-units"]
 
 [[step]]
+id = "one-review"
+title = "One review, then a check of the fixes"
+about = "Three reviewers look once, at the same time. Only serious findings stop a task, and after a fix only the fix is checked."
+after = ["full-loop", "postponed-problems"]
+
+[[step]]
 id = "progress-of-a-run"
 title = "The progress of a run"
 about = "While sessions work, one page says which stage each task is in, what each review found, what the sessions became, and what waits for you."
@@ -389,7 +395,7 @@ title = "The first release"
 about = "The readme, the changelog, the marketplace file and the tag, with your approval. The whole method must be in it."
 after = [
     "check-for-each-rule", "check-reads-the-plan", "checks-at-once", "fast-ci", "guards-from-escaped-bugs", "isolation", "level-of-a-unit", "method-text",
-    "picture-of-the-plan", "postponed-problems-of-units", "progress-of-a-run", "prompt-tests", "questions-that-come-to-you", "receipt-tool-versions",
+    "one-review", "picture-of-the-plan", "postponed-problems-of-units", "progress-of-a-run", "prompt-tests", "questions-that-come-to-you", "receipt-tool-versions",
     "records-on-a-branch", "set-up-any-repository", "signed-evidence", "skills-pack",
     "language-packs", "strict-code-quality",
 ]
