@@ -44,6 +44,11 @@ There is no release yet, so "has it" means that it is in the program or in the p
 
 ## A user does not have it yet
 
-Nothing on this list today. The parts of the method that pdd does not do yet are in `spec/coverage.toml`.
+| Improvement | The step of the plan that brings it |
+| --- | --- |
+| A page that says which stage each task of a run is in, what each review found, and what waits for the user | `progress-of-a-run` |
+| One review by three reviewers, and then only a check of the fixes, so that a task ends. Small findings stop nothing and stand in the pull request | `one-review` |
+
+The parts of the method that pdd does not do yet are in `spec/coverage.toml`.
 
 `pdd init` writes the files of `template/`, so a file there reaches every project ([proposal 0022](../proposals/0022-setup-without-copier.md)).

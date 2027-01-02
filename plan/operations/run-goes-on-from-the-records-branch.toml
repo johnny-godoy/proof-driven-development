@@ -24,6 +24,11 @@ pdd.toml. With `place = "here"`, nothing is pushed and nothing changes.
 6. A task with the id `records` is refused when the plan is read, with a plain error. Its branches `pdd/records/1` and so on cannot be on
    the remote together with the branch `pdd/records`. A person can also type such an id, so look at each place that checks an id. This
    one point is for `place = "here"` too, because a project can change its place later.
+7. Do not trust what came from the branch. Everybody who can push to the repository could have written it, also a cloud session, and the
+   chain of the log does not show who wrote it. So after a restore, a task counts as finished on this computer only when its gates ran again
+   here on its last commit and passed. Before that, `pdd run` starts no work that waits for it, and `pdd pull-request` gives no text that
+   says that gates passed. Each answer and each decision of the owner that came back is shown once, and it counts only after the owner
+   confirmed it here. A review that came back is named in the pull request as not seen by this computer. Test each with a forged record.
 
 Test it in a new file driver/tests/run_goes_on.rs, with a local bare repository as the remote and a stand-in for the cloud sessions, as
 driver/tests/cloud.rs does: a run stops after the first of two tasks, its whole folder is deleted, and `pdd run` in a new clone does only
@@ -43,4 +48,13 @@ outputs = [
     "driver/src/cancel_and_reopen.rs", "driver/src/unit_decision.rs", "driver/tests/run_goes_on.rs", "plugin/skills/run/SKILL.md",
     "evidence/run-goes-on-on-another-computer.sh",
 ]
-after = ["save-records-on-a-branch"]
+after = [
+    "save-records-on-a-branch-later-1",
+    "save-records-on-a-branch-later-2",
+    "save-records-on-a-branch-later-3",
+    "save-records-on-a-branch-later-4",
+    "save-records-on-a-branch-later-5",
+    "save-records-on-a-branch-later-6",
+    "save-records-on-a-branch-later-7",
+    "saved-records-in-rare-setups",
+]
