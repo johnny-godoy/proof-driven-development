@@ -1,0 +1,16 @@
+{
+ "status": "need-info",
+ "outputs": [],
+ "events": [
+  "need-info"
+ ],
+ "notes": [],
+ "concerns": [
+  "Most of the postponed findings are in driver/src/records_branch.rs, and four of them must be solved before `pdd run` saves and restores the records. The next task, run-goes-on-from-the-records-branch, connects that module, but the file is not in its `outputs`, and no task in the plan fixes them. They need a task of their own before that one, or that file in its `outputs`."
+ ],
+ "deviations": [],
+ "findings": [],
+ "open_questions": [
+  "May save-records-on-a-branch go on to the gates and the review as it is now, with two known differences from its text? (1) The text says to change only the visibility of `remote_git` in driver/src/cloud.rs. The work also gives SSH the options against a question and a silent connection, which you accepted in an earlier finding. (2) The seven findings that you postponed until 2027-01-20 are not fixed. For example, a save can name a base commit that another computer cannot get. The session reports that the module works and that its own tests pass, but it did not run all driver tests and its gate `claims` crashed, so the gates must still judge the work. I recommend this answer: \"Yes. Both differences are accepted. Change no code for them, and write them in `notes` and not in `deviations`.\" No command uses the module yet, so the postponed faults reach nobody now. The other answer is no: then say which of the two must change first, for example that the SSH options get a task of their own."
+ ]
+}
