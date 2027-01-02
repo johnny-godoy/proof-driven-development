@@ -6,9 +6,15 @@
 //! of those branches, and the commits that the log names for the units when no branch has them yet. So one push of one branch
 //! carries all that the records name.
 //!
-//! Everybody who can push to the repository can write this branch. So `restore` checks all of it before it writes anything. It reads
-//! the log, the records and the answers with the same functions as the driver (`check_records`), and it looks at each field that the
-//! driver uses in a path, hands to git or uses to find a process. `save` does the same check, so each save can come back.
+//! Everybody who can push to the repository can write this branch. So `restore` checks the form of all of it before it writes
+//! anything. It reads the log, the records and the answers with the same functions as the driver (`check_records`), and it looks
+//! at each field that the driver uses in a path, hands to git or uses to find a process. `save` does the same check, so each
+//! save can come back.
+//!
+//! This check has a limit: it looks at the form of the records, and nothing shows who wrote them. The hash chain of the log has
+//! no secret, so everybody who can push can also write a log that says that a task is done, or an answer in the name of the
+//! owner. So do not count a restored end of a task, answer or decision before the gates ran again or the owner saw it. A proof
+//! of who wrote the records is the step `signed-evidence` of the plan.
 //!
 //! `save` changes nothing that the driver watches during a run (`own_writes.rs`). `restore` writes to `plan/`, so it is only for a
 //! time when no run goes on.
