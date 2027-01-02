@@ -50,7 +50,7 @@ use crate::waits::{
 };
 use crate::worker::{remove_worktree_directory, run_worker, stop_marked, WorkerEnd, SESSION_FILES};
 use pdd_core::events::spec::Refusal;
-use pdd_core::facts::decide::{every_finding_disposed, ExecReviewEnd};
+use pdd_core::facts::decide::{every_finding_disposed, ExecReview};
 use pdd_core::machine::spec::{Action, Event, Facts};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -514,7 +514,7 @@ impl Run<'_> {
         let record = self.records.get_mut(name).ok_or("the operation has no record")?;
         let commit = record.last_commit.clone().ok_or("a review with no commit")?;
         match begin_review(&mut self.writes, op, record, &commit, self.s, self.agents.reviewer())? {
-            Err(no_reviewer) => self.reviewed(name, no_reviewer).map(Some),
+            Err(no_reviewer) => self.reviewed(name, &no_reviewer).map(Some),
             Ok(review) => {
                 self.start_session(name, review.start());
                 Ok(Some(Doing::Review(review)))
@@ -804,7 +804,7 @@ impl Run<'_> {
                 if finish_gates(&mut self.writes, self.config, record, self.s, ran?, changed)? {
                     // The reviews of a unit are steps of their own.
                     if of_a_unit {
-                        self.reviewed(name, ExecReviewEnd::NoReviewer)
+                        self.reviewed(name, &ExecReview::NoReviewer)
                     } else {
                         Ok(Doing::NeedsReview)
                     }
@@ -817,15 +817,16 @@ impl Run<'_> {
                 if self.goes_back(name)? {
                     return self.step(name, phase, Event::RepairRemovesNode, NO_FACTS);
                 }
-                self.reviewed(name, end)
+                self.reviewed(name, &end)
             }
             _ => Err("the thread of its session or its gates failed".into()),
         }
     }
 
-    fn reviewed(&mut self, name: &str, end: ExecReviewEnd) -> Result<Doing, String> {
-        let phase = self.records[name].phase;
-        let every_finding_disposed = every_finding_disposed(&end, phase);
+    fn reviewed(&mut self, name: &str, review: &ExecReview) -> Result<Doing, String> {
+        let record = &self.records[name];
+        let (phase, work) = (record.phase, record.last_commit.clone().unwrap_or_default().into_bytes());
+        let every_finding_disposed = every_finding_disposed(review, &work);
         self.step(name, phase, Event::AllGatesPass, Facts { every_finding_disposed, ..NO_FACTS })
     }
 

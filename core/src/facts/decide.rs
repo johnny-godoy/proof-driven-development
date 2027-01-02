@@ -14,24 +14,21 @@ verus! {
 // Types
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// How the review of the live phase ended. See `ReviewEnd`.
-pub enum ExecReviewEnd {
+/// What is known about the review of the work. See `Review`.
+pub enum ExecReview {
     NoReviewer,
-    TimedOut,
-    NoValidResult,
-    ValidResult { phase: u32, findings: Vec<u32> },
+    Read { sessions: Vec<SessionEnd>, version: Vec<u8>, findings: Vec<Standing> },
 }
 
-impl View for ExecReviewEnd {
-    type V = ReviewEnd;
+impl View for ExecReview {
+    type V = Review;
 
-    open spec fn view(&self) -> ReviewEnd {
+    open spec fn view(&self) -> Review {
         match self {
-            ExecReviewEnd::NoReviewer => ReviewEnd::NoReviewer,
-            ExecReviewEnd::TimedOut => ReviewEnd::TimedOut,
-            ExecReviewEnd::NoValidResult => ReviewEnd::NoValidResult,
-            ExecReviewEnd::ValidResult { phase, findings } => ReviewEnd::ValidResult {
-                phase: *phase,
+            ExecReview::NoReviewer => Review::NoReviewer,
+            ExecReview::Read { sessions, version, findings } => Review::Read {
+                sessions: sessions@,
+                version: version@,
                 findings: findings@,
             },
         }
@@ -129,16 +126,94 @@ pub open spec fn view_each<T: View>(items: Seq<T>) -> Seq<T::V> {
 // Check 1: every finding has a disposition
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The fact "every review finding has a disposition".
-pub fn every_finding_disposed(end: &ExecReviewEnd, live_phase: u32) -> (r: bool)
+/// Where the finding stands after the event.
+pub fn standing_after(standing: Standing, event: FindingEvent) -> (r: Standing)
     ensures
-        every_finding_is_disposed_exactly_with_no_reviewer_or_valid_review_of_live_phase_without_findings(end@, live_phase, r),
+        last_decision_counts_and_a_check_changes_only_an_accepted_finding(standing, event, r),
 {
-    match end {
-        ExecReviewEnd::NoReviewer => true,
-        ExecReviewEnd::TimedOut => false,
-        ExecReviewEnd::NoValidResult => false,
-        ExecReviewEnd::ValidResult { phase, findings } => *phase == live_phase && findings.len() == 0,
+    match event {
+        FindingEvent::OwnerAccepts => Standing::Accepted,
+        FindingEvent::OwnerRejects => Standing::Rejected,
+        FindingEvent::OwnerPostpones => Standing::Postponed,
+        FindingEvent::CheckSaysFixed => match standing {
+            Standing::Accepted => Standing::Fixed,
+            _ => standing,
+        },
+        FindingEvent::CheckSaysNotFixed => match standing {
+            Standing::Accepted => Standing::Open,
+            Standing::Fixed => Standing::Open,
+            _ => standing,
+        },
+    }
+}
+
+/// Each session gave a valid result.
+fn sessions_are_valid(sessions: &Vec<SessionEnd>) -> (r: bool)
+    ensures
+        r == each_session_is_valid(sessions@),
+{
+    let mut valid = true;
+    let mut i: usize = 0;
+    while i < sessions.len()
+        invariant
+            i <= sessions.len(),
+            valid == each_session_is_valid(sessions@.take(i as int)),
+        decreases sessions.len() - i,
+    {
+        proof {
+            lemma_take_one_more(sessions@, i as int);
+        }
+        valid = valid && match sessions[i] {
+            SessionEnd::Valid => true,
+            _ => false,
+        };
+        i += 1;
+    }
+    assert(sessions@.take(i as int) =~= sessions@);
+    valid
+}
+
+/// No finding waits for a decision or for a check.
+fn findings_are_settled(findings: &Vec<Standing>) -> (r: bool)
+    ensures
+        r == each_finding_is_settled(findings@),
+{
+    let mut settled = true;
+    let mut i: usize = 0;
+    while i < findings.len()
+        invariant
+            i <= findings.len(),
+            settled == each_finding_is_settled(findings@.take(i as int)),
+        decreases findings.len() - i,
+    {
+        proof {
+            lemma_take_one_more(findings@, i as int);
+        }
+        settled = settled && match findings[i] {
+            Standing::Open => false,
+            Standing::Accepted => false,
+            _ => true,
+        };
+        i += 1;
+    }
+    assert(findings@.take(i as int) =~= findings@);
+    settled
+}
+
+/// The fact "every review finding has a disposition".
+pub fn every_finding_disposed(review: &ExecReview, work: &Vec<u8>) -> (r: bool)
+    ensures
+        work_is_finished_exactly_with_no_reviewer_or_when_each_session_read_this_version_and_no_finding_waits(review@, work@, r),
+        r == spec_every_finding_disposed(review@, work@),
+{
+    proof {
+        lemma_every_finding_disposed_meets_statement(review@, work@);
+    }
+    match review {
+        ExecReview::NoReviewer => true,
+        ExecReview::Read { sessions, version, findings } => {
+            sessions.len() > 0 && sessions_are_valid(sessions) && same_bytes(version, work) && findings_are_settled(findings)
+        },
     }
 }
 
@@ -490,6 +565,27 @@ proof fn lemma_take_one_more<T>(items: Seq<T>, i: int)
 
 // The proofs below show that the decision of the spec meets the statements. They are copies of the proofs in
 // `statements/facts/`, which are private to their files.
+
+/// The spec and the statement about reviewed work say the same.
+proof fn lemma_every_finding_disposed_meets_statement(review: Review, work: Seq<u8>)
+    ensures
+        work_is_finished_exactly_with_no_reviewer_or_when_each_session_read_this_version_and_no_finding_waits(review, work, true) == spec_every_finding_disposed(review, work),
+    decreases
+            match review {
+                Review::NoReviewer => 0,
+                Review::Read { sessions, version, findings } => sessions.len() + findings.len(),
+            },
+{
+    reveal_with_fuel(each_session_is_valid, 2);
+    reveal_with_fuel(each_finding_is_settled, 2);
+    if let Review::Read { sessions, version, findings } = review {
+        if sessions.len() > 0 && findings.len() > 0 {
+            lemma_every_finding_disposed_meets_statement(Review::Read { sessions, version, findings: findings.drop_last() }, work);
+        } else if sessions.len() > 1 {
+            lemma_every_finding_disposed_meets_statement(Review::Read { sessions: sessions.drop_last(), version, findings }, work);
+        }
+    }
+}
 
 proof fn lemma_disposition_complete_meets_statement(disposition: Disposition, today: u32, max_deferral_days: u32)
     ensures
