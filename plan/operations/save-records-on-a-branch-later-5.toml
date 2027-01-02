@@ -1,0 +1,27 @@
+# pdd wrote this task, because the owner postponed a problem. 
+# The problem is open while the line `due` is here. The work that solves it takes that line out.
+id = "save-records-on-a-branch-later-5"
+kind = "driver-code"
+position = "implementer"
+due = "2027-01-20"
+reason = "No command uses this code yet. It must be solved before pdd run saves and restores the records."
+repairs = "save-records-on-a-branch"
+task = """
+A reviewer found this problem in the work of the task save-records-on-a-branch, and the owner postponed it. Solve it now. When it is solved already, change nothing, and say so in your notes.
+
+The problem: driver/src/records_branch.rs:608-614: a `save` right after a `restore` makes a commit and pushes it, although nothing changed on that computer. `restore` writes a record that had a mark `running` without it, so its bytes are not the saved ones, and `save` compares only the trees. The task says: `When nothing changed since the last save, it makes no commit and does not push`. The result is more than one commit too many: the first computer is then locked out, although the second one did nothing. Case (run, a temporary test with the compiled code): A saves while `op1` is in Running with a mark. On B, `restore` gave `Ok(Restored)`, a second `restore` gave `Ok(NewestAlready)`, and `save` gave `Ok(Pushed)`. After one more line in its log, `save` on A gave `Err(OtherRecords("another computer saved its records on the branch pdd/records, ..."))`. From reading, not run: a saved branch that `restore` leaves out because its task makes it anew has the same effect through the list of the branches. Fix: compare with what `restore` writes for the last save, as `local_hashes` does already for the records, and add this case to the tests.
+"""
+inputs = [
+    "proposals/0024-one-cloud-session-per-task.md",
+    "driver/src/own_writes.rs",
+    "driver/src/git.rs",
+    "driver/src/operation.rs",
+    "driver/tests/cloud.rs",
+]
+outputs = [
+    "driver/src/records_branch.rs",
+    "driver/src/cloud.rs",
+    "driver/src/lib.rs",
+    "driver/tests/records_branch.rs",
+]
+after = []

@@ -1,0 +1,27 @@
+# pdd wrote this task, because the owner postponed a problem. 
+# The problem is open while the line `due` is here. The work that solves it takes that line out.
+id = "save-records-on-a-branch-later-6"
+kind = "driver-code"
+position = "implementer"
+due = "2027-01-20"
+reason = "It is a small fault, and no command saves or restores the records yet."
+repairs = "save-records-on-a-branch"
+task = """
+A reviewer found this problem in the work of the task save-records-on-a-branch, and the owner postponed it. Solve it now. When it is solved already, change nothing, and say so in your notes.
+
+The problem: driver/src/cloud.rs:190: a small one. The check for `plink` looks at the whole command and not at the name of the program, so some commands of OpenSSH get none of the options against a question or a silent connection. Git itself looks only at the name of the program. Case (run, a temporary unit test of `quiet_ssh`): with `core.sshCommand` = `my-ssh -i /home/u/.ssh/plink_key` or `/home/plinko/bin/my-ssh`, the function returned `None`; with `/home/u/bin/my-ssh` it returned the command with the options. With `None`, ssh can ask for a passphrase in the terminal, or wait without end. Fix: compare only `name`, without the end `.exe` and in small letters, with `plink` and `tortoiseplink`. Every other program then goes to the question with `-G`.
+"""
+inputs = [
+    "proposals/0024-one-cloud-session-per-task.md",
+    "driver/src/own_writes.rs",
+    "driver/src/git.rs",
+    "driver/src/operation.rs",
+    "driver/tests/cloud.rs",
+]
+outputs = [
+    "driver/src/records_branch.rs",
+    "driver/src/cloud.rs",
+    "driver/src/lib.rs",
+    "driver/tests/records_branch.rs",
+]
+after = []
