@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "steps.schema.json",
+  "title": "The steps of the plan, plan/steps.toml",
+  "description": "What the owner wants to reach, and the steps that have no task or unit yet. `pdd plan` draws them together with the tasks and the units. pdd starts nothing from this file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "step"],
+  "properties": {
+    "title": { "description": "What the plan reaches at its end.", "type": "string", "pattern": "[^\\s]" },
+    "step": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title"],
+        "properties": {
+          "id": { "description": "No task and no unit has the same id.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "title": { "description": "What the step gives, in a few words.", "type": "string", "pattern": "[^\\s]" },
+          "about": { "description": "One or two sentences, for the page.", "type": "string" },
+          "after": { "description": "The steps, tasks and units that come first.", "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" } },
+          "state": { "description": "Without it, the step is open. `you` says that it waits for the owner.", "enum": ["done", "now", "you"] }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+unit = "library"
+expect = "it does not verify (verify-fail)"
+
+[[edit]]
+file = "statements/library/below_the_limit_lends.rs"
+old = "member.books < limit ==>"
+new = "member.books <= limit ==>"

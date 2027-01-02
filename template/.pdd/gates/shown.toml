@@ -1,0 +1,18 @@
+# A change that a person could see says how it is shown. trusted.toml lists the paths, in the table [shown].
+name = "shown"
+kinds = ["code", "unit-code"]
+when = "every-commit"
+cost_rank = 5
+command = ["python3", "{base}/.pdd/tools/gate_shown.py", "gate"]
+inputs = []
+negative_controls = [
+    "reject-file-moved-away",
+    "reject-line-in-the-middle-of-the-message",
+    "reject-missing-script",
+    "reject-no-line",
+    "reject-no-line-for-a-single-file",
+    "reject-no-list",
+    "reject-no-reason",
+    "reject-other-kind-of-file",
+    "reject-script-outside-evidence",
+]

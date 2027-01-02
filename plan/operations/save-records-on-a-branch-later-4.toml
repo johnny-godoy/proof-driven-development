@@ -1,0 +1,27 @@
+# pdd wrote this task, because the owner postponed a problem. 
+# The problem is open while the line `due` is here. The work that solves it takes that line out.
+id = "save-records-on-a-branch-later-4"
+kind = "driver-code"
+position = "implementer"
+due = "2027-01-20"
+reason = "No command uses this code yet. It must be solved before pdd run saves and restores the records."
+repairs = "save-records-on-a-branch"
+task = """
+A reviewer found this problem in the work of the task save-records-on-a-branch, and the owner postponed it. Solve it now. When it is solved already, change nothing, and say so in your notes.
+
+The problem: driver/src/records_branch.rs:806-811 (`fetch_earlier_saves`): in a shallow clone, `restore` can still refuse a good save on each call, so the fix of the accepted finding about shallow clones is incomplete. The function gets the missing history only when the oldest commit on the line of first parents is a save. When that line ends in a cut commit of the project (`The end of the history can also be a commit of the project, and then all saves are here`), it returns early. All saves are here then, but the history of the saved branches is cut, so `is_in` in `branch_changes` says no for a local branch whose commit is older than the cut. Case (run, a temporary test with the compiled code): A makes three commits on `pdd/op1/1` on top of `main` and saves once. Then `git clone --depth 2 --no-single-branch URL b`, and in b a branch `pdd/op1/1` at `main`, which is in the history of the save. `restore` returned twice `Err(OtherRecords("the branch pdd/op1/1 on this computer has work that is not in the saved records. Nothing was changed"))`. Depth 3 gave the same, and depth 1 and depth 5 gave `Ok(Restored)`. The branch has no such work. Fix: get the whole history when any commit in `git rev-list <save>` is in the file `shallow`, or at least before `branch_changes` refuses a branch, and add depths 2 and 3 with one save to the test.
+"""
+inputs = [
+    "proposals/0024-one-cloud-session-per-task.md",
+    "driver/src/own_writes.rs",
+    "driver/src/git.rs",
+    "driver/src/operation.rs",
+    "driver/tests/cloud.rs",
+]
+outputs = [
+    "driver/src/records_branch.rs",
+    "driver/src/cloud.rs",
+    "driver/src/lib.rs",
+    "driver/tests/records_branch.rs",
+]
+after = []

@@ -1,0 +1,23 @@
+__pycache__/
+# Generated; regenerate with the named script, never commit.
+questionnaires/*.html
+# scripts/run_mutants.py
+mutants/*/generated/
+# scripts/mutate_code.py
+mutants/*/code/
+# evidence/statement-cards.sh and others
+evidence/*.html
+# cargo build output
+target/
+# Worktrees of worker sessions (driver/src/worker.rs)
+.pdd/work/
+# Runtime files of the driver; only the files of the operations and the units are committed (proposal 0010, open issue 2)
+plan/*
+!plan/operations/
+!plan/units/
+!plan/steps.toml
+node_modules/
+# scripts/page_check/check.mjs --controls
+scripts/page_check/control*.html
+# scripts/render_method.py
+docs/pages/
