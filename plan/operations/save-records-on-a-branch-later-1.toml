@@ -1,0 +1,27 @@
+# pdd wrote this task, because the owner postponed a problem. 
+# The problem is open while the line `due` is here. The work that solves it takes that line out.
+id = "save-records-on-a-branch-later-1"
+kind = "driver-code"
+position = "implementer"
+due = "2027-01-20"
+reason = "No command uses this code yet. The task run-goes-on-from-the-records-branch will run the checks again after a restore and show the restored answers to the owner. A proof of who wrote the records is the step signed-evidence of the plan. Until then, the text of the module names this limit."
+repairs = "save-records-on-a-branch"
+task = """
+A reviewer found this problem in the work of the task save-records-on-a-branch, and the owner postponed it. Solve it now. When it is solved already, change nothing, and say so in your notes.
+
+The problem: security: driver/src/records_branch.rs:379 (`check_records`; also `is_answer` at line 436): `restore` checks only the form of the records, and nothing shows who wrote them. So somebody who can only push can make a task count as finished and checked although no gate and no reviewer ran. The hash chain of the log has no secret, so everybody can compute it again. docs/method/running-on-claude-code.md says this (`An agent with git access could still rewrite the log and compute the chain again`) and asks for signed receipts and a branch that no agent can push to. `pdd/records` is a normal branch, and each cloud session can push. Before this change, a session in the cloud could not reach `plan/` of the driver. The module text says that `restore` `checks all of it`, and names no such limit. Attack: a cloud session adds a commit to `pdd/records` with a normal push. In it, the log has one more step to Done, and the record of the operation says Done with a `last_commit` of the attacker. The owner then gets a pull request text from pdd that says that the gates passed. In the same way, a file `plan/answers/<task>.json` can reject a finding of the reviewer in the name of the owner (that a forged answer passes `is_answer` is from reading; its use by a run was not run). Case (run, compiled code, a copy of this project and a bare repository as the remote): in the clone of the attacker, a commit that adds `evil` to plugin/skills/run/SKILL.md on `pdd/skill-text-for-check-of-the-plan/1`, one line in the log made with `append_record`, and a record with the state Done; then `save` gave `Ok(Pushed)`. In the clone of the owner, `restore` gave `Ok(Restored)`, and `pdd pull-request skill-text-for-check-of-the-plan` gave `"pull_request":"ready"` with the text `SAMPLED ON CODE: the gates claims, driver-tests, stage0-fast, stage0-verify passed on this work`. No gate ever ran, and the text names no missing review. Fix: the owner decides how the records get an author, for example a signature for each save with a key that the sessions do not have, or a rule on the remote that only the lead may push to `pdd/records`. Until then, say this limit in the module text, and do not count a restored Done, a restored answer or a restored decision before the gates ran again or the owner saw it.
+"""
+inputs = [
+    "proposals/0024-one-cloud-session-per-task.md",
+    "driver/src/own_writes.rs",
+    "driver/src/git.rs",
+    "driver/src/operation.rs",
+    "driver/tests/cloud.rs",
+]
+outputs = [
+    "driver/src/records_branch.rs",
+    "driver/src/cloud.rs",
+    "driver/src/lib.rs",
+    "driver/tests/records_branch.rs",
+]
+after = []

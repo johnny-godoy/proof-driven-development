@@ -22,6 +22,7 @@ mod protected_files;
 pub mod pull_request;
 pub mod questions;
 pub mod receipts;
+pub mod records_branch;
 pub mod repair;
 pub mod review;
 pub mod run;

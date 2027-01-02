@@ -1,0 +1,27 @@
+# pdd wrote this task, because the owner postponed a problem. 
+# The problem is open while the line `due` is here. The work that solves it takes that line out.
+id = "save-records-on-a-branch-later-7"
+kind = "driver-code"
+position = "implementer"
+due = "2027-01-20"
+reason = "Only the tests fail, on a computer with such git settings. The program is right."
+repairs = "save-records-on-a-branch"
+task = """
+A reviewer found this problem in the work of the task save-records-on-a-branch, and the owner postponed it. Solve it now. When it is solved already, change nothing, and say so in your notes.
+
+The problem: driver/src/records_branch.rs:1209 and driver/tests/records_branch.rs:434 (also the other hooks of the test remote, such as in `a_save_that_arrives_late_is_not_the_save_of_another_computer`): a small one. The new tests fail on a computer with usual global git settings, although the program is right. It is the same kind of fault as the accepted findings about `GIT_SSH_COMMAND` and `core.sshCommand`. Case (run): (1) a global file with `commit.gpgSign = true` and a program for signing that fails: `GIT_CONFIG_GLOBAL=<file> cargo test -p pdd-driver --lib records_branch` gave `0 passed; 5 failed`, because the helper `project` commits without `commit.gpgSign=false`, which the other test file sets. (2) A global file with `core.hooksPath = /nonexist`: `GIT_CONFIG_GLOBAL=<file> cargo test -p pdd-driver --test records_branch` gave `37 passed; 7 failed`, because git does not run the hooks in `remote/hooks/` and the push goes through. Without these files all pass. Fix: add `-c commit.gpgSign=false` to the commit in `project`, and set `core.hooksPath` in the settings of each test remote to its own folder `hooks`.
+"""
+inputs = [
+    "proposals/0024-one-cloud-session-per-task.md",
+    "driver/src/own_writes.rs",
+    "driver/src/git.rs",
+    "driver/src/operation.rs",
+    "driver/tests/cloud.rs",
+]
+outputs = [
+    "driver/src/records_branch.rs",
+    "driver/src/cloud.rs",
+    "driver/src/lib.rs",
+    "driver/tests/records_branch.rs",
+]
+after = []

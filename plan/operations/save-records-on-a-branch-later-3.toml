@@ -1,0 +1,27 @@
+# pdd wrote this task, because the owner postponed a problem. 
+# The problem is open while the line `due` is here. The work that solves it takes that line out.
+id = "save-records-on-a-branch-later-3"
+kind = "driver-code"
+position = "implementer"
+due = "2027-01-20"
+reason = "No command uses this code yet. It must be solved before pdd run saves and restores the records."
+repairs = "save-records-on-a-branch"
+task = """
+A reviewer found this problem in the work of the task save-records-on-a-branch, and the owner postponed it. Solve it now. When it is solved already, change nothing, and say so in your notes.
+
+The problem: driver/src/records_branch.rs:1174-1182 (and `without_processes`, line 486): `restore` throws away the mark `running` of a process of this same computer. The mark is the only name by which `stop_old_processes` (driver/src/run.rs:1067) finds a session or a gate that a crashed run left. The comment says that the processes are never its own on another computer, but the code does the same on the computer that started them. Case (run, a temporary test with the compiled code and a real process `sh -c "sleep 20; :" <mark>`): (1) A saves `op1` in Running, phase 1, with the mark. B restores, goes on to phase 2 and saves. `restore` on A returned `Ok(Restored)`, the record on A had phase 2 and `running` = `None`, and the old process was still alive. (2) Only `plan/ops/op1.json` is lost on A, and no other computer saved. `restore` on A returned `Ok(Restored)`, again with `running` = `None` and the process alive. The next run stops nothing, so the old session or gate works on beside the new one, with no time limit, because its driver is gone. Fix: before a local record with a mark is replaced, stop that process with `stop_marked` or give an error that names it. For a lost record, take the mark back when the save is one that this computer made, for example when a local reference says so; never take a mark from a save of somebody else.
+"""
+inputs = [
+    "proposals/0024-one-cloud-session-per-task.md",
+    "driver/src/own_writes.rs",
+    "driver/src/git.rs",
+    "driver/src/operation.rs",
+    "driver/tests/cloud.rs",
+]
+outputs = [
+    "driver/src/records_branch.rs",
+    "driver/src/cloud.rs",
+    "driver/src/lib.rs",
+    "driver/tests/records_branch.rs",
+]
+after = []
