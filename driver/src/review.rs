@@ -17,7 +17,8 @@ use crate::own_writes::OwnWrites;
 use crate::repair::Answered;
 use crate::unit_branch::{session_folder, visible_change};
 use crate::worker::{real_parents, write_session_files, Brief, WorkerEnd, AGENT_COPY, SCHEMA_COPY};
-use pdd_core::facts::decide::ExecReviewEnd;
+use pdd_core::facts::decide::ExecReview;
+use pdd_core::facts::spec::{SessionEnd, Standing};
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -71,6 +72,34 @@ impl Review {
     }
 }
 
+/// How the reviewer of the live phase ended.
+enum ReviewEnd {
+    /// No reviewer session started.
+    NoReviewer,
+    TimedOut,
+    NoValidResult,
+    /// The reviewer gave a valid result with this number of findings.
+    Valid { findings: usize },
+}
+
+impl ReviewEnd {
+    /// What the core needs to know about a review of `commit`. Each finding is open: the reviewer does not say yet which one is
+    /// small, and an answer starts a new attempt with a new review (proposal 0026 changes both).
+    fn of(&self, commit: &str) -> ExecReview {
+        let (session, findings) = match self {
+            Self::NoReviewer => return ExecReview::NoReviewer,
+            Self::TimedOut => (SessionEnd::TimedOut, 0),
+            Self::NoValidResult => (SessionEnd::NoValidResult, 0),
+            Self::Valid { findings } => (SessionEnd::Valid, *findings),
+        };
+        ExecReview::Read {
+            sessions: vec![session],
+            version: commit.as_bytes().to_vec(),
+            findings: vec![Standing::Open; findings],
+        }
+    }
+}
+
 /// Prepare the review of `commit`. When `pdd.toml` turned the reviewer off, `agent` is `None`: give the end of the review instead.
 pub(crate) fn begin_review(
     writes: &mut OwnWrites,
@@ -79,13 +108,13 @@ pub(crate) fn begin_review(
     commit: &str,
     s: &Settings,
     agent: Option<&AgentFile>,
-) -> Result<Result<Review, ExecReviewEnd>, String> {
+) -> Result<Result<Review, ExecReview>, String> {
     let repo = &writes.repo().to_path_buf();
     let phase = record.phase;
     let base = record.base.clone().ok_or("a review with no base commit")?;
     let Some(agent) = agent else {
         let why = "pdd.toml turns the reviewer off".into();
-        return finish(writes, record, commit, ExecReviewEnd::NoReviewer, vec![], why).map(Err);
+        return finish(writes, record, commit, ReviewEnd::NoReviewer, vec![], why).map(Err);
     };
     let (dir, diff) = if let Some(step) = &op.step {
         // The folder of the position and a diff of the same files: a reviewer of a unit must not see the mutants. No step
@@ -139,27 +168,25 @@ pub(crate) fn finish_review(
     review: Review,
     ran: WorkerEnd,
     changed: Option<String>,
-) -> Result<ExecReviewEnd, String> {
-    let phase = review.brief.phase;
+) -> Result<ExecReview, String> {
     let mut findings = Vec::new();
     let (end, why) = if let Some(why) = changed {
-        (ExecReviewEnd::NoValidResult, why)
+        (ReviewEnd::NoValidResult, why)
     } else {
         match ran {
-            WorkerEnd::NotStarted(p) => (ExecReviewEnd::NoReviewer, format!("{}: {}", p.file, p.reason)),
-            WorkerEnd::TimedOut => (ExecReviewEnd::TimedOut, "the reviewer ran past its timeout".into()),
+            WorkerEnd::NotStarted(p) => (ReviewEnd::NoReviewer, format!("{}: {}", p.file, p.reason)),
+            WorkerEnd::TimedOut => (ReviewEnd::TimedOut, "the reviewer ran past its timeout".into()),
             WorkerEnd::NoValidResult(ps) => (
-                ExecReviewEnd::NoValidResult,
+                ReviewEnd::NoValidResult,
                 ps.iter().map(|p| format!("{}: {}", p.file, p.reason)).collect::<Vec<_>>().join("\n"),
             ),
             WorkerEnd::Result(r) if r.status != "done" || !r.events.is_empty() => (
-                ExecReviewEnd::NoValidResult,
+                ReviewEnd::NoValidResult,
                 format!("the reviewer did not finish: {}", [r.open_questions, r.concerns, r.notes].concat().join("; ")),
             ),
             WorkerEnd::Result(r) => {
                 findings = (1..).zip(r.findings).map(|(number, text)| Finding { number, text }).collect();
-                let numbers = findings.iter().map(|f| f.number).collect();
-                (ExecReviewEnd::ValidResult { phase, findings: numbers }, String::new())
+                (ReviewEnd::Valid { findings: findings.len() }, String::new())
             }
         }
     };
@@ -172,15 +199,15 @@ fn finish(
     writes: &mut OwnWrites,
     record: &mut OpRecord,
     commit: &str,
-    end: ExecReviewEnd,
+    end: ReviewEnd,
     findings: Vec<Finding>,
     why: String,
-) -> Result<ExecReviewEnd, String> {
+) -> Result<ExecReview, String> {
     let name = match &end {
-        ExecReviewEnd::NoReviewer => "no reviewer",
-        ExecReviewEnd::TimedOut => "timeout",
-        ExecReviewEnd::NoValidResult => "no valid result",
-        ExecReviewEnd::ValidResult { .. } => "valid",
+        ReviewEnd::NoReviewer => "no reviewer",
+        ReviewEnd::TimedOut => "timeout",
+        ReviewEnd::NoValidResult => "no valid result",
+        ReviewEnd::Valid { .. } => "valid",
     };
     let entry = json!({
         "type": "review", "operation": record.operation, "phase": record.phase, "commit": commit,
@@ -189,10 +216,10 @@ fn finish(
     writes.log(&entry)?;
     record.findings = findings;
     let why = if why.is_empty() { None } else { Some(why) };
-    record.no_reviewer = if let ExecReviewEnd::NoReviewer = end { why.clone() } else { None };
+    record.no_reviewer = if let ReviewEnd::NoReviewer = end { why.clone() } else { None };
     record.failure_log = why;
     writes.store(record)?;
-    Ok(end)
+    Ok(end.of(commit))
 }
 /// The reviewer looks at each one with fresh eyes, because no program can see whether a quote fits a question.
 fn answers_from_decisions(record: &OpRecord) -> Vec<String> {

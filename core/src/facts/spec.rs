@@ -1,12 +1,12 @@
-// The facts of the review, the answer and the changed paths: three checks that decide whether an operation may move.
+// The facts of the review, the answer and the changed paths: checks that decide whether an operation may move.
 //
-// Sources: decision 0009, proposal 0010 sections 1, 4, 5 and "What is proved", and `docs/method.md`, "The review loop".
-// Where they differ, the decision ranks first and the proposal second.
+// Sources: proposal 0026, decision 0009, proposal 0010 sections 1, 4, 5 and "What is proved", and the method, "The review
+// loop". Where they differ, this is also their order: proposal 0026 is the newest, and the owner accepted it.
 //
 // The types hold `Seq`, so they are the mathematical view of the data. The implementation defines its own types with
 // `Vec` and gives each one a view into these.
 //
-// Only the five checks have a name that starts with `spec_`. Each rule over a sequence is a recursion that takes the
+// Only the six checks have a name that starts with `spec_`. Each rule over a sequence is a recursion that takes the
 // last item off, so `by (compute)` can evaluate every function here at a concrete input.
 use vstd::prelude::*;
 
@@ -30,39 +30,118 @@ pub open spec fn has_text(text: Seq<u8>) -> bool
 // Check 1: every finding has a disposition
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// How the review of the live phase ended. The driver hands in `NoReviewer`, `TimedOut` and `NoValidResult` only for
-/// the live phase, because these values do not name a phase.
-pub enum ReviewEnd {
-    /// No reviewer session started: the repository has no reviewer file, or the command does not start. A session that
-    /// started is never `NoReviewer`, whatever its end.
-    NoReviewer,
+/// Where one finding stands now.
+///
+/// A new finding is `Open` when the reviewer calls it serious, and `Noted` when the reviewer calls it small (proposal
+/// 0026, part 2).
+#[derive(Clone, Copy)]
+pub enum Standing {
+    /// Small: "A small finding stops nothing. The pull request lists it".
+    Noted,
+    /// Serious, and nothing settles it: it has no decision, or the check says that the fix is not right.
+    Open,
+    /// The owner accepted it, and no check of the fix ended after that.
+    Accepted,
+    /// The owner rejected it, with a clause.
+    Rejected,
+    /// The owner postponed it, with a reason and an allowed date.
+    Postponed,
+    /// A check after the decision says that it is fixed.
+    Fixed,
+}
+
+/// What can change where a finding stands.
+#[derive(Clone, Copy)]
+pub enum FindingEvent {
+    /// The owner decides it. The driver hands in only a complete decision (`spec_disposition_complete`).
+    OwnerAccepts,
+    OwnerRejects,
+    OwnerPostpones,
+    /// The session that checks the fixes answers "Is each accepted finding fixed?".
+    CheckSaysFixed,
+    CheckSaysNotFixed,
+}
+
+/// Where the finding stands after the event.
+///
+/// Proposal 0026, "When a task is finished": "The check says "not fixed", and you postponed or rejected that finding
+/// after it", so the last decision counts. Part 3: the check "gets the accepted findings", so what it says changes only
+/// a finding that was accepted. A later check can look at a fix again, so `Fixed` can become `Open`.
+pub open spec fn spec_standing_after(standing: Standing, event: FindingEvent) -> Standing {
+    match event {
+        FindingEvent::OwnerAccepts => Standing::Accepted,
+        FindingEvent::OwnerRejects => Standing::Rejected,
+        FindingEvent::OwnerPostpones => Standing::Postponed,
+        FindingEvent::CheckSaysFixed => match standing {
+            Standing::Accepted => Standing::Fixed,
+            _ => standing,
+        },
+        FindingEvent::CheckSaysNotFixed => match standing {
+            Standing::Accepted => Standing::Open,
+            Standing::Fixed => Standing::Open,
+            _ => standing,
+        },
+    }
+}
+
+/// How one session that reads the work ended: a reviewer, or the session that checks the fixes.
+#[derive(Clone, Copy)]
+pub enum SessionEnd {
+    Valid,
     /// The session ran out of time.
     TimedOut,
     /// The session ended with no result file, or with one that fails its schema.
     NoValidResult,
-    /// The session gave a valid result file. `phase` is the phase of the operation in which the driver started this
-    /// session. `findings` holds the id of each finding in the file.
-    ValidResult { phase: u32, findings: Seq<u32> },
 }
 
-/// The fact "Every finding has a disposition".
+/// What is known about the review of the work.
+pub enum Review {
+    /// No reviewer session started: the repository has no reviewer file, or the command does not start. A session that
+    /// started is never `NoReviewer`, whatever its end.
+    NoReviewer,
+    /// Sessions read the work. `sessions` holds the last end of each reviewer, and of the last check of the fixes when
+    /// there was one. `version` names the work that they read, all changes up to the last one. `findings` holds where
+    /// each finding stands, of the reviewers and of each check.
+    Read { sessions: Seq<SessionEnd>, version: Seq<u8>, findings: Seq<Standing> },
+}
+
+/// Each session gave a valid result. "One of the three has no valid result: No".
+pub open spec fn each_session_is_valid(sessions: Seq<SessionEnd>) -> bool
+    decreases sessions.len(),
+{
+    sessions.len() > 0 ==> sessions.last() == SessionEnd::Valid && each_session_is_valid(sessions.drop_last())
+}
+
+/// Nothing waits for a decision or for a check.
+pub open spec fn each_finding_is_settled(findings: Seq<Standing>) -> bool
+    decreases findings.len(),
+{
+    findings.len() > 0 ==> {
+        &&& match findings.last() {
+            Standing::Open => false,
+            Standing::Accepted => false,
+            _ => true,
+        }
+        &&& each_finding_is_settled(findings.drop_last())
+    }
+}
+
+/// The fact "Every finding has a disposition": the table "When a task is finished" of proposal 0026.
 ///
-/// Proposal 0010, "What is proved": it "is true exactly when the reviewer of the live phase gave a valid result with no
-/// findings". Section 4: "One or more findings, an invalid result or a timeout: the fact is false".
+/// `work` names the work as it is now. The driver leaves the task files that pdd wrote for postponed findings out of both
+/// names: "The only change since the review is the task files that pdd wrote for postponed findings: Yes". Any other change
+/// gives another name: "A review or a check is about another version, with a change that nobody checked: No".
 ///
-/// `live_phase` is the phase that the operation is in now. A valid result of any other phase does not count, because
-/// it is about another attempt.
-///
-/// Decision 0009 adds a case in which it is true, when no reviewer session started: "With no reviewer there are no
-/// findings, so the operation may become Done". The driver says plainly that nobody reviewed the change.
-pub open spec fn spec_every_finding_disposed(end: ReviewEnd, live_phase: u32) -> bool {
-    match end {
-        ReviewEnd::NoReviewer => true,
-        ReviewEnd::TimedOut => false,
-        ReviewEnd::NoValidResult => false,
-        ReviewEnd::ValidResult { phase, findings } => {
-            &&& phase == live_phase
-            &&& findings.len() == 0
+/// Decision 0009: "With no reviewer there are no findings, so the operation may become Done". The driver says plainly
+/// that nobody reviewed the change.
+pub open spec fn spec_every_finding_disposed(review: Review, work: Seq<u8>) -> bool {
+    match review {
+        Review::NoReviewer => true,
+        Review::Read { sessions, version, findings } => {
+            &&& sessions.len() > 0
+            &&& each_session_is_valid(sessions)
+            &&& version == work
+            &&& each_finding_is_settled(findings)
         },
     }
 }
@@ -320,46 +399,73 @@ pub open spec fn spec_path_allowed(path: Path, outputs: Seq<AllowedOutput>) -> b
 // Golden cases: every finding has a disposition
 // ---------------------------------------------------------------------------------------------------------------------
 
-// In each case, the live phase is 3.
+// Each case is a row of the table "When a task is finished" of proposal 0026. The work has the name `seq![1]`.
 
-// Proposal 0010, section 4: "No findings and a valid result: the fact "every finding has a disposition" is true".
-proof fn golden_valid_review_with_no_findings_is_disposed() {
-    assert(spec_every_finding_disposed(ReviewEnd::ValidResult { phase: 3, findings: seq![] }, 3)) by (compute);
-}
-
-// Proposal 0010, section 4: "One or more findings, an invalid result or a timeout: the fact is false".
-proof fn golden_review_with_one_finding_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::ValidResult { phase: 3, findings: seq![1] }, 3)) by (compute);
-}
-
-// Proposal 0010, section 4: "One or more findings, an invalid result or a timeout: the fact is false".
-proof fn golden_review_with_two_findings_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::ValidResult { phase: 3, findings: seq![1, 2] }, 3)) by (compute);
-}
-
-// Proposal 0010, section 4: "an invalid result or a timeout: the fact is false".
-proof fn golden_invalid_review_result_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::NoValidResult, 3)) by (compute);
-}
-
-// Proposal 0010, section 4: "a timeout: the fact is false".
-proof fn golden_review_timeout_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::TimedOut, 3)) by (compute);
-}
-
-// Decision 0009: "With no reviewer there are no findings, so the operation may become Done".
+// "No reviewer could start, because the project has none (decision 0009): Yes".
 proof fn golden_no_reviewer_is_disposed() {
-    assert(spec_every_finding_disposed(ReviewEnd::NoReviewer, 3)) by (compute);
+    assert(spec_every_finding_disposed(Review::NoReviewer, seq![1u8])) by (compute);
 }
 
-// Proposal 0010, "What is proved": "the reviewer of the live phase". The result is from an earlier phase.
-proof fn golden_valid_review_of_older_phase_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::ValidResult { phase: 2, findings: seq![] }, 3)) by (compute);
+// "All three gave a valid result, with no finding or only small ones: Yes".
+proof fn golden_three_valid_reviews_with_no_finding_or_small_ones_are_disposed() {
+    assert(spec_every_finding_disposed(Review::Read { sessions: seq![SessionEnd::Valid, SessionEnd::Valid, SessionEnd::Valid], version: seq![1u8], findings: seq![] }, seq![1u8])) by (compute);
+    assert(spec_every_finding_disposed(Review::Read { sessions: seq![SessionEnd::Valid, SessionEnd::Valid, SessionEnd::Valid], version: seq![1u8], findings: seq![Standing::Noted, Standing::Noted] }, seq![1u8])) by (compute);
 }
 
-// Proposal 0010, "What is proved": "the reviewer of the live phase". A later phase is not the live phase either.
-proof fn golden_valid_review_of_later_phase_is_not_disposed() {
-    assert(!spec_every_finding_disposed(ReviewEnd::ValidResult { phase: 4, findings: seq![] }, 3)) by (compute);
+// "One of the three has no valid result: No".
+proof fn golden_one_reviewer_without_a_valid_result_is_not_disposed() {
+    assert(!spec_every_finding_disposed(Review::Read { sessions: seq![SessionEnd::TimedOut, SessionEnd::Valid, SessionEnd::Valid], version: seq![1u8], findings: seq![] }, seq![1u8])) by (compute);
+    assert(!spec_every_finding_disposed(Review::Read { sessions: seq![SessionEnd::Valid, SessionEnd::NoValidResult, SessionEnd::Valid], version: seq![1u8], findings: seq![] }, seq![1u8])) by (compute);
+    assert(!spec_every_finding_disposed(Review::Read { sessions: seq![], version: seq![1u8], findings: seq![] }, seq![1u8])) by (compute);
+}
+
+// "A serious finding has no decision: No".
+proof fn golden_serious_finding_without_a_decision_is_not_disposed() {
+    assert(!spec_every_finding_disposed(Review::Read { sessions: seq![SessionEnd::Valid], version: seq![1u8], findings: seq![Standing::Open, Standing::Noted] }, seq![1u8])) by (compute);
+}
+
+// "Every serious finding is rejected with a clause, or postponed with a reason and an allowed date: Yes".
+proof fn golden_rejected_and_postponed_findings_are_disposed() {
+    assert(spec_every_finding_disposed(Review::Read { sessions: seq![SessionEnd::Valid], version: seq![1u8], findings: seq![spec_standing_after(Standing::Open, FindingEvent::OwnerRejects), spec_standing_after(Standing::Open, FindingEvent::OwnerPostpones)] }, seq![1u8])) by (compute);
+}
+
+// "A finding was accepted, and no check of the fixes ran after that: No".
+proof fn golden_accepted_finding_without_a_check_is_not_disposed() {
+    assert(!spec_every_finding_disposed(Review::Read { sessions: seq![SessionEnd::Valid], version: seq![1u8], findings: seq![spec_standing_after(Standing::Open, FindingEvent::OwnerAccepts)] }, seq![1u8])) by (compute);
+}
+
+// "The check says that each accepted finding is fixed, and no serious fault of the fix is open: Yes".
+proof fn golden_fixed_finding_is_disposed_and_open_fault_of_the_fix_is_not() {
+    assert(spec_every_finding_disposed(Review::Read { sessions: seq![SessionEnd::Valid, SessionEnd::Valid], version: seq![1u8], findings: seq![spec_standing_after(Standing::Accepted, FindingEvent::CheckSaysFixed)] }, seq![1u8])) by (compute);
+    assert(!spec_every_finding_disposed(Review::Read { sessions: seq![SessionEnd::Valid, SessionEnd::Valid], version: seq![1u8], findings: seq![spec_standing_after(Standing::Accepted, FindingEvent::CheckSaysFixed), Standing::Open] }, seq![1u8])) by (compute);
+}
+
+// "The check says "not fixed", and you postponed or rejected that finding after it: Yes". Before that it is open.
+proof fn golden_finding_that_is_not_fixed_is_open_until_a_new_decision() {
+    assert(spec_standing_after(Standing::Accepted, FindingEvent::CheckSaysNotFixed) == Standing::Open) by (compute);
+    assert(spec_standing_after(spec_standing_after(Standing::Accepted, FindingEvent::CheckSaysNotFixed), FindingEvent::OwnerPostpones) == Standing::Postponed) by (compute);
+    assert(spec_standing_after(spec_standing_after(Standing::Accepted, FindingEvent::CheckSaysNotFixed), FindingEvent::OwnerRejects) == Standing::Rejected) by (compute);
+}
+
+// "A review or a check is about another version, with a change that nobody checked: No".
+proof fn golden_review_of_another_version_is_not_disposed() {
+    assert(!spec_every_finding_disposed(Review::Read { sessions: seq![SessionEnd::Valid], version: seq![2u8], findings: seq![] }, seq![1u8])) by (compute);
+}
+
+// Part 3: "A "no" to the first [...] stops the task and asks you". A later check can look at the same fix again.
+proof fn golden_fixed_finding_that_a_later_check_finds_again_is_open() {
+    assert(spec_standing_after(Standing::Fixed, FindingEvent::CheckSaysNotFixed) == Standing::Open) by (compute);
+}
+
+// Part 2: "Until you merge, you can turn it into a task with a date".
+proof fn golden_small_finding_can_be_postponed() {
+    assert(spec_standing_after(Standing::Noted, FindingEvent::OwnerPostpones) == Standing::Postponed) by (compute);
+}
+
+// Part 3: the check gets only the accepted findings, so it settles no other one.
+proof fn golden_check_does_not_settle_a_finding_without_a_decision() {
+    assert(spec_standing_after(Standing::Open, FindingEvent::CheckSaysFixed) == Standing::Open) by (compute);
+    assert(spec_standing_after(Standing::Postponed, FindingEvent::CheckSaysNotFixed) == Standing::Postponed) by (compute);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

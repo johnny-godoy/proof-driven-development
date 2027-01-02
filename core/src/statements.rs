@@ -52,9 +52,9 @@ pub use blank_answer_to_block_without_findings_is_not_valid_repair::*;
 pub mod disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range;
 pub use disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range::*;
 
-#[path = "../../statements/facts/every_finding_is_disposed_exactly_with_no_reviewer_or_valid_review_of_live_phase_without_findings.rs"]
-pub mod every_finding_is_disposed_exactly_with_no_reviewer_or_valid_review_of_live_phase_without_findings;
-pub use every_finding_is_disposed_exactly_with_no_reviewer_or_valid_review_of_live_phase_without_findings::*;
+#[path = "../../statements/facts/last_decision_counts_and_a_check_changes_only_an_accepted_finding.rs"]
+pub mod last_decision_counts_and_a_check_changes_only_an_accepted_finding;
+pub use last_decision_counts_and_a_check_changes_only_an_accepted_finding::*;
 
 #[path = "../../statements/facts/part_is_name_exactly_when_not_empty_not_dots_and_without_slash.rs"]
 pub mod part_is_name_exactly_when_not_empty_not_dots_and_without_slash;
@@ -67,6 +67,10 @@ pub use path_is_allowed_exactly_when_its_parts_are_names_in_outputs_or_below_dir
 #[path = "../../statements/facts/path_with_no_parts_or_part_that_is_not_name_is_not_allowed.rs"]
 pub mod path_with_no_parts_or_part_that_is_not_name_is_not_allowed;
 pub use path_with_no_parts_or_part_that_is_not_name_is_not_allowed::*;
+
+#[path = "../../statements/facts/work_is_finished_exactly_with_no_reviewer_or_when_each_session_read_this_version_and_no_finding_waits.rs"]
+pub mod work_is_finished_exactly_with_no_reviewer_or_when_each_session_read_this_version_and_no_finding_waits;
+pub use work_is_finished_exactly_with_no_reviewer_or_when_each_session_read_this_version_and_no_finding_waits::*;
 
 #[path = "../../statements/gate_plan/gate_is_broken_unless_every_negative_control_failed_it.rs"]
 pub mod gate_is_broken_unless_every_negative_control_failed_it;

@@ -6,15 +6,44 @@ use crate::statements::*;
 verus! {
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Every finding is disposed, the disposition is complete, the part is a name
+// Where a finding stands, every finding is disposed, the disposition is complete, the part is a name
 // ---------------------------------------------------------------------------------------------------------------------
 
-pub proof fn every_finding_disposed_statements_determine_spec(end: ReviewEnd, live_phase: u32, out: bool)
+pub proof fn standing_after_statements_determine_spec(standing: Standing, event: FindingEvent, out: Standing)
     requires
-        every_finding_is_disposed_exactly_with_no_reviewer_or_valid_review_of_live_phase_without_findings(end, live_phase, out),
+        last_decision_counts_and_a_check_changes_only_an_accepted_finding(standing, event, out),
     ensures
-        out == spec_every_finding_disposed(end, live_phase),
+        out == spec_standing_after(standing, event),
 {
+}
+
+proof fn lemma_reviewed_work_statement_is_spec(review: Review, work: Seq<u8>)
+    ensures
+        work_is_finished_exactly_with_no_reviewer_or_when_each_session_read_this_version_and_no_finding_waits(review, work, true) == spec_every_finding_disposed(review, work),
+    decreases
+            match review {
+                Review::NoReviewer => 0,
+                Review::Read { sessions, version, findings } => sessions.len() + findings.len(),
+            },
+{
+    reveal_with_fuel(each_session_is_valid, 2);
+    reveal_with_fuel(each_finding_is_settled, 2);
+    if let Review::Read { sessions, version, findings } = review {
+        if sessions.len() > 0 && findings.len() > 0 {
+            lemma_reviewed_work_statement_is_spec(Review::Read { sessions, version, findings: findings.drop_last() }, work);
+        } else if sessions.len() > 1 {
+            lemma_reviewed_work_statement_is_spec(Review::Read { sessions: sessions.drop_last(), version, findings }, work);
+        }
+    }
+}
+
+pub proof fn every_finding_disposed_statements_determine_spec(review: Review, work: Seq<u8>, out: bool)
+    requires
+        work_is_finished_exactly_with_no_reviewer_or_when_each_session_read_this_version_and_no_finding_waits(review, work, out),
+    ensures
+        out == spec_every_finding_disposed(review, work),
+{
+    lemma_reviewed_work_statement_is_spec(review, work);
 }
 
 pub proof fn disposition_complete_statements_determine_spec(disposition: Disposition, today: u32, max_deferral_days: u32, out: bool)
@@ -298,12 +327,14 @@ pub proof fn repair_valid_statements_determine_spec(block: OpenBlock, answer: An
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// All five functions
+// All six functions
 // ---------------------------------------------------------------------------------------------------------------------
 
 pub proof fn statements_determine_spec(
-    end: ReviewEnd,
-    live_phase: u32,
+    standing: Standing,
+    event: FindingEvent,
+    review: Review,
+    work: Seq<u8>,
     disposition: Disposition,
     block: OpenBlock,
     answer: Answer,
@@ -312,6 +343,7 @@ pub proof fn statements_determine_spec(
     part: Seq<u8>,
     path: Path,
     outputs: Seq<AllowedOutput>,
+    standing_after_out: Standing,
     every_finding_disposed_out: bool,
     disposition_complete_out: bool,
     repair_valid_out: bool,
@@ -319,7 +351,8 @@ pub proof fn statements_determine_spec(
     path_allowed_out: bool,
 )
     requires
-        every_finding_is_disposed_exactly_with_no_reviewer_or_valid_review_of_live_phase_without_findings(end, live_phase, every_finding_disposed_out),
+        last_decision_counts_and_a_check_changes_only_an_accepted_finding(standing, event, standing_after_out),
+        work_is_finished_exactly_with_no_reviewer_or_when_each_session_read_this_version_and_no_finding_waits(review, work, every_finding_disposed_out),
         disposition_is_complete_exactly_with_its_required_content_and_due_day_in_range(disposition, today, max_deferral_days, disposition_complete_out),
         answer_to_another_phase_is_not_valid_repair(block, answer, today, max_deferral_days, repair_valid_out),
         answer_that_settles_open_block_is_valid_repair(block, answer, today, max_deferral_days, repair_valid_out),
@@ -329,13 +362,15 @@ pub proof fn statements_determine_spec(
         path_is_allowed_exactly_when_its_parts_are_names_in_outputs_or_below_directory(path, outputs, path_allowed_out),
         path_with_no_parts_or_part_that_is_not_name_is_not_allowed(path, outputs, path_allowed_out),
     ensures
-        every_finding_disposed_out == spec_every_finding_disposed(end, live_phase),
+        standing_after_out == spec_standing_after(standing, event),
+        every_finding_disposed_out == spec_every_finding_disposed(review, work),
         disposition_complete_out == spec_disposition_complete(disposition, today, max_deferral_days),
         repair_valid_out == spec_repair_valid(block, answer, today, max_deferral_days),
         part_is_name_out == spec_part_is_name(part),
         path_allowed_out == spec_path_allowed(path, outputs),
 {
-    every_finding_disposed_statements_determine_spec(end, live_phase, every_finding_disposed_out);
+    standing_after_statements_determine_spec(standing, event, standing_after_out);
+    every_finding_disposed_statements_determine_spec(review, work, every_finding_disposed_out);
     disposition_complete_statements_determine_spec(disposition, today, max_deferral_days, disposition_complete_out);
     repair_valid_statements_determine_spec(block, answer, today, max_deferral_days, repair_valid_out);
     part_is_name_statements_determine_spec(part, part_is_name_out);

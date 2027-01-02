@@ -67,7 +67,7 @@ proposal = "proposals/0009-driver-runs-one-operation.md"
 [[mutants]]
 unit = "facts"
 file = "core/src/facts/decide.rs"
-functions = ["every_finding_disposed", "disposition_complete", "repair_valid", "part_is_name", "path_allowed"]
+functions = ["standing_after", "every_finding_disposed", "disposition_complete", "repair_valid", "part_is_name", "path_allowed"]
 spec = 35
 red_team = 28
 code = 20
